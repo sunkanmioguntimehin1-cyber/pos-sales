@@ -18,17 +18,17 @@ interface ViewBranchPanelProps {
 const currency = formatMoney;
 
 const orderStatusCls: Record<string, string> = {
-  completed: 'bg-emerald-500/15 text-emerald-400',
-  pending: 'bg-amber-500/15 text-amber-400',
+  completed: 'bg-[var(--success-soft)] text-[var(--success)]',
+  pending: 'bg-[var(--warning-soft)] text-[var(--warning)]',
   cancelled: 'bg-[var(--input-bg)] text-muted',
-  refunded: 'bg-red-500/15 text-red-400',
+  refunded: 'bg-[var(--danger-soft)] text-[var(--danger)]',
 };
 
 const stockBadge = (status: string) => {
-  if (status === 'low') return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-400">Low</span>;
-  if (status === 'critical') return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-400">Critical</span>;
-  if (status === 'out') return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-400">Out</span>;
-  return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400">In Stock</span>;
+  if (status === 'low') return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--warning-soft)] text-[var(--warning)]">Low</span>;
+  if (status === 'critical') return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--danger-soft)] text-[var(--danger)]">Critical</span>;
+  if (status === 'out') return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--danger-soft)] text-[var(--danger)]">Out</span>;
+  return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--success-soft)] text-[var(--success)]">In Stock</span>;
 };
 
 const initials = (name: string) =>
@@ -105,7 +105,7 @@ export function ViewBranchPanel({ isOpen, onClose, branch }: ViewBranchPanelProp
                     always the default, and any branch can be inactive. */}
                 <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
                   branch.status === 'active'
-                    ? 'bg-emerald-500/15 text-emerald-400'
+                    ? 'bg-[var(--success-soft)] text-[var(--success)]'
                     : 'bg-[var(--input-bg)] text-muted'
                 }`}>
                   {branch.status === 'active' ? 'Active' : (
@@ -113,7 +113,7 @@ export function ViewBranchPanel({ isOpen, onClose, branch }: ViewBranchPanelProp
                   )}
                 </span>
                 {branch.isDefault && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-400">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--primary-soft)] text-[var(--primary)]">
                     Default Location
                   </span>
                 )}
@@ -130,7 +130,7 @@ export function ViewBranchPanel({ isOpen, onClose, branch }: ViewBranchPanelProp
           <div className="text-[10px] font-bold uppercase tracking-widest text-subtle mb-3">Contact Information</div>
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-400">
+              <div className="w-8 h-8 rounded-lg bg-[var(--success-soft)] flex items-center justify-center text-[var(--success)]">
                 <IconUser size={14} />
               </div>
               <div>
@@ -139,7 +139,7 @@ export function ViewBranchPanel({ isOpen, onClose, branch }: ViewBranchPanelProp
               </div>
             </div>
             <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center text-blue-400">
+              <div className="w-8 h-8 rounded-lg bg-[var(--primary-soft)] flex items-center justify-center text-[var(--primary)]">
                 <IconPhone size={14} />
               </div>
               <div>
@@ -160,14 +160,14 @@ export function ViewBranchPanel({ isOpen, onClose, branch }: ViewBranchPanelProp
             <div className="flex flex-col gap-2">
               {staff.map(s => (
                 <div key={s.id} className="flex items-center gap-3 px-3 py-2.5 bg-[var(--card)] border border-[var(--border)] rounded-lg">
-                  <div className="w-8 h-8 rounded-full bg-blue-500/10 text-blue-400 flex items-center justify-center text-[11px] font-bold flex-shrink-0">
+                  <div className="w-8 h-8 rounded-full bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center text-[11px] font-bold flex-shrink-0">
                     {initials(s.name)}
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span className="text-[13px] font-semibold text-[var(--text)] truncate">{s.name}</span>
                       {s.role === 'manager' && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[9px] font-bold whitespace-nowrap">
+                        <span className="px-1.5 py-0.5 rounded-full bg-[var(--success-soft)] text-[var(--success)] text-[9px] font-bold whitespace-nowrap">
                           Manager
                         </span>
                       )}
@@ -209,7 +209,7 @@ export function ViewBranchPanel({ isOpen, onClose, branch }: ViewBranchPanelProp
                       <div className="text-[11px] text-subtle">{p.sku || p.id.slice(-6)}</div>
                     </div>
                     <div className="text-right flex-shrink-0">
-                      <div className={`text-sm font-extrabold tabular-nums ${status !== 'ok' ? 'text-amber-400' : 'text-[var(--text)]'}`}>{onHand}</div>
+                      <div className={`text-sm font-extrabold tabular-nums ${status !== 'ok' ? 'text-[var(--warning)]' : 'text-[var(--text)]'}`}>{onHand}</div>
                       <div className="text-[10px] text-subtle">/ {p.totalStock ?? onHand} company-wide</div>
                     </div>
                     <div className="flex-shrink-0">{stockBadge(status)}</div>
@@ -234,7 +234,7 @@ export function ViewBranchPanel({ isOpen, onClose, branch }: ViewBranchPanelProp
                   <div className="text-[10px] text-subtle">Orders</div>
                 </div>
                 <div className="text-center p-3 bg-[var(--card)] rounded-lg border border-[var(--border)]">
-                  <div className="text-lg font-extrabold text-emerald-400 tabular-nums">{currency(salesVolume)}</div>
+                  <div className="text-lg font-extrabold text-[var(--success)] tabular-nums">{currency(salesVolume)}</div>
                   <div className="text-[10px] text-subtle">Sales volume</div>
                 </div>
               </div>

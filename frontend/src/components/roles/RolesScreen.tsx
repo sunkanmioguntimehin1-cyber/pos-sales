@@ -25,15 +25,15 @@ export function RolesScreen() {
       <div className="grid grid-cols-4 gap-3">
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Total Roles</div>
-          <div className="text-[26px] font-extrabold text-blue-400">{isLoading ? '...' : roles.length}</div>
+          <div className="text-[26px] font-extrabold text-[var(--primary)]">{isLoading ? '...' : roles.length}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Custom Roles</div>
-          <div className="text-[26px] font-extrabold text-emerald-400">{isLoading ? '...' : customRoles.length}</div>
+          <div className="text-[26px] font-extrabold text-[var(--success)]">{isLoading ? '...' : customRoles.length}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Built-in</div>
-          <div className="text-[26px] font-extrabold text-amber-400">{isLoading ? '...' : systemCount}</div>
+          <div className="text-[26px] font-extrabold text-[var(--warning)]">{isLoading ? '...' : systemCount}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Members Assigned</div>
@@ -52,7 +52,7 @@ export function RolesScreen() {
           {canManage && (
             <button
               onClick={() => setFormRole('new')}
-              className="h-9 flex items-center gap-1.5 px-3.5 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
+              className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
             >
               <IconPlus size={12} /> Add Role
             </button>
@@ -73,7 +73,7 @@ export function RolesScreen() {
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${role.color || 'bg-blue-500/15 text-blue-400'}`}>
+                      <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${role.color || 'bg-[var(--primary-soft)] text-[var(--primary)]'}`}>
                         {role.name}
                       </span>
                       {role.isSystem && (
@@ -88,7 +88,7 @@ export function RolesScreen() {
                     <div className="flex items-center gap-0.5 flex-shrink-0">
                       <button
                         onClick={() => setFormRole(role)}
-                        className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-amber-400 hover:bg-amber-500/10 transition-all"
+                        className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-[var(--warning)] hover:bg-[var(--warning-soft)] transition-all"
                         title="Edit Role"
                       >
                         <IconEdit size={14} />
@@ -96,7 +96,7 @@ export function RolesScreen() {
                       <button
                         onClick={() => setDeleteRole(role)}
                         disabled={role.isSystem || role.memberCount > 0}
-                        className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-red-400 hover:bg-red-500/10 disabled:opacity-30 disabled:hover:text-muted disabled:hover:bg-transparent transition-all"
+                        className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-30 disabled:hover:text-muted disabled:hover:bg-transparent transition-all"
                         title={role.isSystem ? 'Built-in roles cannot be deleted' : role.memberCount > 0 ? 'Role is in use' : 'Delete Role'}
                       >
                         <IconTrash size={14} />
@@ -109,7 +109,7 @@ export function RolesScreen() {
 
                 <div className="flex items-center gap-3 text-[11px] text-subtle flex-wrap">
                   <span className="inline-flex items-center gap-1">
-                    <IconMapPin size={11} className={role.locationBound ? '' : 'text-emerald-400'} />
+                    <IconMapPin size={11} className={role.locationBound ? '' : 'text-[var(--success)]'} />
                     {role.locationBound ? 'Works at their branch' : 'Any location'}
                   </span>
                   <span className="inline-flex items-center gap-1">{role.permissions.length} permission{role.permissions.length === 1 ? '' : 's'}</span>

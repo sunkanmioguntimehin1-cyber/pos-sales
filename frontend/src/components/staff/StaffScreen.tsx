@@ -10,15 +10,15 @@ import { SkeletonTable } from '@/components/ui/Skeleton';
 import { useStaff, useCreateStaff, useUpdateStaff, useDeleteStaff, useRoles, Staff } from '@/lib/hooks';
 import { useCan } from '@/lib/auth/can';
 
-const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-blue-500 transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
+const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
 
 // Fallbacks only: the backend now attaches `roleName`/`roleColor` to every
 // staff response, so the badge below prefers those and these maps exist purely
 // for a still-cached or older response.
 const roleColors: Record<string, string> = {
-  admin: 'bg-red-500/15 text-red-400',
-  manager: 'bg-blue-500/15 text-blue-400',
-  cashier: 'bg-emerald-500/15 text-emerald-400',
+  admin: 'bg-[var(--danger-soft)] text-[var(--danger)]',
+  manager: 'bg-[var(--primary-soft)] text-[var(--primary)]',
+  cashier: 'bg-[var(--success-soft)] text-[var(--success)]',
 };
 
 const roleLabels: Record<string, string> = {
@@ -29,7 +29,7 @@ const roleLabels: Record<string, string> = {
 
 function roleBadge(member: Staff) {
   return {
-    className: member.roleColor ?? roleColors[member.role] ?? 'bg-blue-500/15 text-blue-400',
+    className: member.roleColor ?? roleColors[member.role] ?? 'bg-[var(--primary-soft)] text-[var(--primary)]',
     label: member.roleName ?? roleLabels[member.role] ?? member.role,
   };
 }
@@ -116,11 +116,11 @@ export function StaffScreen() {
       <div className="grid grid-cols-4 gap-3">
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Total Staff</div>
-          <div className="text-[26px] font-extrabold text-blue-400">{isLoading ? '...' : staff.length}</div>
+          <div className="text-[26px] font-extrabold text-[var(--primary)]">{isLoading ? '...' : staff.length}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Active</div>
-          <div className="text-[26px] font-extrabold text-emerald-400">{isLoading ? '...' : activeCount}</div>
+          <div className="text-[26px] font-extrabold text-[var(--success)]">{isLoading ? '...' : activeCount}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Inactive</div>
@@ -128,7 +128,7 @@ export function StaffScreen() {
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Roles In Use</div>
-          <div className="text-[26px] font-extrabold text-blue-400">{isLoading ? '...' : rolesInUse}</div>
+          <div className="text-[26px] font-extrabold text-[var(--primary)]">{isLoading ? '...' : rolesInUse}</div>
         </div>
       </div>
 
@@ -139,7 +139,7 @@ export function StaffScreen() {
               <IconSearch size={14} />
             </span>
             <input
-              className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-blue-500 transition-all"
+              className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all"
               placeholder="Search staff..."
               value={search}
               onChange={e => setSearch(e.target.value)}
@@ -159,7 +159,7 @@ export function StaffScreen() {
           {canManage && (
             <button
               onClick={() => setIsAddModalOpen(true)}
-              className="h-9 flex items-center gap-1.5 px-3.5 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
+              className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
             >
               <IconPlus size={12} /> Add Staff
             </button>
@@ -187,7 +187,7 @@ export function StaffScreen() {
                   <tr key={member.id} className="hover:bg-[var(--input-bg)] transition-colors">
                     <td className="px-4 py-3.5 border-b border-[var(--border)]">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-white text-xs font-bold">
+                        <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[var(--primary)] to-[var(--accent)] flex items-center justify-center text-white text-xs font-bold">
                           {member.name.split(' ').map(n => n[0]).join('').toUpperCase()}
                         </div>
                         <span className="font-semibold text-[var(--text)] text-[13px]">{member.name}</span>
@@ -212,7 +212,7 @@ export function StaffScreen() {
                     <td className="px-4 py-3.5 border-b border-[var(--border)]">
                       <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${
                         member.status === 'active' 
-                          ? 'bg-emerald-500/15 text-emerald-400' 
+                          ? 'bg-[var(--success-soft)] text-[var(--success)]' 
                           : 'bg-[var(--input-bg)] text-muted'
                       }`}>
                         {member.status === 'active' ? 'Active' : 'Inactive'}
@@ -222,7 +222,7 @@ export function StaffScreen() {
                       <div className="flex items-center gap-1">
                         <button
                           onClick={() => setViewPanelStaff(member)}
-                          className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-blue-400 hover:bg-blue-500/10 transition-all"
+                          className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-[var(--primary)] hover:bg-[var(--primary-soft)] transition-all"
                           title="View Details"
                         >
                           <IconEye size={14} />
@@ -234,7 +234,7 @@ export function StaffScreen() {
                                 setSelectedStaff(member);
                                 setIsEditModalOpen(true);
                               }}
-                              className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-amber-400 hover:bg-amber-500/10 transition-all"
+                              className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-[var(--warning)] hover:bg-[var(--warning-soft)] transition-all"
                               title="Edit Staff"
                             >
                               <IconEdit size={14} />
@@ -244,7 +244,7 @@ export function StaffScreen() {
                                 setSelectedStaff(member);
                                 setIsDeleteModalOpen(true);
                               }}
-                              className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-red-400 hover:bg-red-500/10 transition-all"
+                              className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-all"
                               title="Delete Staff"
                             >
                               <IconTrash size={14} />

@@ -18,7 +18,7 @@ interface DraftLine {
   quantity: number;
 }
 
-const field = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-blue-500 focus:shadow-[0_0_0_3px_rgba(59,130,246,0.15)] transition-all";
+const field = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-[var(--primary)] focus:shadow-[var(--ring)] transition-all";
 const label = "block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5";
 
 const fmtDate = (iso: string) =>
@@ -164,7 +164,7 @@ export function TransfersScreen() {
       </div>
 
       {branches.length < 2 && (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-[12px] text-amber-400">
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--warning-soft)] px-4 py-3 text-[12px] text-[var(--warning)]">
           <IconAlertTriangle size={14} className="flex-shrink-0" />
           <span className="flex-1 min-w-[220px]">
             A transfer needs somewhere to move stock <em>to</em>. Every new product
@@ -373,7 +373,7 @@ export function TransfersScreen() {
             </div>
 
             {overdraw && (
-              <div className="mt-2 flex items-center gap-1.5 text-[11px] text-red-400">
+              <div className="mt-2 flex items-center gap-1.5 text-[11px] text-[var(--danger)]">
                 <IconAlertTriangle size={12} />
                 Only {stockAtSource.get(overdraw.productId) ?? 0} in stock at the source location.
               </div>

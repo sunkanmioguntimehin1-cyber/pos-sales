@@ -8,7 +8,7 @@ import { DeleteCategoryModal } from './DeleteCategoryModal';
 import { SkeletonTable } from '@/components/ui/Skeleton';
 import { useCategories, useCreateCategory, useUpdateCategory, useDeleteCategory, Category } from '@/lib/hooks';
 
-const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-blue-500 transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
+const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
 
 interface CategoryDisplay {
   id: string;
@@ -53,7 +53,7 @@ export function CategoriesScreen() {
   );
 
   const statusBadge = (isActive: boolean) => {
-    if (isActive) return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400">Active</span>;
+    if (isActive) return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--success-soft)] text-[var(--success)]">Active</span>;
     return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--input-bg)] text-muted">Inactive</span>;
   };
 
@@ -98,11 +98,11 @@ export function CategoriesScreen() {
       <div className="grid grid-cols-4 gap-3">
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Total Categories</div>
-          <div className="text-[26px] font-extrabold tabular-nums text-blue-400">{isLoading ? '...' : categories.length}</div>
+          <div className="text-[26px] font-extrabold tabular-nums text-[var(--primary)]">{isLoading ? '...' : categories.length}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Active Categories</div>
-          <div className="text-[26px] font-extrabold tabular-nums text-emerald-400">{isLoading ? '...' : categories.filter(c => c.isActive).length}</div>
+          <div className="text-[26px] font-extrabold tabular-nums text-[var(--success)]">{isLoading ? '...' : categories.filter(c => c.isActive).length}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Inactive</div>
@@ -110,7 +110,7 @@ export function CategoriesScreen() {
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Total Products</div>
-          <div className="text-[26px] font-extrabold tabular-nums text-amber-400">0</div>
+          <div className="text-[26px] font-extrabold tabular-nums text-[var(--warning)]">0</div>
         </div>
       </div>
 
@@ -121,7 +121,7 @@ export function CategoriesScreen() {
               <IconSearch size={14} />
             </span>
             <input 
-              className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-blue-500 transition-all" 
+              className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all" 
               placeholder="Search categories..." 
               value={search} 
               onChange={e => setSearch(e.target.value)} 
@@ -136,7 +136,7 @@ export function CategoriesScreen() {
           </button>
           <button 
             onClick={() => setIsAddModalOpen(true)} 
-            className="h-9 flex items-center gap-1.5 px-3.5 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
+            className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
           >
             <IconPlus size={12} /> Add Category
           </button>
@@ -152,7 +152,7 @@ export function CategoriesScreen() {
               <thead>
                 <tr>
                   <th className="w-10 px-3.5 py-2.5 text-left border-b border-[var(--border)] bg-[var(--surface-2)]">
-                    <input type="checkbox" className="accent-blue-500" />
+                    <input type="checkbox" className="accent-[var(--primary)]" />
                   </th>
                   {['Category', 'Description', 'Products', 'Status', ''].map(h => (
                     <th key={h} className="px-3.5 py-2.5 text-left text-[10px] font-bold uppercase tracking-widest text-subtle border-b border-[var(--border)] bg-[var(--surface-2)] whitespace-nowrap">
@@ -165,7 +165,7 @@ export function CategoriesScreen() {
                 {filtered.map(c => (
                   <tr key={c.id} className="hover:bg-[var(--input-bg)] transition-colors cursor-pointer" onClick={() => openViewPanel(c)}>
                     <td className="px-3.5 py-3 border-b border-[var(--border)]" onClick={e => e.stopPropagation()}>
-                      <input type="checkbox" className="accent-blue-500" />
+                      <input type="checkbox" className="accent-[var(--primary)]" />
                     </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
                       <div className="flex items-center gap-2.5">
@@ -187,7 +187,7 @@ export function CategoriesScreen() {
                     <td className="px-3.5 py-3 border-b border-[var(--border)]" onClick={e => e.stopPropagation()}>
                       <div className="flex gap-1">
                         <button onClick={() => openEditModal(c)} className="w-7 h-7 flex items-center justify-center rounded-md bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] transition-all"><IconEdit size={11} /></button>
-                        <button onClick={() => openDeleteConfirm(c)} className="w-7 h-7 flex items-center justify-center rounded-md bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-red-400 transition-all"><IconTrash size={11} /></button>
+                        <button onClick={() => openDeleteConfirm(c)} className="w-7 h-7 flex items-center justify-center rounded-md bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--danger)] transition-all"><IconTrash size={11} /></button>
                       </div>
                     </td>
                   </tr>
@@ -201,7 +201,7 @@ export function CategoriesScreen() {
           <span className="text-xs text-subtle">Showing {filtered.length} of {categories.length} categories</span>
           <div className="flex gap-1">
             {['Prev', '1', 'Next'].map((p, i) => (
-              <button key={p} className={`h-7 min-w-[28px] px-2 flex items-center justify-center rounded-md text-xs font-semibold transition-all ${i === 1 ? 'bg-blue-500 text-white' : 'bg-[var(--input-bg)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)]'}`}>{p}</button>
+              <button key={p} className={`h-7 min-w-[28px] px-2 flex items-center justify-center rounded-md text-xs font-semibold transition-all ${i === 1 ? 'bg-[var(--primary)] text-white' : 'bg-[var(--input-bg)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)]'}`}>{p}</button>
             ))}
           </div>
         </div>

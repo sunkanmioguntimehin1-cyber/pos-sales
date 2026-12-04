@@ -46,7 +46,7 @@ export function AddBranchModal({ isOpen, onClose, onAdd }: AddBranchModalProps) 
           </button>
           <button
             onClick={handleSubmit(onFormSubmit)}
-            className="h-9 px-4 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
+            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
           >
             Add Branch
           </button>

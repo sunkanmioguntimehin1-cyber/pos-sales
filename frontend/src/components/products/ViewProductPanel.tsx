@@ -29,9 +29,9 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
   };
 
   const statusBadge = (s: string) => {
-    if (s === 'active') return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400">Active</span>;
-    if (s === 'low')    return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-400">Low Stock</span>;
-    if (s === 'out')    return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-400">Out of Stock</span>;
+    if (s === 'active') return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--success-soft)] text-[var(--success)]">Active</span>;
+    if (s === 'low')    return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--warning-soft)] text-[var(--warning)]">Low Stock</span>;
+    if (s === 'out')    return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--danger-soft)] text-[var(--danger)]">Out of Stock</span>;
     return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--input-bg)] text-muted">Inactive</span>;
   };
 
@@ -48,13 +48,13 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
         <>
           <button 
             onClick={() => product && onDelete(product)} 
-            className="h-9 px-4 bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500 hover:text-white rounded-lg text-[13px] font-semibold transition-all"
+            className="h-9 px-4 bg-[var(--danger-soft)] border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] text-[var(--danger)] hover:bg-[var(--danger)] hover:text-white rounded-lg text-[13px] font-semibold transition-all"
           >
             Delete
           </button>
           <button 
             onClick={() => product && onEdit(product)} 
-            className="h-9 px-4 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
+            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
           >
             Edit Product
           </button>
@@ -151,13 +151,13 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1">Stock</div>
-                <div className={`text-[24px] font-extrabold tabular-nums ${product.stock === 0 ? 'text-red-400' : product.stock < (product.lowStockThreshold || 10) ? 'text-amber-400' : 'text-[var(--text)]'}`}>
+                <div className={`text-[24px] font-extrabold tabular-nums ${product.stock === 0 ? 'text-[var(--danger)]' : product.stock < (product.lowStockThreshold || 10) ? 'text-[var(--warning)]' : 'text-[var(--text)]'}`}>
                   {product.stock}
                 </div>
               </div>
               <div className="text-right">
                 <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1">Status</div>
-                <div className={`text-[14px] font-semibold ${product.stock === 0 ? 'text-red-400' : product.stock < (product.lowStockThreshold || 10) ? 'text-amber-400' : 'text-emerald-400'}`}>
+                <div className={`text-[14px] font-semibold ${product.stock === 0 ? 'text-[var(--danger)]' : product.stock < (product.lowStockThreshold || 10) ? 'text-[var(--warning)]' : 'text-[var(--success)]'}`}>
                   {product.stock === 0 ? 'Out of Stock' : product.stock < (product.lowStockThreshold || 10) ? 'Low Stock' : 'In Stock'}
                 </div>
               </div>
@@ -174,7 +174,7 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
                 </div>
                 <div className="flex justify-between text-[13px]">
                   <span className="text-muted">Profit Margin</span>
-                  <span className={`font-medium ${parseInt(margin(product)) > 30 ? 'text-emerald-400' : 'text-[var(--text)]'}`}>{margin(product)}%</span>
+                  <span className={`font-medium ${parseInt(margin(product)) > 30 ? 'text-[var(--success)]' : 'text-[var(--text)]'}`}>{margin(product)}%</span>
                 </div>
               </div>
             </div>
