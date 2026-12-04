@@ -1,15 +1,24 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { ordersApi, Order, CreateOrderData } from '@/lib/api';
+import { toBranchQueryId } from '@/lib/utils/branchQuery';
 
 export type { Order, CreateOrderData } from '@/lib/api/orders';
 export { getOrderCustomerName, getOrderStaffName, getOrderBranchName } from '@/lib/api/orders';
 
-export function useOrders(filters?: { status?: string; startDate?: string; endDate?: string }) {
+export function useOrders(filters?: { status?: string; branchId?: string; customerId?: string; startDate?: string; endDate?: string; enabled?: boolean }) {
+  // `enabled` only controls whether the query runs (used by the Branch Details
+  // panel) and is stripped so it never becomes an API parameter.
+  const { enabled = true, ...query } = filters || {};
+  // The Branch Details panel always passes a real id, but the same "all"
+  // sentinel guard applies here so a UI value can never be cast to an ObjectId.
+  const branchId = toBranchQueryId(query.branchId);
+
   return useQuery({
-    queryKey: ['orders', filters],
-    queryFn: () => ordersApi.getAll(filters),
+    queryKey: ['orders', query],
+    queryFn: () => ordersApi.getAll({ ...query, branchId }),
     staleTime: 30 * 1000,
+    enabled,
   });
 }
 
@@ -33,7 +42,9 @@ export function useCreateOrder() {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
+      // A sale draws stock from the location the terminal is set to.
       queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['product-stock'] });
       // A completed sale bumps the customer's totalSpent/visitCount server-side.
       queryClient.invalidateQueries({ queryKey: ['customers'] });
     },
@@ -46,11 +57,16 @@ export function useUpdateOrderStatus() {
   return useMutation({
     mutationFn: ({ orderId, status }: { orderId: string; status: Order['status'] }) =>
       ordersApi.updateStatus(orderId, status),
-    onSuccess: () => {
-      toast.success('Order status updated successfully!');
+    onSuccess: (_data, { status }) => {
+      toast.success(`Order ${status === 'cancelled' ? 'cancelled' : status} successfully!`);
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
+      // Cancelling or refunding puts the goods back on the shelf.
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['product-stock'] });
+      // A restock also reverses the customer's visit count and spend.
+      queryClient.invalidateQueries({ queryKey: ['customers'] });
     },
   });
 }

@@ -1,7 +1,8 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { IconSearch, IconPlus, IconEdit, IconHistory, IconPrinter, IconSliders } from '@/components/ui/Icons';
+import { IconSearch, IconPlus, IconEdit, IconHistory, IconPrinter, IconSliders, IconDownload } from '@/components/ui/Icons';
 import { InventoryItem, StockLog } from './types';
+import { useCan } from '@/lib/auth/can';
 
 interface InventoryTableProps {
   inventory: InventoryItem[];
@@ -10,24 +11,41 @@ interface InventoryTableProps {
   onAdjustStock: () => void;
   onViewHistory: (item: InventoryItem) => void;
   onPrint: (item: InventoryItem) => void;
+  onExport?: () => void;
+  /** Column heading for the location-scoped figure, e.g. "On Hand (HQ)". */
+  onHandLabel?: string;
+  /**
+   * Set when no single location is selected. An adjustment needs one target,
+   * and defaulting to head office behind the user's back is how stock ends up
+   * in the wrong place.
+   */
+  adjustDisabledReason?: string;
+  /**
+   * False when no single location is selected, in which case the company total
+   * is already the On Hand figure and a second column would just repeat it.
+   */
+  showTotal?: boolean;
 }
 
-const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
+const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-blue-500 transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
 
-const logIcon = (t: string) => t === 'sale' ? '🛍️' : t === 'receive' ? '📦' : '🔧';
-const logColorCls = (t: string) => t === 'sale' ? 'text-[var(--danger)] bg-[var(--danger-soft)]' : t === 'receive' ? 'text-[var(--success)] bg-[var(--success-soft)]' : 'text-[var(--warning)] bg-[var(--warning-soft)]';
-const stockColorCls = (s: string) => s === 'ok' ? 'text-[var(--text)]' : s === 'low' ? 'text-[var(--warning)]' : 'text-[var(--danger)]';
-const stockBadge = (s: string, onHand?: number) => {
-  if (s === 'ok')       return <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--success-soft)] text-[var(--success)]">In stock{typeof onHand === 'number' ? ` — ${onHand} left` : ''}</span>;
-  if (s === 'low')      return <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--warning-soft)] text-[var(--warning)]">Low — {onHand ?? 0} left</span>;
-  if (s === 'critical') return <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--danger-soft)] text-[var(--danger)]">Critical — {onHand ?? 0} left</span>;
-  return <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--danger-soft)] text-[var(--danger)]">Out of stock</span>;
+const logIcon = (t: string) => t === 'sale' ? '🛍️' : t === 'receive' ? '📦' : t === 'damage' ? '⚠️' : t === 'transfer' ? '↔️' : '🔧';
+const logColorCls = (t: string) => t === 'sale' ? 'text-red-400 bg-red-500/10' : t === 'receive' ? 'text-emerald-400 bg-emerald-500/10' : t === 'damage' ? 'text-red-400 bg-red-500/10' : t === 'transfer' ? 'text-blue-400 bg-blue-500/10' : 'text-amber-400 bg-amber-500/10';
+const stockColorCls = (s: string) => s === 'ok' ? 'text-[var(--text)]' : s === 'low' ? 'text-amber-400' : 'text-red-400';
+const stockBadge = (s: string) => {
+  if (s === 'ok')       return <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400">In Stock</span>;
+  if (s === 'low')      return <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-400">Low</span>;
+  if (s === 'critical') return <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-400">Critical</span>;
+  return <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-400">Out</span>;
 };
 
-export function InventoryTable({ inventory, logs, onAddInventory, onAdjustStock, onViewHistory, onPrint }: InventoryTableProps) {
+export function InventoryTable({ inventory, logs, onAddInventory, onAdjustStock, onViewHistory, onPrint, onExport, onHandLabel = 'On Hand', adjustDisabledReason, showTotal = true }: InventoryTableProps) {
   const [tab, setTab] = useState<'stock' | 'logs'>('stock');
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('All');
+  const { has } = useCan();
+  const canAdjust = has('stock:manage');
+  const canAdd = has('products:manage');
 
   // Real categories off the loaded products. The old list was hardcoded
   // ('Electronics', 'Cases', …) and matched against the product *name*, so
@@ -64,7 +82,7 @@ export function InventoryTable({ inventory, logs, onAddInventory, onAdjustStock,
             <IconSearch size={14} />
           </span>
           <input 
-            className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all" 
+            className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-blue-500 transition-all" 
             placeholder={tab === 'stock' ? "Search by name or code…" : "Search logs…"} 
             value={search} 
             onChange={e => setSearch(e.target.value)} 
@@ -79,24 +97,44 @@ export function InventoryTable({ inventory, logs, onAddInventory, onAdjustStock,
         <div className="flex-1" />
         {tab === 'stock' && (
           <>
-            <button
-              onClick={onAdjustStock}
-              className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--warning)] hover:bg-[var(--warning)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
-            >
-              <IconSliders size={12} /> Adjust Stock
-            </button>
-            <button
-              onClick={onAddInventory}
-              className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
-            >
-              <IconPlus size={12} /> Add Inventory
-            </button>
+            {canAdjust && (
+              <button
+                onClick={onAdjustStock}
+                disabled={!!adjustDisabledReason}
+                title={adjustDisabledReason}
+                className="h-9 flex items-center gap-1.5 px-3.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(245,158,11,0.3)] transition-all disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-amber-500"
+              >
+                <IconSliders size={12} /> Adjust Stock
+              </button>
+            )}
+            {onExport && (
+              <button
+                onClick={onExport}
+                className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-lg text-[13px] font-semibold transition-all"
+              >
+                <IconDownload size={12} /> Export XLS
+              </button>
+            )}
+            {canAdd && (
+              <button
+                onClick={onAddInventory}
+                className="h-9 flex items-center gap-1.5 px-3.5 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
+              >
+                <IconPlus size={12} /> Add Inventory
+              </button>
+            )}
           </>
         )}
       </div>
 
       {tab === 'stock' ? (
-        <StockTable items={filtered} onViewHistory={onViewHistory} onPrint={onPrint} />
+        <StockTable
+          items={filtered}
+          onViewHistory={onViewHistory}
+          onPrint={onPrint}
+          onHandLabel={onHandLabel}
+          showTotal={showTotal}
+        />
       ) : (
         <LogsTable logs={logs} />
       )}
@@ -113,7 +151,7 @@ export function InventoryTable({ inventory, logs, onAddInventory, onAdjustStock,
             <button 
               key={p} 
               className={`h-7 min-w-[28px] px-2 flex items-center justify-center rounded-md text-xs font-semibold transition-all ${
-                i === 1 ? 'bg-[var(--primary)] text-white' : 'bg-[var(--input-bg)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)]'
+                i === 1 ? 'bg-blue-500 text-white' : 'bg-[var(--input-bg)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)]'
               }`}
             >
               {p}
@@ -125,13 +163,29 @@ export function InventoryTable({ inventory, logs, onAddInventory, onAdjustStock,
   );
 }
 
-function StockTable({ items, onViewHistory, onPrint }: { items: InventoryItem[]; onViewHistory: (item: InventoryItem) => void; onPrint: (item: InventoryItem) => void }) {
+function StockTable({ items, onViewHistory, onPrint, onHandLabel, showTotal }: {
+  items: InventoryItem[];
+  onViewHistory: (item: InventoryItem) => void;
+  onPrint: (item: InventoryItem) => void;
+  onHandLabel: string;
+  showTotal: boolean;
+}) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full border-collapse">
         <thead>
           <tr>
-            {['Product', 'Code', 'On Hand', 'Reserved', 'Available', 'Reorder Pt.', 'Status', 'Actions'].map(h => (
+            {[
+              'Product',
+              'Code',
+              onHandLabel,
+              ...(showTotal ? ['Total'] : []),
+              'Reserved',
+              'Available',
+              'Reorder Pt.',
+              'Status',
+              'Actions',
+            ].map(h => (
               <th key={h} className="px-3.5 py-2.5 text-left text-[10px] font-bold uppercase tracking-widest text-subtle border-b border-[var(--border)] bg-[var(--surface-2)] whitespace-nowrap">
                 {h}
               </th>
@@ -142,22 +196,25 @@ function StockTable({ items, onViewHistory, onPrint }: { items: InventoryItem[];
           {items.map(item => (
             <tr 
               key={item.productCode} 
-              className={`hover:bg-[var(--input-bg)] transition-colors ${(item.status === 'critical' || item.status === 'out') ? 'bg-[color-mix(in_srgb,var(--danger)_4%,transparent)]' : ''}`}
+              className={`hover:bg-[var(--input-bg)] transition-colors ${(item.status === 'critical' || item.status === 'out') ? 'bg-red-500/[0.04]' : ''}`}
             >
               <td className="px-3.5 py-3 border-b border-[var(--border)] font-semibold text-[var(--text)] text-[13px]">{item.name}</td>
               <td className="px-3.5 py-3 border-b border-[var(--border)]">
                 <span className="font-mono text-[11px] text-subtle">{item.productCode}</span>
               </td>
               <td className={`px-3.5 py-3 border-b border-[var(--border)] font-extrabold tabular-nums ${stockColorCls(item.status)}`}>{item.onHand}</td>
+              {showTotal && (
+                <td className="px-3.5 py-3 border-b border-[var(--border)] text-muted font-semibold tabular-nums text-xs">{item.totalStock}</td>
+              )}
               <td className="px-3.5 py-3 border-b border-[var(--border)] text-subtle tabular-nums text-xs">{item.reserved}</td>
               <td className={`px-3.5 py-3 border-b border-[var(--border)] font-extrabold tabular-nums ${stockColorCls(item.status)}`}>{item.available}</td>
               <td className="px-3.5 py-3 border-b border-[var(--border)] text-subtle tabular-nums text-xs">{item.reorder}</td>
-              <td className="px-3.5 py-3 border-b border-[var(--border)]">{stockBadge(item.status, item.onHand)}</td>
+              <td className="px-3.5 py-3 border-b border-[var(--border)]">{stockBadge(item.status)}</td>
               <td className="px-3.5 py-3 border-b border-[var(--border)]">
                 <div className="flex items-center gap-1">
                   <button
                     onClick={() => onViewHistory(item)}
-                    className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-[var(--primary)] hover:bg-[var(--primary-soft)] transition-all"
+                    className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-blue-400 hover:bg-blue-500/10 transition-all"
                     title="View History"
                   >
                     <IconHistory size={14} />
@@ -180,6 +237,14 @@ function StockTable({ items, onViewHistory, onPrint }: { items: InventoryItem[];
 }
 
 function LogsTable({ logs }: { logs: StockLog[] }) {
+  if (logs.length === 0) {
+    return (
+      <div className="text-center py-12 text-subtle text-[13px]">
+        No stock movements logged yet.
+      </div>
+    );
+  }
+
   return (
     <div>
       {logs.map((log, i) => (
@@ -189,10 +254,12 @@ function LogsTable({ logs }: { logs: StockLog[] }) {
           </div>
           <div className="flex-1 min-w-0">
             <div className="text-[13px] font-semibold text-[var(--text)]">{log.product}</div>
-            <div className="text-[11px] text-subtle mt-px">{log.ref} · {log.user}</div>
+            <div className="text-[11px] text-subtle mt-px">
+              {log.fromBranch && log.toBranch ? `${log.fromBranch} → ${log.toBranch} · ` : ''}{log.ref} · {log.user}
+            </div>
           </div>
           <div className="text-right">
-            <div className={`text-sm font-extrabold tabular-nums ${log.qty > 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>
+            <div className={`text-sm font-extrabold tabular-nums ${log.qty > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
               {log.qty > 0 ? '+' : ''}{log.qty}
             </div>
             <div className="text-[10px] text-subtle">{log.time}</div>

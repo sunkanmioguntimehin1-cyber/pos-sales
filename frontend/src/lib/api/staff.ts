@@ -5,8 +5,25 @@ export interface Staff {
   name: string;
   email?: string;
   phone?: string;
-  role: 'admin' | 'manager' | 'cashier';
+  /**
+   * The role key stored on the record — a string naming a role in /api/roles
+   * (e.g. 'cashier'), not a foreign key. See `roleName` for the display name.
+   */
+  role: string;
+  roleName?: string;
+  roleColor?: string;
   status: 'active' | 'inactive';
+  /**
+   * The location this person works at. `null` on a database that predates
+   * branch assignment and has not been backfilled since — the backend never
+   * treats it as "works everywhere", it files those at the head office on boot.
+   */
+  branchId: string | null;
+  /** Present only when the list was read with the branch populated. */
+  branchName?: string;
+  branchType?: 'head_office' | 'branch';
+  /** Whether a POS passcode has been set (the hash itself is never sent). */
+  hasPin?: boolean;
   createdAt: string;
 }
 
@@ -16,18 +33,25 @@ export interface CreateStaffData {
   phone?: string;
   password?: string;
   pin?: string;
-  role: 'admin' | 'manager' | 'cashier';
+  /** A role key that must exist — the backend validates it against /api/roles. */
+  role: string;
   status?: 'active' | 'inactive';
+  /** Omit to file this person at the head office. */
+  branchId?: string;
 }
 
 export type UpdateStaffData = Partial<CreateStaffData>;
 
 export const staffApi = {
-  getAll: (params?: { role?: string; status?: string; search?: string }) => {
+  getAll: (params?: { role?: string; status?: string; search?: string; branchId?: string }) => {
     const searchParams = new URLSearchParams();
     if (params?.role) searchParams.set('role', params.role);
     if (params?.status) searchParams.set('status', params.status);
     if (params?.search) searchParams.set('search', params.search);
+    // Narrows to staff who work at this location, plus admins, who are not
+    // location-bound. Used by the POS so a sale cannot be rung up by someone
+    // based at a different branch.
+    if (params?.branchId) searchParams.set('branchId', params.branchId);
     const query = searchParams.toString();
     return api.get<{ staff: Staff[] }>(`/api/staff${query ? `?${query}` : ''}`).then(res => res.data.staff);
   },
@@ -49,4 +73,12 @@ export const staffApi = {
       '/api/staff/verify-pin',
       { staffId, pin }
     ).then(res => res.data),
+
+  /** Set the signed-in user's own POS passcode. `currentPin` is required when one already exists. */
+  setMyPin: (data: { pin: string; currentPin?: string }) =>
+    api.put<{ success: boolean }>('/api/staff/me/pin', data).then(res => res.data),
+
+  /** Change the signed-in user's own login password; the current one is always required. */
+  changeMyPassword: (data: { currentPassword: string; newPassword: string }) =>
+    api.put<{ success: boolean }>('/api/staff/me/password', data).then(res => res.data),
 };

@@ -8,6 +8,8 @@ import { InventoryFormData, emptyInventoryFormData } from './types';
 interface AddInventoryModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Whether the user may enter a cost price; hidden for Mid Admin. */
+  canViewCost?: boolean;
   /** Only the fields that map onto the product schema are passed through. */
   onAdd: (item: {
     productCode: string;
@@ -25,7 +27,7 @@ const generateProductCode = (): string => {
   return `PRD-${timestamp}-${random}`;
 };
 
-export function AddInventoryModal({ isOpen, onClose, onAdd }: AddInventoryModalProps) {
+export function AddInventoryModal({ isOpen, onClose, canViewCost = true, onAdd }: AddInventoryModalProps) {
   const {
     control,
     handleSubmit,
@@ -113,14 +115,14 @@ export function AddInventoryModal({ isOpen, onClose, onAdd }: AddInventoryModalP
           </button>
           <button
             onClick={handleSubmit(onFormSubmit)}
-            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
+            className="h-9 px-4 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
           >
             Add Inventory
           </button>
         </>
       }
     >
-      <InventoryForm control={control} errors={errors} />
+      <InventoryForm control={control} errors={errors} canViewCost={canViewCost} />
     </Modal>
   );
 }

@@ -7,6 +7,16 @@ const orderItemSchema = new Schema({
   quantity: { type: Number, required: true, min: 1 },
   unitPrice: { type: Number, required: true, min: 0 },
   totalPrice: { type: Number, required: true, min: 0 },
+  /**
+   * The location this unit was actually drawn from, which is not necessarily
+   * the order header's branchId (the POS lets a cashier pick which till's
+   * location to sell from). Restoring stock on cancel or refund has to credit
+   * back the location it left, or the totals drift.
+   *
+   * Optional: orders placed before per-location stock existed have no value
+   * here and fall back to the header branch.
+   */
+  locationId: { type: Schema.Types.ObjectId, ref: 'Branch' },
 }, { _id: false });
 
 const orderSchema = new Schema(
@@ -15,6 +25,14 @@ const orderSchema = new Schema(
     items: { type: [orderItemSchema], required: true },
     subtotal: { type: Number, required: true, min: 0 },
     tax: { type: Number, default: 0, min: 0 },
+    /**
+     * Discount actually given on this sale: the amount deducted from the
+     * tax-inclusive total, plus the store rate (%) that produced it. Stored so
+     * receipts, order history and reports can show what was given up rather
+     * than only the net total.
+     */
+    discount: { type: Number, default: 0, min: 0 },
+    discountRate: { type: Number, default: 0, min: 0, max: 100 },
     total: { type: Number, required: true, min: 0 },
     paymentMethod: { type: String },
     status: { 

@@ -54,29 +54,20 @@ export function Topbar({ title, subtitle, actions, onOpenMobileNav }: TopbarProp
 
   return (
     <header
-      className="sticky top-0 z-30 flex h-16 flex-shrink-0 items-center gap-3 border-b px-4 sm:px-6"
-      style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)', boxShadow: 'var(--shadow-xs)' }}
+      className="glass sticky top-0 z-30 flex h-16 flex-shrink-0 items-center gap-3 border-b px-4 sm:px-6"
+      style={{ borderColor: 'var(--border)' }}
     >
       <button onClick={onOpenMobileNav} className="icon-btn lg:hidden" aria-label="Open navigation">
         <IconMenu size={16} />
       </button>
 
       <div className="min-w-0 flex-shrink-0">
-        <nav aria-label="Breadcrumb" className="hidden text-[11px] font-medium text-subtle sm:block">
-          <span>Home</span>
-          {title !== 'Dashboard' && (
-            <>
-              <span className="mx-1.5">/</span>
-              <span style={{ color: 'var(--primary)' }}>{title}</span>
-            </>
-          )}
-        </nav>
-        <h1 className="truncate text-[16px] font-bold tracking-tight">{title}</h1>
-        {subtitle && <p className="hidden truncate text-[11.5px] text-subtle md:block">{subtitle}</p>}
+        <h1 className="truncate text-[15px] font-bold tracking-tight">{title}</h1>
+        {subtitle && <p className="hidden truncate text-[11.5px] text-subtle sm:block">{subtitle}</p>}
       </div>
 
-      {/* Command search, centred */}
-      <div className="relative mx-auto hidden w-full max-w-md flex-1 md:block">
+      {/* Search */}
+      <div className="relative ml-2 hidden max-w-sm flex-1 md:block">
         <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-subtle">
           <IconSearch size={15} />
         </span>
@@ -84,9 +75,8 @@ export function Topbar({ title, subtitle, actions, onOpenMobileNav }: TopbarProp
           ref={searchRef}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className="input h-10 rounded-full pl-9 pr-16"
-          placeholder="Search products, orders, customers…"
-          aria-label="Search"
+          className="input h-10 pl-9 pr-16"
+          placeholder="Search products, orders…"
         />
         {search ? (
           <button
@@ -134,7 +124,7 @@ export function Topbar({ title, subtitle, actions, onOpenMobileNav }: TopbarProp
           <button
             onClick={() => setMenuOpen((v) => !v)}
             className="flex h-9 w-9 items-center justify-center rounded-full text-[11px] font-bold text-white transition-transform hover:scale-105"
-            style={{ backgroundColor: 'var(--primary)' }}
+            style={{ background: 'linear-gradient(135deg, var(--primary), var(--accent))' }}
             aria-label="Account menu"
           >
             {initials(user?.name)}

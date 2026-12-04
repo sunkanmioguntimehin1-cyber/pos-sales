@@ -12,12 +12,16 @@ interface ReceiptModalProps {
   total: number;
   tax: number;
   subtotal: number;
+  discount?: number;
+  discountRate?: number;
+  taxRate?: number;
+  taxIncluded?: boolean;
   paymentMethod: string;
   staffName: string;
   orderNumber?: string;
 }
 
-export function ReceiptModal({ isOpen, onClose, customer, cart, total, tax, subtotal, paymentMethod, staffName, orderNumber }: ReceiptModalProps) {
+export function ReceiptModal({ isOpen, onClose, customer, cart, total, tax, subtotal, discount = 0, discountRate = 0, taxRate = 8.25, taxIncluded = false, paymentMethod, staffName, orderNumber }: ReceiptModalProps) {
   // `email` was only seeded on mount, so opening the receipt for a customer
   // created during the sale left the field blank. The parent keys this
   // component on the order number, so each sale starts from clean state —
@@ -60,7 +64,7 @@ export function ReceiptModal({ isOpen, onClose, customer, cart, total, tax, subt
             <button
               onClick={handleSendReceipt}
               disabled={!email || isSending}
-              className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50 text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all flex items-center gap-2"
+              className="h-9 px-4 bg-blue-500 hover:bg-blue-600 disabled:opacity-50 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all flex items-center gap-2"
             >
               {isSending ? (
                 <>Sending...</>
@@ -78,7 +82,7 @@ export function ReceiptModal({ isOpen, onClose, customer, cart, total, tax, subt
       <div className="flex flex-col gap-4">
         {sent ? (
           <div className="flex flex-col items-center gap-4 py-6">
-            <div className="w-16 h-16 rounded-full bg-[var(--success-soft)] border-2 border-[var(--success)] flex items-center justify-center text-[var(--success)]">
+            <div className="w-16 h-16 rounded-full bg-emerald-500/15 border-2 border-emerald-500 flex items-center justify-center text-emerald-400">
               <IconCheck size={32} />
             </div>
             <div className="text-center">
@@ -88,8 +92,8 @@ export function ReceiptModal({ isOpen, onClose, customer, cart, total, tax, subt
           </div>
         ) : (
           <>
-            <div className="flex items-center gap-3 p-3 bg-[var(--primary-soft)] border border-[color-mix(in_srgb,var(--primary)_25%,transparent)] rounded-lg">
-              <div className="w-10 h-10 rounded-full bg-[var(--primary-soft)] flex items-center justify-center text-[var(--primary)]">
+            <div className="flex items-center gap-3 p-3 bg-blue-500/10 border border-blue-500/20 rounded-lg">
+              <div className="w-10 h-10 rounded-full bg-blue-500/15 flex items-center justify-center text-blue-400">
                 <IconMail size={18} />
               </div>
               <div>
@@ -106,7 +110,7 @@ export function ReceiptModal({ isOpen, onClose, customer, cart, total, tax, subt
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all"
+                className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-blue-500 transition-all"
                 placeholder="customer@email.com"
               />
             </div>
@@ -118,15 +122,21 @@ export function ReceiptModal({ isOpen, onClose, customer, cart, total, tax, subt
               <div className="p-4">
                 <div className="flex justify-between text-[11px] text-muted mb-1">
                   <span>Subtotal</span>
-                  <span>${subtotal.toFixed(2)}</span>
+                  <span>₦{subtotal.toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between text-[11px] text-muted mb-2">
-                  <span>Tax (8.25%)</span>
-                  <span>${tax.toFixed(2)}</span>
+                  <span>Tax ({taxRate.toFixed(2)}%){taxIncluded ? ' · included' : ''}</span>
+                  <span>₦{tax.toFixed(2)}</span>
                 </div>
+                {discount > 0 && (
+                  <div className="flex justify-between text-[11px] text-amber-400 mb-2">
+                    <span>Discount{discountRate > 0 ? ` (${discountRate.toFixed(2)}%)` : ''}</span>
+                    <span>-₦{discount.toFixed(2)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between text-[13px] font-bold text-[var(--text)] pt-2 border-t border-[var(--border)]">
                   <span>Total</span>
-                  <span>${total.toFixed(2)}</span>
+                  <span>₦{total.toFixed(2)}</span>
                 </div>
                 <div className="mt-3 pt-3 border-t border-[var(--border)]">
                   {orderNumber && (

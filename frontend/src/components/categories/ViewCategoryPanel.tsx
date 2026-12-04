@@ -29,7 +29,7 @@ export function ViewCategoryPanel({ isOpen, onClose, category, onEdit, onDelete 
   };
 
   const statusBadge = (isActive: boolean) => {
-    if (isActive) return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--success-soft)] text-[var(--success)]">Active</span>;
+    if (isActive) return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400">Active</span>;
     return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--input-bg)] text-muted">Inactive</span>;
   };
 
@@ -46,13 +46,13 @@ export function ViewCategoryPanel({ isOpen, onClose, category, onEdit, onDelete 
         <>
           <button 
             onClick={() => category && onDelete(category)} 
-            className="h-9 px-4 bg-[var(--danger-soft)] border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] text-[var(--danger)] hover:bg-[var(--danger)] hover:text-white rounded-lg text-[13px] font-semibold transition-all"
+            className="h-9 px-4 bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500 hover:text-white rounded-lg text-[13px] font-semibold transition-all"
           >
             Delete
           </button>
           <button 
             onClick={() => category && onEdit(category)} 
-            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
+            className="h-9 px-4 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
           >
             Edit Category
           </button>
@@ -80,11 +80,11 @@ export function ViewCategoryPanel({ isOpen, onClose, category, onEdit, onDelete 
           <div className="grid grid-cols-2 gap-3">
             <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-lg p-4">
               <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1">Products</div>
-              <div className="text-[24px] font-extrabold text-[var(--primary)]">{category.productCount}</div>
+              <div className="text-[24px] font-extrabold text-blue-400">{category.productCount}</div>
             </div>
             <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-lg p-4">
               <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1">Status</div>
-              <div className={`text-[16px] font-bold ${category.isActive ? 'text-[var(--success)]' : 'text-muted'}`}>
+              <div className={`text-[16px] font-bold ${category.isActive ? 'text-emerald-400' : 'text-muted'}`}>
                 {category.isActive ? 'Active' : 'Inactive'}
               </div>
             </div>

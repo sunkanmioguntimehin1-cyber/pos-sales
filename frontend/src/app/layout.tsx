@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="light h-full">
+    <html lang="en" className="dark h-full">
       <body className="h-full antialiased">
         <Providers>{children}</Providers>
         <Toaster 

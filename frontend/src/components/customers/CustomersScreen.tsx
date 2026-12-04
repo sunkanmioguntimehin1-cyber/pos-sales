@@ -1,25 +1,29 @@
 'use client';
 import { useState } from 'react';
-import { IconSearch, IconEye, IconHistory } from '@/components/ui/Icons';
+import { IconSearch, IconEye, IconHistory, IconPlus } from '@/components/ui/Icons';
 import { SidePanel } from '@/components/ui/SidePanel';
 import { CustomerHistoryPanel } from './CustomerHistoryPanel';
+import { AddCustomerModal } from '@/components/pos/AddCustomerModal';
 import { SkeletonTable } from '@/components/ui/Skeleton';
-import { useCustomers, Customer } from '@/lib/hooks';
+import { useCustomers, useCreateCustomer, Customer } from '@/lib/hooks';
 
 const tierBadge: Record<string, string> = {
-  platinum: 'bg-[var(--primary-soft)] text-[var(--primary)]',
-  gold: 'bg-[var(--warning-soft)] text-[var(--warning)]',
+  platinum: 'bg-violet-500/15 text-violet-400',
+  gold: 'bg-amber-500/15 text-amber-400',
   silver: 'bg-[var(--input-bg)] text-muted',
-  bronze: 'bg-[var(--warning-soft)] text-[var(--warning)]',
+  bronze: 'bg-orange-500/15 text-orange-400',
 };
 
-const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
+const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-blue-500 transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
 
 export function CustomersScreen() {
   const [search, setSearch] = useState('');
   const [tierFilter, setTierFilter] = useState('all');
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isAddOpen, setIsAddOpen] = useState(false);
+
+  const createCustomer = useCreateCustomer();
 
   const { data: customers = [], isLoading } = useCustomers({
     // Lowercase enum values — 'Platinum' would never match the stored tier.
@@ -40,6 +44,18 @@ export function CustomersScreen() {
     setIsHistoryOpen(true);
   };
 
+  const handleAddCustomer = async (data: {
+    name: string;
+    phone: string;
+    email: string;
+    address?: string;
+    weddingAnniversary?: string;
+    proposalAnniversary?: string;
+    notes?: string;
+  }) => {
+    await createCustomer.mutateAsync(data);
+  };
+
   const totalCustomers = customers.length;
   const loyaltyMembers = customers.filter(c => c.tier !== 'bronze').length;
   const totalSpent = customers.reduce((sum, c) => sum + (c.totalSpent || 0), 0);
@@ -49,19 +65,19 @@ export function CustomersScreen() {
       <div className="grid grid-cols-4 gap-3">
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Total Customers</div>
-          <div className="text-[24px] font-extrabold text-[var(--primary)]">{isLoading ? '...' : totalCustomers.toLocaleString()}</div>
+          <div className="text-[24px] font-extrabold text-blue-400">{isLoading ? '...' : totalCustomers.toLocaleString()}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Active (30d)</div>
-          <div className="text-[24px] font-extrabold text-[var(--success)]">{isLoading ? '...' : '312'}</div>
+          <div className="text-[24px] font-extrabold text-emerald-400">{isLoading ? '...' : '312'}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Avg. Lifetime Value</div>
-          <div className="text-[24px] font-extrabold text-[var(--text)]">{isLoading ? '...' : `$${(totalSpent / totalCustomers || 0).toFixed(0)}`}</div>
+          <div className="text-[24px] font-extrabold text-[var(--text)]">{isLoading ? '...' : `₦${(totalSpent / totalCustomers || 0).toFixed(0)}`}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Loyalty Members</div>
-          <div className="text-[24px] font-extrabold text-[var(--primary)]">{isLoading ? '...' : loyaltyMembers.toLocaleString()}</div>
+          <div className="text-[24px] font-extrabold text-violet-400">{isLoading ? '...' : loyaltyMembers.toLocaleString()}</div>
         </div>
       </div>
 
@@ -72,7 +88,7 @@ export function CustomersScreen() {
               <IconSearch size={14} />
             </span>
             <input
-              className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all"
+              className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-blue-500 transition-all"
               placeholder="Search customers..."
               value={search}
               onChange={e => setSearch(e.target.value)}
@@ -85,18 +101,25 @@ export function CustomersScreen() {
             <option value="silver">Silver</option>
             <option value="bronze">Bronze</option>
           </select>
+          <button
+            onClick={() => setIsAddOpen(true)}
+            className="h-9 px-3 flex items-center gap-1.5 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all whitespace-nowrap"
+          >
+            <IconPlus size={14} />
+            Add Customer
+          </button>
         </div>
 
         <div className="overflow-x-auto">
           {isLoading ? (
             <div className="p-4">
-              <SkeletonTable rows={5} cols={7} />
+              <SkeletonTable rows={5} cols={8} />
             </div>
           ) : (
             <table className="w-full border-collapse">
               <thead>
                 <tr>
-                  {['Customer', 'Phone', 'Tier', 'Visits', 'Total Spent', 'Last Visit', 'Actions'].map(h => (
+                  {['Customer', 'Phone', 'Branch', 'Tier', 'Visits', 'Total Spent', 'Last Visit', 'Actions'].map(h => (
                     <th key={h} className="px-3.5 py-2.5 text-left text-[10px] font-bold uppercase tracking-widest text-subtle border-b border-[var(--border)] bg-[var(--surface-2)] whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
@@ -106,7 +129,7 @@ export function CustomersScreen() {
                   <tr key={customer.id} className="hover:bg-[var(--input-bg)] transition-colors">
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-[30px] h-[30px] rounded-full bg-[var(--primary)] flex items-center justify-center text-[10px] font-extrabold text-white flex-shrink-0">
+                        <div className="w-[30px] h-[30px] rounded-full bg-gradient-to-br from-blue-500 to-violet-500 flex items-center justify-center text-[10px] font-extrabold text-white flex-shrink-0">
                           {customer.name.split(' ').map(n => n[0]).join('')}
                         </div>
                         <div>
@@ -116,19 +139,24 @@ export function CustomersScreen() {
                       </div>
                     </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)] text-muted text-xs">{customer.phone}</td>
+                    <td className="px-3.5 py-3 border-b border-[var(--border)] text-muted text-xs">
+                      {customer.branches && customer.branches.length > 0
+                        ? customer.branches.join(', ')
+                        : <span className="text-subtle">-</span>}
+                    </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
                       <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${tierBadge[customer.tier]}`}>
                         ★ {customer.tier.charAt(0).toUpperCase() + customer.tier.slice(1)}
                       </span>
                     </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)] tabular-nums text-[var(--text)] text-xs">{customer.visitCount || 0}</td>
-                    <td className="px-3.5 py-3 border-b border-[var(--border)] font-bold text-[var(--success)] tabular-nums text-xs">${(customer.totalSpent || 0).toLocaleString()}</td>
+                    <td className="px-3.5 py-3 border-b border-[var(--border)] font-bold text-emerald-400 tabular-nums text-xs">₦{(customer.totalSpent || 0).toLocaleString()}</td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)] text-xs text-subtle">{customer.lastVisit || '-'}</td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
                       <div className="flex items-center gap-1">
                         <button
                           onClick={() => handleViewHistory(customer)}
-                          className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-[var(--primary)] hover:bg-[var(--primary-soft)] transition-all"
+                          className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-blue-400 hover:bg-blue-500/10 transition-all"
                           title="View Purchase History"
                         >
                           <IconHistory size={14} />
@@ -166,6 +194,12 @@ export function CustomersScreen() {
       >
         <CustomerHistoryPanel customer={selectedCustomer} />
       </SidePanel>
+
+      <AddCustomerModal
+        isOpen={isAddOpen}
+        onClose={() => setIsAddOpen(false)}
+        onAdd={handleAddCustomer}
+      />
     </div>
   );
 }
