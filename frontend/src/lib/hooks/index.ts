@@ -1,10 +1,11 @@
 export { useLogin, useLogout } from './useAuth';
 export { useStore, useUpdateStore } from './useStore';
-export { useStaff, useStaffById, useCreateStaff, useUpdateStaff, useDeleteStaff, useVerifyPin, type Staff } from './useStaff';
+export { useStaff, useStaffById, useCreateStaff, useUpdateStaff, useDeleteStaff, useVerifyPin, useSetMyPin, useChangeMyPassword, type Staff } from './useStaff';
+export { useRoles, useCreateRole, useUpdateRole, useDeleteRole, type Role, type PermissionKey } from './useRoles';
 export {
-  useProducts, useProduct, useCreateProduct, useUpdateProduct, useDeleteProduct, useAdjustStock,
+  useProducts, useProduct, useProductStock, useCreateProduct, useUpdateProduct, useDeleteProduct, useAdjustStock, useSetStockTarget,
   useCategories, useCreateCategory, useUpdateCategory, useDeleteCategory,
-  type Product, type Category,
+  type Product, type Category, type ProductStockLevel,
   getProductCategoryName, getProductCategoryId,
 } from './useProducts';
 export {
@@ -12,4 +13,9 @@ export {
   getOrderCustomerName, getOrderStaffName, getOrderBranchName,
 } from './useOrders';
 export { useCustomers, useCustomer, useCreateCustomer, useUpdateCustomer, useDeleteCustomer, type Customer } from './useCustomers';
-export { useBranches, useBranch, useCreateBranch, useUpdateBranch, useDeleteBranch, type Branch } from './useBranches';
+export { useBranches, useBranch, useActiveBranch, useCreateBranch, useUpdateBranch, useDeleteBranch, type Branch } from './useBranches';
+export {
+  useTransfers, useCreateTransfer, type StockTransfer,
+  getTransferFromName, getTransferToName, getTransferStaffName, getTransferCounterparty,
+} from './useTransfers';
+export { useStockMovements, MOVEMENTS_KEY, type StockMovement, type StockMovementType } from './useStockMovements';

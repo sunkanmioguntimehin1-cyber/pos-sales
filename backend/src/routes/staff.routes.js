@@ -1,16 +1,20 @@
 import { Router } from 'express';
-import { getStaff, getStaffMember, createStaff, updateStaff, deleteStaff, verifyPin } from '../controllers/staff.controller.js';
-import { authMiddleware } from '../middleware/auth.middleware.js';
+import { getStaff, getStaffMember, createStaff, updateStaff, deleteStaff, verifyPin, setMyPin, changeMyPassword } from '../controllers/staff.controller.js';
+import { authMiddleware, requirePermission } from '../middleware/auth.middleware.js';
 
 const router = Router();
 
 router.use(authMiddleware);
 
-router.get('/', getStaff);
-router.post('/', createStaff);
-router.post('/verify-pin', verifyPin);
-router.get('/:staffId', getStaffMember);
-router.put('/:staffId', updateStaff);
-router.delete('/:staffId', deleteStaff);
+router.get('/', requirePermission('staff:view'), getStaff);
+router.post('/', requirePermission('staff:manage'), createStaff);
+router.post('/verify-pin', requirePermission('pos'), verifyPin);
+// Self-service: any signed-in staff manages their own passcode and password.
+// Declared before the `/:staffId` routes so the literal "me" is never read as an id.
+router.put('/me/pin', setMyPin);
+router.put('/me/password', changeMyPassword);
+router.get('/:staffId', requirePermission('staff:view'), getStaffMember);
+router.put('/:staffId', requirePermission('staff:manage'), updateStaff);
+router.delete('/:staffId', requirePermission('staff:manage'), deleteStaff);
 
 export default router;
