@@ -199,10 +199,10 @@ export function InventoryScreen() {
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-4 gap-3">
         {[
-          { label: 'Total Products', value: inventory.length.toString(), color: 'text-blue-400'    },
+          { label: 'Total Products', value: inventory.length.toString(), color: 'text-[var(--primary)]'    },
           { label: 'Total Units',    value: totalUnits.toLocaleString(), color: 'text-[var(--text)]'   },
-          { label: 'Low Stock',     value: lowStockCount.toString(),    color: 'text-amber-400'   },
-          { label: 'Out of Stock',  value: outOfStockCount.toString(), color: 'text-red-400'     },
+          { label: 'Low Stock',     value: lowStockCount.toString(),    color: 'text-[var(--warning)]'   },
+          { label: 'Out of Stock',  value: outOfStockCount.toString(), color: 'text-[var(--danger)]'     },
         ].map(c => (
           <div key={c.label} className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
             <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">{c.label}</div>
@@ -217,7 +217,7 @@ export function InventoryScreen() {
             <IconStore size={14} />
           </span>
           <select
-            className="h-9 pl-8 pr-8 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] font-semibold outline-none focus:border-blue-500 transition-all appearance-none cursor-pointer bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]"
+            className="h-9 pl-8 pr-8 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] font-semibold outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]"
             value={locationId}
             onChange={(e) => setLocationId(e.target.value)}
             aria-label="Stock location"
@@ -290,7 +290,7 @@ export function InventoryScreen() {
                 const form = document.getElementById('stock-adjustment-form');
                 if (form) form.dispatchEvent(new Event('submit', { bubbles: true }));
               }}
-              className="h-9 px-4 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
+              className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
             >
               Apply to {selectedBranch ? (selectedBranch.type === 'head_office' ? 'HQ' : selectedBranch.name) : 'Head Office'}
             </button>

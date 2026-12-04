@@ -9,8 +9,8 @@ interface UsersAndRolesProps {
 }
 
 const roleColors: Record<string, string> = {
-  admin: 'bg-red-500/15 text-red-400',
-  cashier: 'bg-emerald-500/15 text-emerald-400',
+  admin: 'bg-[var(--danger-soft)] text-[var(--danger)]',
+  cashier: 'bg-[var(--success-soft)] text-[var(--success)]',
 };
 
 const roleLabels: Record<string, string> = {
@@ -118,7 +118,7 @@ export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
         {!isAdding && editingId === null && (
           <button
             onClick={() => setIsAdding(true)}
-            className="h-9 px-4 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all flex items-center gap-2"
+            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all flex items-center gap-2"
           >
             <IconPlus size={14} /> Add User
           </button>
@@ -126,7 +126,7 @@ export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
       </div>
 
       {(isAdding || editingId !== null) && (
-        <div className="bg-[var(--surface-2)] border border-blue-500/30 rounded-xl p-4">
+        <div className="bg-[var(--surface-2)] border border-[color-mix(in_srgb,var(--primary)_35%,transparent)] rounded-xl p-4">
           <div className="text-[13px] font-bold text-[var(--text)] mb-4">
             {editingId !== null ? 'Edit User' : 'Add New User'}
           </div>
@@ -137,7 +137,7 @@ export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
                 type="text"
                 value={formData.name}
                 onChange={e => setFormData({ ...formData, name: e.target.value })}
-                className="w-full h-9 px-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-blue-500"
+                className="w-full h-9 px-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-[var(--primary)]"
                 placeholder="John Doe"
               />
             </div>
@@ -147,7 +147,7 @@ export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
                 type="email"
                 value={formData.email}
                 onChange={e => setFormData({ ...formData, email: e.target.value })}
-                className="w-full h-9 px-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-blue-500"
+                className="w-full h-9 px-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-[var(--primary)]"
                 placeholder="john@example.com"
               />
             </div>
@@ -157,7 +157,7 @@ export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
                 type="tel"
                 value={formData.phone}
                 onChange={e => setFormData({ ...formData, phone: e.target.value })}
-                className="w-full h-9 px-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-blue-500"
+                className="w-full h-9 px-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-[var(--primary)]"
                 placeholder="+31 6 1234 5678"
               />
             </div>
@@ -166,7 +166,7 @@ export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
               <select
                 value={formData.role}
                 onChange={e => setFormData({ ...formData, role: e.target.value as 'admin' | 'cashier' })}
-                className="w-full h-9 px-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-blue-500"
+                className="w-full h-9 px-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-[var(--primary)]"
               >
                 <option value="admin">Admin</option>
                 <option value="cashier">Cashier</option>
@@ -179,7 +179,7 @@ export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
                 maxLength={6}
                 value={formData.pin}
                 onChange={e => setFormData({ ...formData, pin: e.target.value })}
-                className="w-full h-9 px-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-blue-500"
+                className="w-full h-9 px-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-[var(--primary)]"
                 placeholder="****"
               />
             </div>
@@ -188,7 +188,7 @@ export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
               <select
                 value={formData.status}
                 onChange={e => setFormData({ ...formData, status: e.target.value as 'active' | 'inactive' })}
-                className="w-full h-9 px-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-blue-500"
+                className="w-full h-9 px-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-[var(--primary)]"
               >
                 <option value="active">Active</option>
                 <option value="inactive">Inactive</option>
@@ -205,7 +205,7 @@ export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
             <button
               onClick={editingId !== null ? handleUpdate : handleAdd}
               disabled={!formData.name || !formData.email}
-              className="h-9 px-4 bg-blue-500 hover:bg-blue-600 disabled:opacity-50 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
+              className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50 text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
             >
               {editingId !== null ? 'Save Changes' : 'Add User'}
             </button>
@@ -229,7 +229,7 @@ export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
               <tr key={s.id} className="border-b border-[var(--border)] last:border-0 hover:bg-[var(--input-bg)]">
                 <td className="px-4 py-3">
                   <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-[11px] font-bold text-white">
+                    <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[var(--primary)] to-[var(--accent)] flex items-center justify-center text-[11px] font-bold text-white">
                       {s.name.split(' ').map(n => n[0]).join('').toUpperCase()}
                     </div>
                     <div>
@@ -249,7 +249,7 @@ export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
                     onClick={() => toggleStatus(s.id)}
                     className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer transition-colors ${
                       s.status === 'active' 
-                        ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25' 
+                        ? 'bg-[var(--success-soft)] text-[var(--success)] hover:bg-[var(--success)]/25' 
                         : 'bg-[var(--input-bg)] text-muted hover:bg-[var(--input-bg)]'
                     }`}
                   >
@@ -260,13 +260,13 @@ export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
                   <div className="flex items-center justify-end gap-1">
                     <button
                       onClick={() => handleEdit(s.id)}
-                      className="w-7 h-7 rounded-md flex items-center justify-center text-muted hover:text-amber-400 hover:bg-amber-500/10 transition-all"
+                      className="w-7 h-7 rounded-md flex items-center justify-center text-muted hover:text-[var(--warning)] hover:bg-[var(--warning-soft)] transition-all"
                     >
                       <IconEdit size={14} />
                     </button>
                     <button
                       onClick={() => handleDelete(s.id)}
-                      className="w-7 h-7 rounded-md flex items-center justify-center text-muted hover:text-red-400 hover:bg-red-500/10 transition-all"
+                      className="w-7 h-7 rounded-md flex items-center justify-center text-muted hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-all"
                     >
                       <IconTrash size={14} />
                     </button>

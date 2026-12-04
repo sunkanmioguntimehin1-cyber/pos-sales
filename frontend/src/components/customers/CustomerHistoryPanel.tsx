@@ -73,7 +73,7 @@ export function CustomerHistoryPanel({ customer }: CustomerHistoryPanelProps) {
           </div>
           <div className="text-center p-3 bg-[var(--card)] rounded-lg border border-[var(--border)]">
             <div className="text-[10px] text-subtle mb-1">Total Spent</div>
-            <div className="text-lg font-extrabold text-emerald-400">₦{(customer.totalSpent || 0).toLocaleString()}</div>
+            <div className="text-lg font-extrabold text-[var(--success)]">₦{(customer.totalSpent || 0).toLocaleString()}</div>
           </div>
         </div>
         {customer.branches && customer.branches.length > 0 && (
@@ -114,11 +114,11 @@ function OrderCard({ order }: { order: OrderData }) {
     <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl overflow-hidden">
       <div className="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <span className="font-mono text-[11px] text-blue-400 font-semibold">{order.orderId}</span>
+          <span className="font-mono text-[11px] text-[var(--primary)] font-semibold">{order.orderId}</span>
           <span className="text-[10px] text-subtle">·</span>
           <span className="text-[11px] text-muted">{order.date} at {order.time}</span>
         </div>
-        <span className="text-[13px] font-bold text-emerald-400">₦{order.total.toFixed(2)}</span>
+        <span className="text-[13px] font-bold text-[var(--success)]">₦{order.total.toFixed(2)}</span>
       </div>
       
       <div className="px-4 py-3 border-b border-[var(--border)]">
@@ -152,7 +152,7 @@ function OrderCard({ order }: { order: OrderData }) {
           </div>
         </div>
         <div className="flex items-center gap-3 text-[11px] text-subtle">
-          {order.discount > 0 && <span className="text-amber-400">-₦{order.discount.toFixed(2)}</span>}
+          {order.discount > 0 && <span className="text-[var(--warning)]">-₦{order.discount.toFixed(2)}</span>}
           <span>Tax: ₦{order.tax.toFixed(2)}</span>
         </div>
       </div>

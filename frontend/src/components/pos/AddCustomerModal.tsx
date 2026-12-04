@@ -79,15 +79,15 @@ export function AddCustomerModal({ isOpen, onClose, onAdd }: AddCustomerModalPro
           <button
             onClick={handleSubmit(onSubmit)}
             disabled={isSubmitting}
-            className="h-9 px-4 bg-blue-500 hover:bg-blue-600 disabled:opacity-50 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
+            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50 text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
           >
             {isSubmitting ? 'Adding...' : 'Add Customer'}
           </button>
         </>
       }
     >
-      <div className="flex items-center gap-3 mb-4 p-3 bg-blue-500/10 border border-blue-500/20 rounded-lg">
-        <div className="w-10 h-10 rounded-full bg-blue-500/15 flex items-center justify-center text-blue-400">
+      <div className="flex items-center gap-3 mb-4 p-3 bg-[var(--primary-soft)] border border-[color-mix(in_srgb,var(--primary)_25%,transparent)] rounded-lg">
+        <div className="w-10 h-10 rounded-full bg-[var(--primary-soft)] flex items-center justify-center text-[var(--primary)]">
           <IconUser size={18} />
         </div>
         <div>
@@ -105,11 +105,11 @@ export function AddCustomerModal({ isOpen, onClose, onAdd }: AddCustomerModalPro
             {...register('name', { required: 'Name is required' })}
             type="text"
             className={`w-full h-9 px-3 bg-[var(--surface-2)] border rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none transition-all ${
-              errors.name ? 'border-red-500 focus:border-red-500' : 'border-[var(--border-strong)] focus:border-blue-500'
+              errors.name ? 'border-[var(--danger)] focus:border-[var(--danger)]' : 'border-[var(--border-strong)] focus:border-[var(--primary)]'
             }`}
             placeholder="Enter customer name"
           />
-          {errors.name && <span className="text-[11px] text-red-400 mt-1">{errors.name.message}</span>}
+          {errors.name && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.name.message}</span>}
         </div>
 
         <div>
@@ -120,11 +120,11 @@ export function AddCustomerModal({ isOpen, onClose, onAdd }: AddCustomerModalPro
             {...register('phone', { required: 'Phone is required' })}
             type="tel"
             className={`w-full h-9 px-3 bg-[var(--surface-2)] border rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none transition-all ${
-              errors.phone ? 'border-red-500 focus:border-red-500' : 'border-[var(--border-strong)] focus:border-blue-500'
+              errors.phone ? 'border-[var(--danger)] focus:border-[var(--danger)]' : 'border-[var(--border-strong)] focus:border-[var(--primary)]'
             }`}
             placeholder="+31 6 1234 5678"
           />
-          {errors.phone && <span className="text-[11px] text-red-400 mt-1">{errors.phone.message}</span>}
+          {errors.phone && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.phone.message}</span>}
         </div>
 
         <div>
@@ -138,11 +138,11 @@ export function AddCustomerModal({ isOpen, onClose, onAdd }: AddCustomerModalPro
             })}
             type="email"
             className={`w-full h-9 px-3 bg-[var(--surface-2)] border rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none transition-all ${
-              errors.email ? 'border-red-500 focus:border-red-500' : 'border-[var(--border-strong)] focus:border-blue-500'
+              errors.email ? 'border-[var(--danger)] focus:border-[var(--danger)]' : 'border-[var(--border-strong)] focus:border-[var(--primary)]'
             }`}
             placeholder="customer@email.com"
           />
-          {errors.email && <span className="text-[11px] text-red-400 mt-1">{errors.email.message}</span>}
+          {errors.email && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.email.message}</span>}
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -153,7 +153,7 @@ export function AddCustomerModal({ isOpen, onClose, onAdd }: AddCustomerModalPro
             <input
               {...register('weddingAnniversary')}
               type="date"
-              className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-blue-500 transition-all"
+              className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-[var(--primary)] transition-all"
             />
           </div>
           <div>
@@ -163,7 +163,7 @@ export function AddCustomerModal({ isOpen, onClose, onAdd }: AddCustomerModalPro
             <input
               {...register('proposalAnniversary')}
               type="date"
-              className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-blue-500 transition-all"
+              className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-[var(--primary)] transition-all"
             />
           </div>
         </div>
@@ -175,7 +175,7 @@ export function AddCustomerModal({ isOpen, onClose, onAdd }: AddCustomerModalPro
           <input
             {...register('address')}
             type="text"
-            className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-blue-500 transition-all"
+            className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all"
             placeholder="Enter customer address"
           />
         </div>
@@ -187,7 +187,7 @@ export function AddCustomerModal({ isOpen, onClose, onAdd }: AddCustomerModalPro
           <textarea
             {...register('notes')}
             rows={2}
-            className="w-full px-3 py-2 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-blue-500 transition-all resize-none"
+            className="w-full px-3 py-2 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all resize-none"
             placeholder="Optional notes about this customer"
           />
         </div>

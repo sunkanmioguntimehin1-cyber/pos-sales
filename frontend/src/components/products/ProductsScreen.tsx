@@ -13,7 +13,7 @@ import {
 import { CreateProductData } from '@/lib/api/products';
 import { useCan } from '@/lib/auth/can';
 
-const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-blue-500 transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
+const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
 
 const ALL = 'All';
 
@@ -28,10 +28,10 @@ function getProductStatus(p: Product): string {
   return 'active';
 }
 
-function statusBadge(s: string) {
-  if (s === 'active') return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400">Active</span>;
-  if (s === 'low')    return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-400">Low Stock</span>;
-  if (s === 'out')    return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-400">Out of Stock</span>;
+function statusBadge(s: string, stock?: number) {
+  if (s === 'active') return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--success-soft)] text-[var(--success)]">In stock{typeof stock === 'number' ? ` — ${stock} left` : ''}</span>;
+  if (s === 'low')    return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--warning-soft)] text-[var(--warning)]">Low — {stock ?? 0} left</span>;
+  if (s === 'out')    return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--danger-soft)] text-[var(--danger)]">Out of stock</span>;
   return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--input-bg)] text-muted">Inactive</span>;
 }
 
@@ -182,19 +182,19 @@ export function ProductsScreen() {
       <div className="grid grid-cols-4 gap-3">
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Total Products</div>
-          <div className="text-[26px] font-extrabold text-blue-400">{isLoading ? '...' : products.length}</div>
+          <div className="text-[26px] font-extrabold text-[var(--primary)]">{isLoading ? '...' : products.length}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Active Listings</div>
-          <div className="text-[26px] font-extrabold text-emerald-400">{isLoading ? '...' : activeCount}</div>
+          <div className="text-[26px] font-extrabold text-[var(--success)]">{isLoading ? '...' : activeCount}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Low Stock Items</div>
-          <div className="text-[26px] font-extrabold text-amber-400">{isLoading ? '...' : lowStockCount}</div>
+          <div className="text-[26px] font-extrabold text-[var(--warning)]">{isLoading ? '...' : lowStockCount}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Out of Stock</div>
-          <div className="text-[26px] font-extrabold text-red-400">{isLoading ? '...' : outOfStockCount}</div>
+          <div className="text-[26px] font-extrabold text-[var(--danger)]">{isLoading ? '...' : outOfStockCount}</div>
         </div>
       </div>
 
@@ -205,7 +205,7 @@ export function ProductsScreen() {
               <IconSearch size={14} />
             </span>
             <input 
-              className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-blue-500 transition-all" 
+              className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all" 
               placeholder="Search by name or SKU..." 
               value={search} 
               onChange={e => setSearch(e.target.value)} 
@@ -228,7 +228,7 @@ export function ProductsScreen() {
           {canManage && (
             <button
               onClick={() => setIsAddModalOpen(true)}
-              className="h-9 flex items-center gap-1.5 px-3.5 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
+              className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
             >
               <IconPlus size={12} /> Add Product
             </button>
@@ -245,7 +245,7 @@ export function ProductsScreen() {
               <thead>
                 <tr>
                   <th className="w-10 px-3.5 py-2.5 text-left border-b border-[var(--border)] bg-[var(--surface-2)]">
-                    <input type="checkbox" className="accent-blue-500" />
+                    <input type="checkbox" className="accent-[var(--primary)]" />
                   </th>
                   {['Product', 'Category', 'Price', 'Total Stock', 'Status', ''].map(h => (
                     <th key={h} className="px-3.5 py-2.5 text-left text-[10px] font-bold uppercase tracking-widest text-subtle border-b border-[var(--border)] bg-[var(--surface-2)] whitespace-nowrap">
@@ -258,7 +258,7 @@ export function ProductsScreen() {
                 {filteredProducts.map(p => (
                   <tr key={p.id} className="hover:bg-[var(--input-bg)] transition-colors cursor-pointer" onClick={() => openViewPanel(p)}>
                     <td className="px-3.5 py-3 border-b border-[var(--border)]" onClick={e => e.stopPropagation()}>
-                      <input type="checkbox" className="accent-blue-500" />
+                      <input type="checkbox" className="accent-[var(--primary)]" />
                     </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
                       <div className="flex items-center gap-2.5">
@@ -275,13 +275,13 @@ export function ProductsScreen() {
                       <span className="text-xs text-muted">{getProductCategoryName(p) || '-'}</span>
                     </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)] font-bold tabular-nums text-[var(--text)]">₦{p.price.toFixed(2)}</td>
-                    <td className={`px-3.5 py-3 border-b border-[var(--border)] font-bold tabular-nums ${p.stock === 0 ? 'text-red-400' : p.stock < (p.lowStockThreshold || 10) ? 'text-amber-400' : 'text-[var(--text)]'}`}>{p.stock}</td>
-                    <td className="px-3.5 py-3 border-b border-[var(--border)]">{statusBadge(getProductStatus(p))}</td>
+                    <td className={`px-3.5 py-3 border-b border-[var(--border)] font-bold tabular-nums ${p.stock === 0 ? 'text-[var(--danger)]' : p.stock < (p.lowStockThreshold || 10) ? 'text-[var(--warning)]' : 'text-[var(--text)]'}`}>{p.stock}</td>
+                    <td className="px-3.5 py-3 border-b border-[var(--border)]">{statusBadge(getProductStatus(p), p.stock)}</td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)]" onClick={e => e.stopPropagation()}>
                       {canManage && (
                         <div className="flex gap-1">
                           <button onClick={() => openEditModal(p)} className="w-7 h-7 flex items-center justify-center rounded-md bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] transition-all"><IconEdit size={11} /></button>
-                          <button onClick={() => openDeleteConfirm(p)} className="w-7 h-7 flex items-center justify-center rounded-md bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-red-400 transition-all"><IconTrash size={11} /></button>
+                          <button onClick={() => openDeleteConfirm(p)} className="w-7 h-7 flex items-center justify-center rounded-md bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--danger)] transition-all"><IconTrash size={11} /></button>
                         </div>
                       )}
                     </td>
@@ -296,7 +296,7 @@ export function ProductsScreen() {
           <span className="text-xs text-subtle">Showing {filteredProducts.length} of {products.length} products</span>
           <div className="flex gap-1">
             {['Prev', '1', '2', '3', 'Next'].map((p, i) => (
-              <button key={p} className={`h-7 min-w-[28px] px-2 flex items-center justify-center rounded-md text-xs font-semibold transition-all ${i === 1 ? 'bg-blue-500 text-white' : 'bg-[var(--input-bg)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)]'}`}>{p}</button>
+              <button key={p} className={`h-7 min-w-[28px] px-2 flex items-center justify-center rounded-md text-xs font-semibold transition-all ${i === 1 ? 'bg-[var(--primary)] text-white' : 'bg-[var(--input-bg)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)]'}`}>{p}</button>
             ))}
           </div>
         </div>

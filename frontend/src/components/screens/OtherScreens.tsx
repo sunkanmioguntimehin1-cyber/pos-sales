@@ -357,7 +357,7 @@ export function ReportsScreen() {
     },
   ];
   return (
-    <div className="grid grid-cols-3 gap-3">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
       {reports.map((r) => (
         <div
           key={r.name}
@@ -434,7 +434,7 @@ function SecuritySettings() {
     borderColor: "var(--color-border)",
   };
   const saveBtnCls =
-    "h-9 px-4 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] disabled:opacity-40 disabled:cursor-not-allowed";
+    "h-9 px-4 text-white rounded-lg text-[13px] font-semibold shadow-sm disabled:opacity-40 disabled:cursor-not-allowed";
   const saveBtnStyle = (pending: boolean) => ({
     backgroundColor: pending ? "var(--color-primary)80" : "var(--color-primary)",
   });
@@ -550,7 +550,7 @@ function SecuritySettings() {
         you change it again.
       </div>
       {passwordError && (
-        <div className="text-[12px] text-red-400 font-medium mb-4">{passwordError}</div>
+        <div className="text-[12px] text-[var(--danger)] font-medium mb-4">{passwordError}</div>
       )}
       <div
         className="pt-4 border-b pb-6 mb-6 flex justify-end"
@@ -622,7 +622,7 @@ function SecuritySettings() {
         POS. Choose 4 to 6 digits you will remember.
       </div>
       {pinError && (
-        <div className="text-[12px] text-red-400 font-medium mb-4">{pinError}</div>
+        <div className="text-[12px] text-[var(--danger)] font-medium mb-4">{pinError}</div>
       )}
       <div className="pt-4 border-t flex justify-end" style={{ borderColor: "var(--color-border)" }}>
         <button
@@ -705,7 +705,7 @@ export function SettingsScreen() {
   ];
 
   return (
-    <div className="grid grid-cols-[220px_1fr] gap-4">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[220px_1fr]">
       {/* Sidebar nav */}
       <div
         className="rounded-xl p-2 h-fit border"
@@ -816,7 +816,7 @@ export function SettingsScreen() {
                   <button
                     onClick={handleSaveStore}
                     disabled={updateStore.isPending || !canManageSettings}
-                    className="h-9 px-4 text-white rounded-lg text-[13px] font-semibold transition-all shadow-[0_2px_8px_rgba(59,130,246,0.3)] disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="h-9 px-4 text-white rounded-lg text-[13px] font-semibold transition-all shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
                     style={{
                       backgroundColor: updateStore.isPending
                         ? "var(--color-primary)80"
@@ -905,7 +905,7 @@ export function SettingsScreen() {
               <button
                 onClick={handleSaveStore}
                 disabled={updateStore.isPending || !canManageSettings}
-                className="h-9 px-4 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] disabled:opacity-40 disabled:cursor-not-allowed"
+                className="h-9 px-4 text-white rounded-lg text-[13px] font-semibold shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{
                   backgroundColor: updateStore.isPending
                     ? "var(--color-primary)80"
@@ -972,7 +972,7 @@ export function SettingsScreen() {
               <button
                 onClick={handleSaveDiscount}
                 disabled={updateStore.isPending || !canManageSettings}
-                className="h-9 px-4 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] disabled:opacity-40 disabled:cursor-not-allowed"
+                className="h-9 px-4 text-white rounded-lg text-[13px] font-semibold shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{
                   backgroundColor: updateStore.isPending
                     ? "var(--color-primary)80"

@@ -10,8 +10,9 @@ import {
   getOrderCustomerName, getOrderStaffName, getOrderBranchName,
 } from '@/lib/hooks';
 import { useCan } from '@/lib/auth/can';
+import { OrderDetailPanel } from './OrderDetailPanel';
 
-const selectCls = "h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-blue-500 transition-all appearance-none";
+const selectCls = "h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none";
 
 /**
  * `value` is the real Order status enum. The old options were UI labels
@@ -29,10 +30,10 @@ const STATUS_OPTIONS: { value: Order['status']; label: string }[] = [
 const ALL_STATUSES = 'all';
 
 const STATUS_BADGE_CLASS: Record<Order['status'], string> = {
-  completed: 'bg-emerald-500/15 text-emerald-400',
-  pending: 'bg-blue-500/15 text-blue-400',
-  refunded: 'bg-amber-500/15 text-amber-400',
-  cancelled: 'bg-red-500/15 text-red-400',
+  completed: 'bg-[var(--success-soft)] text-[var(--success)]',
+  pending: 'bg-[var(--primary-soft)] text-[var(--primary)]',
+  refunded: 'bg-[var(--warning-soft)] text-[var(--warning)]',
+  cancelled: 'bg-[var(--danger-soft)] text-[var(--danger)]',
 };
 
 const DATE_RANGES = {
@@ -76,6 +77,7 @@ export function OrdersScreen() {
   const updateStatus = useUpdateOrderStatus();
   const { has } = useCan();
   const canManageOrders = has('orders:manage');
+  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
 
   const { startDate, endDate } = dateF === 'All'
     ? { startDate: undefined, endDate: undefined }
@@ -115,22 +117,22 @@ export function OrdersScreen() {
   return (
     <div className="flex flex-col gap-4">
 
-      <div className="grid grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Revenue (today)</div>
-          <div className="text-[22px] font-extrabold tabular-nums text-emerald-400">{isLoading ? '...' : `₦${revenue.toFixed(2)}`}</div>
+          <div className="text-[22px] font-extrabold tabular-nums text-[var(--success)]">{isLoading ? '...' : `₦${revenue.toFixed(2)}`}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Transactions</div>
-          <div className="text-[22px] font-extrabold tabular-nums text-blue-400">{isLoading ? '...' : filtered.filter(o => o.status === 'completed').length}</div>
+          <div className="text-[22px] font-extrabold tabular-nums text-[var(--primary)]">{isLoading ? '...' : filtered.filter(o => o.status === 'completed').length}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Refunded</div>
-          <div className="text-[22px] font-extrabold tabular-nums text-amber-400">{isLoading ? '...' : `₦${refunded.toFixed(2)}`}</div>
+          <div className="text-[22px] font-extrabold tabular-nums text-[var(--warning)]">{isLoading ? '...' : `₦${refunded.toFixed(2)}`}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Voided</div>
-          <div className="text-[22px] font-extrabold tabular-nums text-red-400">{isLoading ? '...' : filtered.filter(o => o.status === 'cancelled').length}</div>
+          <div className="text-[22px] font-extrabold tabular-nums text-[var(--danger)]">{isLoading ? '...' : filtered.filter(o => o.status === 'cancelled').length}</div>
         </div>
       </div>
 
@@ -138,7 +140,7 @@ export function OrdersScreen() {
         <div className="px-4 py-3 flex items-center gap-2.5 border-b border-[var(--border)] flex-wrap">
           <div className="relative max-w-[260px]">
             <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-subtle pointer-events-none"><IconSearch size={14} /></span>
-            <input className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-blue-500 transition-all" placeholder="Search order #, customer..." value={search} onChange={e => setSearch(e.target.value)} />
+            <input className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all" placeholder="Search order #, customer..." value={search} onChange={e => setSearch(e.target.value)} />
           </div>
           <select className={selectCls} value={statusF} onChange={e => setStatusF(e.target.value)}>
             <option value={ALL_STATUSES}>All Status</option>
@@ -172,7 +174,7 @@ export function OrdersScreen() {
                 {filtered.map(o => (
                   <tr key={o.id} className="hover:bg-[var(--input-bg)] transition-colors">
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
-                      <span className="font-mono text-[12px] text-blue-400 font-bold">{o.orderNumber}</span>
+                      <span className="font-mono text-[12px] text-[var(--primary)] font-bold">{o.orderNumber}</span>
                     </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)] text-[var(--text)] font-medium text-sm">{getOrderCustomerName(o) || 'Walk-in'}</td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)] text-muted text-xs">{getOrderStaffName(o) || '-'}</td>
@@ -186,12 +188,12 @@ export function OrdersScreen() {
                       <span className="inline-flex items-center justify-center w-[22px] h-[22px] rounded-full bg-[var(--surface-2)] text-[11px] font-bold text-muted">{o.items.length}</span>
                     </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
-                      <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${o.paymentMethod === 'cash' ? 'bg-[var(--input-bg)] text-muted' : 'bg-blue-500/15 text-blue-400'}`}>{o.paymentMethod || '-'}</span>
+                      <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${o.paymentMethod === 'cash' ? 'bg-[var(--input-bg)] text-muted' : 'bg-[var(--primary-soft)] text-[var(--primary)]'}`}>{o.paymentMethod || '-'}</span>
                     </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)] font-bold tabular-nums text-sm text-[var(--text)]">
                       ₦{o.total.toFixed(2)}
                       {!!o.discount && o.discount > 0 && (
-                        <div className="text-[10px] font-semibold text-amber-400">−₦{o.discount.toFixed(2)}</div>
+                        <div className="text-[10px] font-semibold text-[var(--warning)]">−₦{o.discount.toFixed(2)}</div>
                       )}
                     </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)] text-xs text-subtle">{formatTime(o.createdAt)}</td>
@@ -201,9 +203,10 @@ export function OrdersScreen() {
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
                       <div className="flex items-center gap-1">
                         <button
+                          onClick={() => setSelectedOrder(o)}
                           className="w-7 h-7 flex items-center justify-center rounded-md bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] transition-all"
-                          title="View receipt"
-                          aria-label={`View receipt for ${o.orderNumber}`}
+                          title="View order details"
+                          aria-label={`View order ${o.orderNumber}`}
                         >
                           <IconReceipt size={11} />
                         </button>
@@ -216,8 +219,8 @@ export function OrdersScreen() {
                               onClick={() => setPendingAction({ order: o, status: action.value })}
                               className={`w-7 h-7 flex items-center justify-center rounded-md border transition-all ${
                                 action.value === 'refunded'
-                                  ? 'bg-[var(--surface-2)] border-[var(--border-strong)] text-muted hover:text-amber-400 hover:bg-amber-500/10'
-                                  : 'bg-[var(--surface-2)] border-[var(--border-strong)] text-muted hover:text-red-400 hover:bg-red-500/10'
+                                  ? 'bg-[var(--surface-2)] border-[var(--border-strong)] text-muted hover:text-[var(--warning)] hover:bg-[var(--warning-soft)]'
+                                  : 'bg-[var(--surface-2)] border-[var(--border-strong)] text-muted hover:text-[var(--danger)] hover:bg-[var(--danger-soft)]'
                               }`}
                               title={`${action.label} this order and return its stock`}
                               aria-label={`${action.label} order ${o.orderNumber}`}
@@ -238,7 +241,7 @@ export function OrdersScreen() {
           <span className="text-xs text-subtle">Showing {filtered.length} of {orders.length} orders</span>
           <div className="flex gap-1">
             {['← Prev', '1', '2', '3', 'Next →'].map((p, i) => (
-              <button key={p} className={`h-7 min-w-[32px] px-2 flex items-center justify-center rounded-md text-xs font-semibold transition-all ${i === 1 ? 'bg-blue-500 text-white' : 'bg-[var(--input-bg)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)]'}`}>{p}</button>
+              <button key={p} className={`h-7 min-w-[32px] px-2 flex items-center justify-center rounded-md text-xs font-semibold transition-all ${i === 1 ? 'bg-[var(--primary)] text-white' : 'bg-[var(--input-bg)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)]'}`}>{p}</button>
             ))}
           </div>
         </div>
@@ -267,7 +270,7 @@ export function OrdersScreen() {
               }}
               disabled={updateStatus.isPending}
               className={`h-9 px-4 text-white rounded-lg text-[13px] font-semibold transition-all disabled:opacity-40 ${
-                pendingAction?.status === 'refunded' ? 'bg-amber-500 hover:bg-amber-600' : 'bg-red-500 hover:bg-red-600'
+                pendingAction?.status === 'refunded' ? 'bg-[var(--warning)] hover:opacity-90' : 'bg-[var(--danger)] hover:opacity-90'
               }`}
             >
               {pendingAction?.status === 'refunded' ? 'Refund' : 'Cancel Order'}
@@ -277,8 +280,8 @@ export function OrdersScreen() {
       >
         {pendingAction && (
           <div className="flex flex-col items-center text-center gap-3">
-            <div className="w-12 h-12 rounded-full bg-amber-500/10 flex items-center justify-center">
-              <IconAlertTriangle size={24} className="text-amber-400" />
+            <div className="w-12 h-12 rounded-full bg-[var(--warning-soft)] flex items-center justify-center">
+              <IconAlertTriangle size={24} className="text-[var(--warning)]" />
             </div>
             <p className="text-[13px] text-muted">
               This will return every item on the order to stock at{' '}
@@ -300,6 +303,12 @@ export function OrdersScreen() {
           </div>
         )}
       </Modal>
+
+      <OrderDetailPanel
+        isOpen={selectedOrder !== null}
+        onClose={() => setSelectedOrder(null)}
+        order={selectedOrder}
+      />
     </div>
   );
 }

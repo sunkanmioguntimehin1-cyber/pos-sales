@@ -14,13 +14,13 @@ interface RoleFormModalProps {
   role?: Role | null;
 }
 
-const inputCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-blue-500 transition-all";
+const inputCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all";
 const labelCls = "block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5";
 
 /**
  * Badge colour presets. These are tailwind class strings — the same keys baked
  * into the seeded roles — because staff badges render `roleColor` directly as
- * a className (e.g. `bg-red-500/15 text-red-400`).
+ * a className (e.g. `bg-red-500/15 text-[var(--danger)]`).
  */
 const ROLE_COLORS: { value: string; label: string; swatch: string }[] = [
   { value: 'bg-red-500/15 text-red-400', label: 'Red', swatch: '#ef4444' },
@@ -128,7 +128,7 @@ export function RoleFormModal({ isOpen, onClose, role }: RoleFormModalProps) {
           <button
             onClick={handleSubmit}
             disabled={!name.trim()}
-            className="h-9 px-4 bg-blue-500 hover:bg-blue-600 disabled:opacity-50 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
+            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50 text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
           >
             {isEdit ? 'Save Changes' : 'Create Role'}
           </button>
@@ -137,9 +137,9 @@ export function RoleFormModal({ isOpen, onClose, role }: RoleFormModalProps) {
     >
       <div className="flex flex-col gap-4">
         {isSystem && (
-          <div className="flex items-start gap-2.5 p-3 bg-amber-500/10 border border-amber-500/20 rounded-lg">
-            <IconShield size={16} className="text-amber-400 mt-0.5 flex-shrink-0" />
-            <p className="text-[12px] text-amber-400">
+          <div className="flex items-start gap-2.5 p-3 bg-[var(--warning-soft)] border border-[var(--border)] rounded-lg">
+            <IconShield size={16} className="text-[var(--warning)] mt-0.5 flex-shrink-0" />
+            <p className="text-[12px] text-[var(--warning)]">
               This is a built-in role. Its identity, permissions and location binding are locked to
               guarantee the store can always be administered — only its name, description and badge
               colour can change.
@@ -264,7 +264,7 @@ export function RoleFormModal({ isOpen, onClose, role }: RoleFormModalProps) {
                     <label
                       key={permission}
                       className={`flex items-center gap-2 rounded-lg px-2 py-1.5 cursor-pointer transition-colors ${
-                        selected.includes(permission) ? 'bg-blue-500/10' : 'hover:bg-[var(--input-bg)]'
+                        selected.includes(permission) ? 'bg-[var(--primary-soft)]' : 'hover:bg-[var(--input-bg)]'
                       } ${isSystem ? 'cursor-not-allowed opacity-60' : ''}`}
                     >
                       <input

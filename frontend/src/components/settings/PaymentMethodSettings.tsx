@@ -137,7 +137,7 @@ export function PaymentMethodSettings() {
             onClick={() => toggleMethod('cash')}
             aria-pressed={current.cash}
             className={`w-12 h-7 rounded-full transition-all relative ${
-              current.cash ? 'bg-emerald-500' : 'bg-[var(--surface-2)]'
+              current.cash ? 'bg-[var(--success)]' : 'bg-[var(--surface-2)]'
             }`}
           >
             <div className={`absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-all ${
@@ -159,7 +159,7 @@ export function PaymentMethodSettings() {
             onClick={() => toggleGroup('transfer')}
             aria-pressed={current.transfer.enabled}
             className={`w-12 h-7 rounded-full transition-all relative ${
-              current.transfer.enabled ? 'bg-emerald-500' : 'bg-[var(--surface-2)]'
+              current.transfer.enabled ? 'bg-[var(--success)]' : 'bg-[var(--surface-2)]'
             }`}
           >
             <div className={`absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-all ${
@@ -175,7 +175,7 @@ export function PaymentMethodSettings() {
                 onClick={() => toggleBank('transfer', 'gtb')}
                 className={`flex items-center justify-between px-3 py-2 rounded-lg border transition-all ${
                   current.transfer.gtb
-                    ? 'border-blue-500/50 bg-blue-500/10 text-blue-400'
+                    ? 'border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]'
                     : 'border-[var(--border-strong)] text-muted hover:border-[var(--border-strong)]'
                 }`}
               >
@@ -186,7 +186,7 @@ export function PaymentMethodSettings() {
                 onClick={() => toggleBank('transfer', 'firstbank')}
                 className={`flex items-center justify-between px-3 py-2 rounded-lg border transition-all ${
                   current.transfer.firstbank
-                    ? 'border-blue-500/50 bg-blue-500/10 text-blue-400'
+                    ? 'border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]'
                     : 'border-[var(--border-strong)] text-muted hover:border-[var(--border-strong)]'
                 }`}
               >
@@ -210,7 +210,7 @@ export function PaymentMethodSettings() {
             onClick={() => toggleGroup('pos')}
             aria-pressed={current.pos.enabled}
             className={`w-12 h-7 rounded-full transition-all relative ${
-              current.pos.enabled ? 'bg-emerald-500' : 'bg-[var(--surface-2)]'
+              current.pos.enabled ? 'bg-[var(--success)]' : 'bg-[var(--surface-2)]'
             }`}
           >
             <div className={`absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-all ${
@@ -228,7 +228,7 @@ export function PaymentMethodSettings() {
                     key={terminal.id}
                     className={`flex items-center justify-between px-3 py-2 rounded-lg border transition-all ${
                       terminal.enabled
-                        ? 'border-amber-500/50 bg-amber-500/10 text-amber-400'
+                        ? 'border-[var(--warning)] bg-[var(--warning-soft)] text-[var(--warning)]'
                         : 'border-[var(--border-strong)] text-muted hover:border-[var(--border-strong)]'
                     }`}
                   >
@@ -244,7 +244,7 @@ export function PaymentMethodSettings() {
                       type="button"
                       onClick={() => removePosTerminal(terminal.id)}
                       title="Remove this POS terminal"
-                      className="text-red-400 hover:text-red-300 text-sm leading-none flex-shrink-0 ml-1"
+                      className="text-[var(--danger)] hover:text-red-300 text-sm leading-none flex-shrink-0 ml-1"
                     >
                       ×
                     </button>
@@ -263,11 +263,11 @@ export function PaymentMethodSettings() {
         )}
       </div>
 
-      <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-4">
+      <div className="bg-[var(--warning-soft)] border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] rounded-xl p-4">
         <div className="flex items-start gap-3">
           <span className="text-xl">💡</span>
           <div>
-            <div className="text-[12px] font-semibold text-amber-400">Tip</div>
+            <div className="text-[12px] font-semibold text-[var(--warning)]">Tip</div>
             <div className="text-[11px] text-muted mt-0.5">
               Disabling a payment method hides it from the POS terminal. Changes are saved to the store record immediately.
             </div>

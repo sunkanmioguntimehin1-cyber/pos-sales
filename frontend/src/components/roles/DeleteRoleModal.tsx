@@ -38,7 +38,7 @@ export function DeleteRoleModal({ isOpen, onClose, role }: DeleteRoleModalProps)
           <button
             onClick={handleDelete}
             disabled={inUse}
-            className="h-9 px-4 bg-red-500 hover:bg-red-600 disabled:opacity-50 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(239,68,68,0.3)] transition-all"
+            className="h-9 px-4 bg-[var(--danger)] hover:opacity-90 disabled:opacity-50 text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
           >
             Delete
           </button>
@@ -46,14 +46,14 @@ export function DeleteRoleModal({ isOpen, onClose, role }: DeleteRoleModalProps)
       }
     >
       <div className="flex flex-col items-center text-center">
-        <div className="w-12 h-12 rounded-full bg-red-500/10 flex items-center justify-center mb-3">
-          <IconAlertTriangle size={24} className="text-red-400" />
+        <div className="w-12 h-12 rounded-full bg-[var(--danger-soft)] flex items-center justify-center mb-3">
+          <IconAlertTriangle size={24} className="text-[var(--danger)]" />
         </div>
         <p className="text-[13px] text-muted mb-2">
           Are you sure you want to delete <span className="font-semibold text-[var(--text)]">{role.name}</span>?
         </p>
         {inUse ? (
-          <p className="text-[12px] text-red-400">
+          <p className="text-[12px] text-[var(--danger)]">
             This role is assigned to {role.memberCount} staff member{role.memberCount === 1 ? '' : 's'}.
             Reassign them to another role before deleting it.
           </p>

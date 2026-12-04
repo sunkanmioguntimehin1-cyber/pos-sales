@@ -13,7 +13,7 @@ interface ThemeState {
 export const useThemeStore = create<ThemeState>()(
   persist(
     (set, get) => ({
-      theme: 'dark',
+      theme: 'light',
       
       setTheme: (theme) => {
         set({ theme });
@@ -24,7 +24,7 @@ export const useThemeStore = create<ThemeState>()(
       
       toggleTheme: () => {
         const currentTheme = get().theme;
-        const themes: Theme[] = ['dark', 'light', 'gold'];
+        const themes: Theme[] = ['light', 'dark', 'gold'];
         const currentIndex = themes.indexOf(currentTheme);
         const nextTheme = themes[(currentIndex + 1) % themes.length];
         set({ theme: nextTheme });

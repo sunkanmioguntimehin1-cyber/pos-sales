@@ -34,7 +34,7 @@ export function DeleteStaffModal({ isOpen, onClose, onDelete, staff }: DeleteSta
           </button>
           <button
             onClick={handleDelete}
-            className="h-9 px-4 bg-red-500 hover:bg-red-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(239,68,68,0.3)] transition-all"
+            className="h-9 px-4 bg-[var(--danger)] hover:bg-red-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(239,68,68,0.3)] transition-all"
           >
             Delete
           </button>
@@ -42,8 +42,8 @@ export function DeleteStaffModal({ isOpen, onClose, onDelete, staff }: DeleteSta
       }
     >
       <div className="flex flex-col items-center text-center">
-        <div className="w-12 h-12 rounded-full bg-red-500/10 flex items-center justify-center mb-3">
-          <IconAlertTriangle size={24} className="text-red-400" />
+        <div className="w-12 h-12 rounded-full bg-[var(--danger-soft)] flex items-center justify-center mb-3">
+          <IconAlertTriangle size={24} className="text-[var(--danger)]" />
         </div>
         <p className="text-[13px] text-muted mb-2">
           Are you sure you want to delete <span className="font-semibold text-[var(--text)]">{staff.name}</span>?

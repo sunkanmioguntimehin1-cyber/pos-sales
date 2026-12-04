@@ -20,11 +20,11 @@ const logIcon = (t: string) => {
 
 const logColorCls = (t: string) => {
   switch (t) {
-    case 'sale': return 'text-red-400 bg-red-500/10';
-    case 'receive': return 'text-emerald-400 bg-emerald-500/10';
-    case 'correction': return 'text-amber-400 bg-amber-500/10';
-    case 'damage': return 'text-red-400 bg-red-500/10';
-    case 'transfer': return 'text-blue-400 bg-blue-500/10';
+    case 'sale': return 'text-[var(--danger)] bg-[var(--danger-soft)]';
+    case 'receive': return 'text-[var(--success)] bg-[var(--success-soft)]';
+    case 'correction': return 'text-[var(--warning)] bg-[var(--warning-soft)]';
+    case 'damage': return 'text-[var(--danger)] bg-[var(--danger-soft)]';
+    case 'transfer': return 'text-[var(--primary)] bg-[var(--primary-soft)]';
     default: return 'text-muted bg-[var(--input-bg)]';
   }
 };
@@ -60,7 +60,7 @@ export function StockHistoryPanel({ product, logs }: StockHistoryPanelProps) {
           </div>
           <div className="text-center p-3 bg-[var(--card)] rounded-lg border border-[var(--border)]">
             <div className="text-[10px] text-subtle mb-1">Available</div>
-            <div className="text-lg font-extrabold text-emerald-400">{product.available}</div>
+            <div className="text-lg font-extrabold text-[var(--success)]">{product.available}</div>
           </div>
         </div>
       </div>
@@ -91,7 +91,7 @@ export function StockHistoryPanel({ product, logs }: StockHistoryPanelProps) {
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className={`text-sm font-extrabold tabular-nums flex items-center gap-1 ${log.qty > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                  <div className={`text-sm font-extrabold tabular-nums flex items-center gap-1 ${log.qty > 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>
                     {log.qty > 0 ? <IconArrowUp size={12} /> : <IconArrowDown size={12} />}
                     {log.qty > 0 ? '+' : ''}{log.qty}
                   </div>

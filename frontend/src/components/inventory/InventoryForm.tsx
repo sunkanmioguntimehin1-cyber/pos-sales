@@ -2,8 +2,8 @@
 import { Control, FieldErrors, Controller } from 'react-hook-form';
 import { InventoryFormData } from './types';
 
-const inputCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-blue-500 transition-all";
-const inputErrorCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-red-500 rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-red-500 transition-all";
+const inputCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all";
+const inputErrorCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--danger)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--danger)] transition-all";
 const labelCls = "block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5";
 
 interface InventoryFormProps {
@@ -29,7 +29,7 @@ export function InventoryForm({ control, errors, canViewCost = true }: Inventory
                   onClick={() => codeTypeField.onChange('auto')}
                   className={`px-3 py-1.5 rounded-md text-[11px] font-semibold transition-all ${
                     codeTypeField.value === 'auto'
-                      ? 'bg-blue-500 text-white'
+                      ? 'bg-[var(--primary)] text-white'
                       : 'text-muted hover:text-[var(--text)]'
                   }`}
                 >
@@ -40,7 +40,7 @@ export function InventoryForm({ control, errors, canViewCost = true }: Inventory
                   onClick={() => codeTypeField.onChange('manual')}
                   className={`px-3 py-1.5 rounded-md text-[11px] font-semibold transition-all ${
                     codeTypeField.value === 'manual'
-                      ? 'bg-blue-500 text-white'
+                      ? 'bg-[var(--primary)] text-white'
                       : 'text-muted hover:text-[var(--text)]'
                   }`}
                 >
@@ -59,7 +59,7 @@ export function InventoryForm({ control, errors, canViewCost = true }: Inventory
                         className={errors.productCode ? inputErrorCls : inputCls}
                         placeholder="Enter product code"
                       />
-                      {errors.productCode && <span className="text-[11px] text-red-400 mt-1">{errors.productCode.message}</span>}
+                      {errors.productCode && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.productCode.message}</span>}
                     </>
                   )}
                 />
@@ -83,7 +83,7 @@ export function InventoryForm({ control, errors, canViewCost = true }: Inventory
                   className={errors.name ? inputErrorCls : inputCls}
                   placeholder="Product name"
                 />
-                {errors.name && <span className="text-[11px] text-red-400 mt-1">{errors.name.message}</span>}
+                {errors.name && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.name.message}</span>}
               </>
             )}
           />
@@ -103,7 +103,7 @@ export function InventoryForm({ control, errors, canViewCost = true }: Inventory
                   className={errors.price ? inputErrorCls : inputCls}
                   placeholder="0.00"
                 />
-                {errors.price && <span className="text-[11px] text-red-400 mt-1">{errors.price.message}</span>}
+                {errors.price && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.price.message}</span>}
               </>
             )}
           />
@@ -144,7 +144,7 @@ export function InventoryForm({ control, errors, canViewCost = true }: Inventory
                   className={errors.onHand ? inputErrorCls : inputCls}
                   placeholder="0"
                 />
-                {errors.onHand && <span className="text-[11px] text-red-400 mt-1">{errors.onHand.message}</span>}
+                {errors.onHand && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.onHand.message}</span>}
               </>
             )}
           />
@@ -163,7 +163,7 @@ export function InventoryForm({ control, errors, canViewCost = true }: Inventory
                   className={errors.reorder ? inputErrorCls : inputCls}
                   placeholder="0"
                 />
-                {errors.reorder && <span className="text-[11px] text-red-400 mt-1">{errors.reorder.message}</span>}
+                {errors.reorder && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.reorder.message}</span>}
               </>
             )}
           />

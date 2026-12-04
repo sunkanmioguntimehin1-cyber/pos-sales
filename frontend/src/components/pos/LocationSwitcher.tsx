@@ -3,7 +3,7 @@ import { IconStore, IconAlertTriangle } from '@/components/ui/Icons';
 import { useActiveBranch } from '@/lib/hooks';
 
 const selectCls =
-  "w-full h-9 pl-8 pr-8 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] font-semibold outline-none focus:border-blue-500 focus:shadow-[0_0_0_3px_rgba(59,130,246,0.15)] transition-all appearance-none cursor-pointer bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
+  "w-full h-9 pl-8 pr-8 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] font-semibold outline-none focus:border-[var(--primary)] focus:shadow-[var(--ring)] transition-all appearance-none cursor-pointer bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
 
 interface LocationSwitcherProps {
   /** Switching mid-sale would re-validate the cart against a different shelf. */
@@ -53,7 +53,7 @@ export function LocationSwitcher({ locked = false }: LocationSwitcherProps) {
       )}
 
       {locked && (
-        <span className="hidden lg:flex items-center gap-1 text-[11px] text-amber-400 whitespace-nowrap">
+        <span className="hidden lg:flex items-center gap-1 text-[11px] text-[var(--warning)] whitespace-nowrap">
           <IconAlertTriangle size={12} /> Clear the cart to switch
         </span>
       )}

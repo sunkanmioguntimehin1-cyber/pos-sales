@@ -10,7 +10,7 @@ import { SkeletonTable } from '@/components/ui/Skeleton';
 import { useBranches, useCreateBranch, useUpdateBranch, useDeleteBranch, Branch } from '@/lib/hooks';
 import { useCan } from '@/lib/auth/can';
 
-const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-blue-500 transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
+const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
 
 export function BranchesScreen() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -74,11 +74,11 @@ export function BranchesScreen() {
       <div className="grid grid-cols-3 gap-3">
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Total Locations</div>
-          <div className="text-[26px] font-extrabold text-blue-400">{isLoading ? '...' : branches.length}</div>
+          <div className="text-[26px] font-extrabold text-[var(--primary)]">{isLoading ? '...' : branches.length}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Active</div>
-          <div className="text-[26px] font-extrabold text-emerald-400">{isLoading ? '...' : activeCount}</div>
+          <div className="text-[26px] font-extrabold text-[var(--success)]">{isLoading ? '...' : activeCount}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Inactive</div>
@@ -93,7 +93,7 @@ export function BranchesScreen() {
               <IconSearch size={14} />
             </span>
             <input
-              className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-blue-500 transition-all"
+              className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all"
               placeholder="Search branches..."
               value={search}
               onChange={e => setSearch(e.target.value)}
@@ -107,7 +107,7 @@ export function BranchesScreen() {
           {canManage && (
           <button
             onClick={() => setIsAddModalOpen(true)}
-            className="h-9 flex items-center gap-1.5 px-3.5 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
+            className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
           >
             <IconPlus size={12} /> Add Branch
           </button>
@@ -138,7 +138,7 @@ export function BranchesScreen() {
                         <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
                           branch.type === 'head_office'
                             ? 'bg-violet-500/10 text-violet-400'
-                            : 'bg-blue-500/10 text-blue-400'
+                            : 'bg-[var(--primary-soft)] text-[var(--primary)]'
                         }`}>
                           <IconStore size={14} />
                         </div>
@@ -159,13 +159,13 @@ export function BranchesScreen() {
                       <span className="inline-flex items-center gap-1.5">
                         <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${
                           branch.status === 'active'
-                            ? 'bg-emerald-500/15 text-emerald-400'
+                            ? 'bg-[var(--success-soft)] text-[var(--success)]'
                             : 'bg-[var(--input-bg)] text-muted'
                         }`}>
                           {branch.status === 'active' ? 'Active' : 'Inactive'}
                         </span>
                         {branch.isDefault && (
-                          <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-400">
+                          <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--primary-soft)] text-[var(--primary)]">
                             Default
                           </span>
                         )}
@@ -175,7 +175,7 @@ export function BranchesScreen() {
                       <div className="flex items-center gap-1">
                         <button
                           onClick={() => setViewPanelBranch(branch)}
-                          className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-blue-400 hover:bg-blue-500/10 transition-all"
+                          className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-[var(--primary)] hover:bg-[var(--primary-soft)] transition-all"
                           title="View Details"
                         >
                           <IconEye size={14} />
@@ -187,7 +187,7 @@ export function BranchesScreen() {
                               setSelectedBranch(branch);
                               setIsEditModalOpen(true);
                             }}
-                            className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-amber-400 hover:bg-amber-500/10 transition-all"
+                            className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-[var(--warning)] hover:bg-[var(--warning-soft)] transition-all"
                             title="Edit Branch"
                           >
                             <IconEdit size={14} />
@@ -198,7 +198,7 @@ export function BranchesScreen() {
                               setIsDeleteModalOpen(true);
                             }}
                             disabled={branch.type === 'head_office'}
-                            className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-red-400 hover:bg-red-500/10 transition-all disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-muted"
+                            className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-all disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-muted"
                             title={branch.type === 'head_office' ? 'The head office cannot be deleted' : 'Delete Branch'}
                           >
                             <IconTrash size={14} />
