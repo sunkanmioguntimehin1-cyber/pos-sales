@@ -20,9 +20,9 @@ interface ProductInfoPanelProps {
 }
 
 const stockStatus = (qty: number) => {
-  if (qty === 0) return { label: 'Out', color: 'text-red-400 bg-red-500/15' };
-  if (qty <= 10) return { label: 'Low', color: 'text-amber-400 bg-amber-500/15' };
-  return { label: 'In Stock', color: 'text-emerald-400 bg-emerald-500/15' };
+  if (qty === 0) return { label: 'Out', color: 'text-[var(--danger)] bg-[var(--danger-soft)]' };
+  if (qty <= 10) return { label: 'Low', color: 'text-[var(--warning)] bg-[var(--warning-soft)]' };
+  return { label: 'In Stock', color: 'text-[var(--success)] bg-[var(--success-soft)]' };
 };
 
 export function ProductInfoPanel({ isOpen, onClose, product, branchInventory, onAddToCart }: ProductInfoPanelProps) {
@@ -46,7 +46,7 @@ export function ProductInfoPanel({ isOpen, onClose, product, branchInventory, on
           </button>
           <button
             onClick={() => { onAddToCart(product); onClose(); }}
-            className="h-9 px-4 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
+            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
           >
             Add to Cart
           </button>
@@ -60,7 +60,7 @@ export function ProductInfoPanel({ isOpen, onClose, product, branchInventory, on
             <div className="flex-1">
               <h3 className="text-[15px] font-bold text-[var(--text)] mb-1">{product.name}</h3>
               <div className="font-mono text-[11px] text-subtle mb-2">{product.sku}</div>
-              <div className="text-xl font-extrabold text-blue-400">${product.price.toFixed(2)}</div>
+              <div className="text-xl font-extrabold text-[var(--primary)]">${product.price.toFixed(2)}</div>
             </div>
           </div>
         </div>
@@ -70,7 +70,7 @@ export function ProductInfoPanel({ isOpen, onClose, product, branchInventory, on
           <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
             <div className="grid grid-cols-2 gap-3">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center text-blue-400">
+                <div className="w-8 h-8 rounded-lg bg-[var(--primary-soft)] flex items-center justify-center text-[var(--primary)]">
                   <IconPackage size={14} />
                 </div>
                 <div>
@@ -90,7 +90,7 @@ export function ProductInfoPanel({ isOpen, onClose, product, branchInventory, on
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center text-amber-400">
+                <div className="w-8 h-8 rounded-lg bg-[var(--warning-soft)] flex items-center justify-center text-[var(--warning)]">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
                   </svg>
@@ -101,7 +101,7 @@ export function ProductInfoPanel({ isOpen, onClose, product, branchInventory, on
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-400">
+                <div className="w-8 h-8 rounded-lg bg-[var(--success-soft)] flex items-center justify-center text-[var(--success)]">
                   <IconPackage size={14} />
                 </div>
                 <div>

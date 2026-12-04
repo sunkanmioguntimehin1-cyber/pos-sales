@@ -37,10 +37,10 @@ export const emptyFormData: ProductFormData = {
 };
 
 
-const inputCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-blue-500 transition-all";
-const inputErrorCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-red-500 rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-red-500 transition-all";
+const inputCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all";
+const inputErrorCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--danger)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--danger)] transition-all";
 const labelCls = "block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5";
-const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-blue-500 transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
+const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
 
 interface ProductFormProps {
   control: Control<ProductFormData>;
@@ -123,7 +123,7 @@ export function ProductForm({ control, errors, imagePreview, setImagePreview, is
               </div>
             ) : (
               <div
-                className={`relative w-full h-40 border-2 border-dashed rounded-lg transition-all cursor-pointer ${dragActive ? 'border-blue-500 bg-blue-500/5' : 'border-[var(--border-strong)] hover:border-[var(--border-strong)]'}`}
+                className={`relative w-full h-40 border-2 border-dashed rounded-lg transition-all cursor-pointer ${dragActive ? 'border-[var(--primary)] bg-[var(--primary)]/5' : 'border-[var(--border-strong)] hover:border-[var(--border-strong)]'}`}
                 onDragEnter={handleDrag}
                 onDragLeave={handleDrag}
                 onDragOver={handleDrag}
@@ -160,7 +160,7 @@ export function ProductForm({ control, errors, imagePreview, setImagePreview, is
                   onClick={() => codeTypeField.onChange('auto')}
                   className={`px-3 py-1.5 rounded-md text-[11px] font-semibold transition-all ${
                     codeTypeField.value === 'auto'
-                      ? 'bg-blue-500 text-white'
+                      ? 'bg-[var(--primary)] text-white'
                       : 'text-muted hover:text-[var(--text)]'
                   }`}
                 >
@@ -171,7 +171,7 @@ export function ProductForm({ control, errors, imagePreview, setImagePreview, is
                   onClick={() => codeTypeField.onChange('manual')}
                   className={`px-3 py-1.5 rounded-md text-[11px] font-semibold transition-all ${
                     codeTypeField.value === 'manual'
-                      ? 'bg-blue-500 text-white'
+                      ? 'bg-[var(--primary)] text-white'
                       : 'text-muted hover:text-[var(--text)]'
                   }`}
                 >
@@ -190,7 +190,7 @@ export function ProductForm({ control, errors, imagePreview, setImagePreview, is
                         className={errors.productCode ? inputErrorCls : inputCls}
                         placeholder="Enter product code"
                       />
-                      {errors.productCode && <span className="text-[11px] text-red-400 mt-1">{errors.productCode.message}</span>}
+                      {errors.productCode && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.productCode.message}</span>}
                     </>
                   )}
                 />
@@ -250,7 +250,7 @@ export function ProductForm({ control, errors, imagePreview, setImagePreview, is
                   className={errors.sellingPrice ? inputErrorCls : inputCls}
                   placeholder="0.00"
                 />
-                {errors.sellingPrice && <span className="text-[11px] text-red-400 mt-1">{errors.sellingPrice.message}</span>}
+                {errors.sellingPrice && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.sellingPrice.message}</span>}
               </>
             )}
           />
@@ -270,7 +270,7 @@ export function ProductForm({ control, errors, imagePreview, setImagePreview, is
                   className={errors.cost ? inputErrorCls : inputCls}
                   placeholder="0.00"
                 />
-                {errors.cost && <span className="text-[11px] text-red-400 mt-1">{errors.cost.message}</span>}
+                {errors.cost && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.cost.message}</span>}
               </>
             )}
           />
@@ -292,7 +292,7 @@ export function ProductForm({ control, errors, imagePreview, setImagePreview, is
                   className={errors.stock ? inputErrorCls : inputCls}
                   placeholder="0"
                 />
-                {errors.stock && <span className="text-[11px] text-red-400 mt-1">{errors.stock.message}</span>}
+                {errors.stock && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.stock.message}</span>}
               </>
             )}
           />

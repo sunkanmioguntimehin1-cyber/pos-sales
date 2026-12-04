@@ -24,10 +24,10 @@ import {
 type PayView = 'methods' | 'cash' | 'transfer' | 'pos' | 'split' | 'success';
 
 const tierBadge: Record<string, string> = {
-  platinum: 'bg-violet-500/15 text-violet-400',
-  gold: 'bg-amber-500/15 text-amber-400',
+  platinum: 'bg-[var(--primary-soft)] text-[var(--primary)]',
+  gold: 'bg-[var(--warning-soft)] text-[var(--warning)]',
   silver: 'bg-[var(--input-bg)] text-muted',
-  bronze: 'bg-orange-500/15 text-orange-400',
+  bronze: 'bg-[var(--warning-soft)] text-[var(--warning)]',
 };
 
 const methodIcons: Record<string, string> = {
@@ -114,7 +114,15 @@ export function POSTerminalScreen() {
 
   // No manual useCallback here: React Compiler already memoizes, and the
   // hand-written dep arrays tripped its "existing memoization" check.
+  // Stock limits: never sell more than is on hand, and never sell an
+  // out-of-stock product. The backend still validates, this just keeps
+  // the till from building a sale that cannot be completed.
   const addItem = (p: Product) => {
+    const inCartQty = cart.find(c => c.id === p.id)?.qty ?? 0;
+    if (inCartQty >= p.stock) {
+      toast.error(p.stock <= 0 ? `${p.name} is out of stock` : `Only ${p.stock} in stock`);
+      return;
+    }
     setCart(prev => {
       const ex = prev.find(c => c.id === p.id);
       return ex ? prev.map(c => c.id === p.id ? { ...c, qty: c.qty + 1 } : c) : [...prev, { ...p, qty: 1 }];
@@ -122,7 +130,15 @@ export function POSTerminalScreen() {
   };
 
   const updateQty = (id: string, delta: number) => {
-    setCart(prev => prev.map(c => c.id === id ? { ...c, qty: Math.max(0, c.qty + delta) } : c).filter(c => c.qty > 0));
+    setCart(prev => prev.map(c => {
+      if (c.id !== id) return c;
+      const next = c.qty + delta;
+      if (delta > 0 && next > c.stock) {
+        toast.error(`Only ${c.stock} in stock`);
+        return c;
+      }
+      return { ...c, qty: Math.max(0, next) };
+    }).filter(c => c.qty > 0));
   };
 
   const removeItem = (id: string) => setCart(prev => prev.filter(c => c.id !== id));
@@ -316,13 +332,13 @@ export function POSTerminalScreen() {
               <IconSearch size={14} />
             </span>
             <input
-              className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-blue-500 focus:shadow-[0_0_0_3px_rgba(59,130,246,0.15)] transition-all"
+              className="w-full h-11 pl-9 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] focus:shadow-[var(--ring)] transition-all"
               placeholder="Search by name or SKU…"
               value={search}
               onChange={e => setSearch(e.target.value)}
             />
           </div>
-          <button className="flex items-center gap-1.5 h-9 px-3.5 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] hover:bg-[var(--input-bg)] rounded-lg text-[13px] font-semibold transition-all flex-shrink-0">
+          <button className="flex items-center gap-1.5 h-11 px-4 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] hover:bg-[var(--input-bg)] rounded-lg text-[13px] font-semibold transition-all flex-shrink-0">
             <IconScan size={14} /> Scan
           </button>
         </div>
@@ -330,9 +346,9 @@ export function POSTerminalScreen() {
         <div className="flex gap-1.5 overflow-x-auto pb-0.5">
           <button
             onClick={() => setActiveCat(ALL_CATEGORIES)}
-            className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold transition-all whitespace-nowrap ${
+            className={`px-3.5 py-2 rounded-full border text-[12px] font-semibold transition-all whitespace-nowrap ${
               activeCat === ALL_CATEGORIES
-                ? 'bg-blue-500/15 border-blue-500/30 text-blue-400'
+                ? 'bg-[var(--primary-soft)] border-[color-mix(in_srgb,var(--primary)_35%,transparent)] text-[var(--primary)]'
                 : 'bg-[var(--surface-2)] border-[var(--border)] text-subtle hover:border-[var(--border-strong)] hover:text-muted'
             }`}
           >
@@ -342,9 +358,9 @@ export function POSTerminalScreen() {
             <button
               key={cat.id}
               onClick={() => setActiveCat(cat.id)}
-              className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold transition-all whitespace-nowrap ${
+              className={`px-3.5 py-2 rounded-full border text-[12px] font-semibold transition-all whitespace-nowrap ${
                 activeCat === cat.id
-                  ? 'bg-blue-500/15 border-blue-500/30 text-blue-400'
+                  ? 'bg-[var(--primary-soft)] border-[color-mix(in_srgb,var(--primary)_35%,transparent)] text-[var(--primary)]'
                   : 'bg-[var(--surface-2)] border-[var(--border)] text-subtle hover:border-[var(--border-strong)] hover:text-muted'
               }`}
             >
@@ -358,25 +374,31 @@ export function POSTerminalScreen() {
           {filtered.map(p => {
             const inCart = cart.find(c => c.id === p.id);
             return (
-              <div key={p.id} className="relative bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-3 text-left transition-all hover:border-blue-500 hover:bg-[var(--input-bg)] hover:-translate-y-px">
+              <div key={p.id} className={`relative bg-[var(--card)] border border-[var(--border)] rounded-2xl p-3.5 text-left transition-all hover:border-[var(--primary)] hover:bg-[var(--card-hover)] hover:-translate-y-px shadow-[var(--shadow-xs)] ${p.stock === 0 ? 'opacity-60' : ''}`}>
                 <button
                   onClick={() => addItem(p)}
                   className="w-full text-left"
                 >
                   {inCart && (
-                    <div className="absolute top-2 right-2 w-[19px] h-[19px] rounded-full bg-blue-500 text-white text-[9px] font-extrabold flex items-center justify-center z-10">
+                    <div className="absolute top-2 right-2 w-[19px] h-[19px] rounded-full bg-[var(--primary)] text-white text-[9px] font-extrabold flex items-center justify-center z-10">
                       {inCart.qty}
                     </div>
                   )}
                   <div className="text-[26px] mb-1.5 leading-none">📦</div>
                   <div className="text-[11px] font-bold text-[var(--text)] mb-0.5 leading-snug">{p.name}</div>
                   <div className="font-mono text-[10px] text-subtle mb-1.5">{p.sku}</div>
-                  <div className="text-[15px] font-extrabold text-blue-400 tabular-nums">${p.price.toFixed(2)}</div>
+                  <div className="text-[15px] font-extrabold text-[var(--primary)] tabular-nums">${p.price.toFixed(2)}</div>
+                  <div
+                    className="mt-1 text-[10px] font-semibold"
+                    style={{ color: p.stock === 0 ? 'var(--danger)' : p.stock <= (p.lowStockThreshold ?? 10) ? 'var(--warning)' : 'var(--success)' }}
+                  >
+                    {p.stock === 0 ? 'Out of stock' : p.stock <= (p.lowStockThreshold ?? 10) ? `Low — ${p.stock} left` : `${p.stock} in stock`}
+                  </div>
                   <div className="text-[9px] text-subtle mt-0.5">{getProductCategoryName(p)}</div>
                 </button>
                 <button
                   onClick={(e) => { e.stopPropagation(); handleProductInfo(p); }}
-                  className="absolute top-2 left-2 w-6 h-6 rounded-md bg-[var(--card)]/80 border border-[var(--border-strong)] text-muted hover:text-blue-400 hover:border-blue-500/30 flex items-center justify-center transition-all opacity-0 hover:opacity-100"
+                  className="absolute top-2 left-2 w-6 h-6 rounded-md bg-[var(--card)]/80 border border-[var(--border-strong)] text-muted hover:text-[var(--primary)] hover:border-[color-mix(in_srgb,var(--primary)_35%,transparent)] flex items-center justify-center transition-all opacity-0 hover:opacity-100"
                   title="View Product Info"
                 >
                   <IconInfo size={12} />
@@ -405,7 +427,7 @@ export function POSTerminalScreen() {
               </button>
             )}
             {cart.length > 0 && payView === 'methods' && (
-              <button onClick={clearCart} className="h-7 px-2.5 flex items-center gap-1 bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500 hover:text-white rounded-md text-[11px] font-semibold transition-all">
+              <button onClick={clearCart} className="h-7 px-2.5 flex items-center gap-1 bg-[var(--danger-soft)] border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] text-[var(--danger)] hover:bg-[var(--danger)] hover:text-white rounded-md text-[11px] font-semibold transition-all">
                 <IconTrash size={11} /> Clear
               </button>
             )}
@@ -416,7 +438,7 @@ export function POSTerminalScreen() {
         <div className="px-3 py-2 border-b border-[var(--border)] bg-[var(--surface-2)] flex-shrink-0">
           {selectedCustomer ? (
             <div className="flex items-center gap-2 p-2 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg">
-              <div className="w-7 h-7 rounded-full bg-gradient-to-br from-blue-500 to-violet-500 flex items-center justify-center text-[10px] font-extrabold text-white">
+              <div className="w-7 h-7 rounded-full bg-[var(--primary)] flex items-center justify-center text-[10px] font-extrabold text-white">
                 {selectedCustomer.name.split(' ').map(n => n[0]).join('')}
               </div>
               <div className="flex-1 min-w-0">
@@ -429,7 +451,7 @@ export function POSTerminalScreen() {
               </div>
               <button
                 onClick={handleRemoveCustomer}
-                className="w-5 h-5 rounded flex items-center justify-center text-subtle hover:text-red-400 transition-all"
+                className="w-5 h-5 rounded flex items-center justify-center text-subtle hover:text-[var(--danger)] transition-all"
               >
                 <IconXCircle size={14} />
               </button>
@@ -450,7 +472,7 @@ export function POSTerminalScreen() {
                 <div className="absolute top-full left-0 right-0 mt-1 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg shadow-xl z-50 overflow-hidden">
                   <div className="p-2 border-b border-[var(--border)]">
                     <input
-                      className="w-full h-8 px-2.5 bg-[var(--card)] border border-[var(--border-strong)] rounded-md text-[11px] text-[var(--text)] placeholder:text-subtle outline-none focus:border-blue-500"
+                      className="w-full h-8 px-2.5 bg-[var(--card)] border border-[var(--border-strong)] rounded-md text-[11px] text-[var(--text)] placeholder:text-subtle outline-none focus:border-[var(--primary)]"
                       placeholder="Search..."
                       value={customerSearch}
                       onChange={e => setCustomerSearch(e.target.value)}
@@ -460,12 +482,12 @@ export function POSTerminalScreen() {
                   <div className="max-h-48 overflow-y-auto">
                     <button
                       onClick={() => { setIsAddCustomerOpen(true); setIsCustomerDropdownOpen(false); }}
-                      className="w-full px-3 py-2 flex items-center gap-2 hover:bg-emerald-500/10 transition-colors text-left border-b border-[var(--border)]"
+                      className="w-full px-3 py-2 flex items-center gap-2 hover:bg-[var(--success-soft)] transition-colors text-left border-b border-[var(--border)]"
                     >
-                      <div className="w-6 h-6 rounded-full bg-emerald-500/15 flex items-center justify-center text-emerald-400">
+                      <div className="w-6 h-6 rounded-full bg-[var(--success-soft)] flex items-center justify-center text-[var(--success)]">
                         <IconPlus size={12} />
                       </div>
-                      <div className="text-[11px] font-semibold text-emerald-400">Add New Customer</div>
+                      <div className="text-[11px] font-semibold text-[var(--success)]">Add New Customer</div>
                     </button>
                     {filteredCustomers.length === 0 ? (
                       <div className="px-3 py-4 text-center text-[11px] text-subtle">No customers found</div>
@@ -476,7 +498,7 @@ export function POSTerminalScreen() {
                           onClick={() => handleSelectCustomer(customer)}
                           className="w-full px-3 py-2 flex items-center gap-2 hover:bg-[var(--input-bg)] transition-colors text-left"
                         >
-                          <div className="w-6 h-6 rounded-full bg-gradient-to-br from-blue-500 to-violet-500 flex items-center justify-center text-[9px] font-extrabold text-white flex-shrink-0">
+                          <div className="w-6 h-6 rounded-full bg-[var(--primary)] flex items-center justify-center text-[9px] font-extrabold text-white flex-shrink-0">
                             {customer.name.split(' ').map(n => n[0]).join('')}
                           </div>
                           <div className="flex-1 min-w-0">
@@ -499,10 +521,10 @@ export function POSTerminalScreen() {
         {/* SUCCESS */}
         {payView === 'success' && (
           <div className="flex-1 flex flex-col items-center justify-center gap-3.5 p-6 text-center">
-            <div className="w-17 h-17 rounded-full bg-emerald-500/15 border-2 border-emerald-400 flex items-center justify-center text-emerald-400">
+            <div className="w-17 h-17 rounded-full bg-[var(--success-soft)] border-2 border-[var(--success)] flex items-center justify-center text-[var(--success)]">
               <IconCheck size={32} />
             </div>
-            <div className="text-xl font-extrabold text-emerald-400">Payment Successful!</div>
+            <div className="text-xl font-extrabold text-[var(--success)]">Payment Successful!</div>
             <div className="text-[30px] font-extrabold text-[var(--text)] tabular-nums">${total.toFixed(2)}</div>
             {completedSaleData?.orderNumber && (
               <div className="text-[11px] text-subtle">
@@ -532,7 +554,7 @@ export function POSTerminalScreen() {
                 <div key={item.id} className="flex items-center gap-2.5 p-2.5 bg-[var(--surface-2)] border border-[var(--border)] hover:border-[var(--border-strong)] rounded-lg transition-all">
                   <button
                     onClick={() => handleProductInfo(item)}
-                    className="w-7 h-7 rounded flex items-center justify-center text-subtle hover:text-blue-400 hover:bg-blue-500/10 transition-all flex-shrink-0"
+                    className="w-7 h-7 rounded flex items-center justify-center text-subtle hover:text-[var(--primary)] hover:bg-[var(--primary-soft)] transition-all flex-shrink-0"
                     title="View Product Info"
                   >
                     <IconInfo size={13} />
@@ -543,16 +565,16 @@ export function POSTerminalScreen() {
                     <div className="font-mono text-[10px] text-subtle mt-px">{item.sku} · ${item.price.toFixed(2)} ea</div>
                   </div>
                   <div className="flex items-center gap-1.5 flex-shrink-0">
-                    <button onClick={() => updateQty(item.id, -1)} className="w-6 h-6 rounded-md border border-[var(--border-strong)] bg-[var(--input-bg)] text-muted hover:bg-blue-500/15 hover:border-blue-500/30 hover:text-blue-400 flex items-center justify-center transition-all active:scale-90">
+                    <button onClick={() => updateQty(item.id, -1)} className="w-7 h-7 rounded-md border border-[var(--border-strong)] bg-[var(--input-bg)] text-muted hover:bg-[var(--primary-soft)] hover:border-[color-mix(in_srgb,var(--primary)_35%,transparent)] hover:text-[var(--primary)] flex items-center justify-center transition-all active:scale-90">
                       <IconMinus size={10} />
                     </button>
                     <span className="text-[13px] font-extrabold text-[var(--text)] min-w-[18px] text-center tabular-nums">{item.qty}</span>
-                    <button onClick={() => updateQty(item.id, 1)} className="w-6 h-6 rounded-md border border-[var(--border-strong)] bg-[var(--input-bg)] text-muted hover:bg-blue-500/15 hover:border-blue-500/30 hover:text-blue-400 flex items-center justify-center transition-all active:scale-90">
+                    <button onClick={() => updateQty(item.id, 1)} className="w-7 h-7 rounded-md border border-[var(--border-strong)] bg-[var(--input-bg)] text-muted hover:bg-[var(--primary-soft)] hover:border-[color-mix(in_srgb,var(--primary)_35%,transparent)] hover:text-[var(--primary)] flex items-center justify-center transition-all active:scale-90">
                       <IconPlus size={10} />
                     </button>
                   </div>
                   <div className="text-[13px] font-extrabold text-[var(--text)] min-w-[50px] text-right tabular-nums">${(item.price * item.qty).toFixed(2)}</div>
-                  <button onClick={() => removeItem(item.id)} className="w-6 h-6 rounded-md flex items-center justify-center text-subtle hover:text-red-400 transition-all flex-shrink-0">
+                  <button onClick={() => removeItem(item.id)} className="w-6 h-6 rounded-md flex items-center justify-center text-subtle hover:text-[var(--danger)] transition-all flex-shrink-0">
                     <IconX size={11} />
                   </button>
                 </div>
@@ -568,11 +590,11 @@ export function POSTerminalScreen() {
                   <span>Tax (8.25%)</span><span className="tabular-nums">${tax.toFixed(2)}</span>
                 </div>
                 <div className="h-px bg-[var(--input-bg)] my-1" />
-                <div className="flex justify-between text-lg font-extrabold text-[var(--text)]">
+                <div className="flex justify-between text-[22px] font-extrabold text-[var(--text)]">
                   <span>Total</span><span className="tabular-nums">${total.toFixed(2)}</span>
                 </div>
                 {selectedCustomer && (
-                  <div className="flex justify-between text-[10px] text-violet-400 mt-1">
+                  <div className="flex justify-between text-[10px] text-[var(--primary)] mt-1">
                     <span>Customer linked</span><span>{selectedCustomer.tier} member</span>
                   </div>
                 )}
@@ -583,44 +605,44 @@ export function POSTerminalScreen() {
                   <button
                     disabled={cart.length === 0}
                     onClick={() => setPayView('cash')}
-                    className="h-12 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border border-[var(--border-strong)] hover:bg-[var(--input-bg)] hover:border-emerald-500/30 disabled:opacity-40 disabled:cursor-not-allowed rounded-xl transition-all"
+                    className="h-14 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border border-[var(--border-strong)] hover:bg-[var(--input-bg)] hover:border-[color-mix(in_srgb,var(--success)_35%,transparent)] disabled:opacity-40 disabled:cursor-not-allowed rounded-xl transition-all"
                   >
                     <span className="text-lg">💵</span>
-                    <span className="text-[10px] font-bold text-muted">Cash</span>
+                    <span className="text-[11px] font-bold text-muted">Cash</span>
                   </button>
                 )}
                 {transferEnabled && (
                   <button
                     disabled={cart.length === 0}
                     onClick={() => setPayView('transfer')}
-                    className="h-12 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border border-[var(--border-strong)] hover:bg-[var(--input-bg)] hover:border-blue-500/30 disabled:opacity-40 disabled:cursor-not-allowed rounded-xl transition-all"
+                    className="h-14 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border border-[var(--border-strong)] hover:bg-[var(--input-bg)] hover:border-[color-mix(in_srgb,var(--primary)_35%,transparent)] disabled:opacity-40 disabled:cursor-not-allowed rounded-xl transition-all"
                   >
                     <span className="text-lg">🏦</span>
-                    <span className="text-[10px] font-bold text-muted">Transfer</span>
+                    <span className="text-[11px] font-bold text-muted">Transfer</span>
                   </button>
                 )}
                 {posEnabled && (
                   <button
                     disabled={cart.length === 0}
                     onClick={() => setPayView('pos')}
-                    className="h-12 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border border-[var(--border-strong)] hover:bg-[var(--input-bg)] hover:border-amber-500/30 disabled:opacity-40 disabled:cursor-not-allowed rounded-xl transition-all"
+                    className="h-14 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border border-[var(--border-strong)] hover:bg-[var(--input-bg)] hover:border-[color-mix(in_srgb,var(--warning)_35%,transparent)] disabled:opacity-40 disabled:cursor-not-allowed rounded-xl transition-all"
                   >
                     <span className="text-lg">💳</span>
-                    <span className="text-[10px] font-bold text-muted">POS Machine</span>
+                    <span className="text-[11px] font-bold text-muted">POS Machine</span>
                   </button>
                 )}
                 <button
                   disabled={cart.length === 0 || availableMethods < 2}
                   onClick={() => setPayView('split')}
                   title={availableMethods < 2 ? 'Split payment needs at least two enabled methods' : undefined}
-                  className="h-12 flex flex-col items-center justify-center gap-1 bg-blue-500/10 border border-blue-500/30 hover:bg-blue-500/20 hover:border-blue-500/50 disabled:opacity-40 disabled:cursor-not-allowed rounded-xl transition-all"
+                  className="h-14 flex flex-col items-center justify-center gap-1 bg-[var(--primary-soft)] border border-[color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-[var(--primary-soft)] hover:border-[var(--primary)] disabled:opacity-40 disabled:cursor-not-allowed rounded-xl transition-all"
                 >
-                    <span className="text-lg"><IconRefresh size={16} className="text-blue-400" /></span>
-                  <span className="text-[10px] font-bold text-blue-400">Split Payment</span>
+                    <span className="text-lg"><IconRefresh size={16} className="text-[var(--primary)]" /></span>
+                  <span className="text-[10px] font-bold text-[var(--primary)]">Split Payment</span>
                 </button>
               </div>
               {availableMethods === 0 && (
-                <div className="mb-2 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-lg text-[11px] text-amber-400">
+                <div className="mb-2 px-3 py-2 bg-[var(--warning-soft)] border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] rounded-lg text-[11px] text-[var(--warning)]">
                   All payment methods are disabled. Enable at least one in Settings → Payment Methods.
                 </div>
               )}
@@ -638,16 +660,16 @@ export function POSTerminalScreen() {
               <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-0.5">Amount Due</div>
               <div className="text-[30px] font-extrabold text-[var(--text)] tabular-nums">${total.toFixed(2)}</div>
             </div>
-            <div className="bg-emerald-500/15 border border-emerald-500/30 rounded-xl p-2.5 text-center">
-              <div className="text-[10px] text-emerald-400 font-bold uppercase tracking-widest mb-0.5">Cash Received</div>
-              <div className="text-[26px] font-extrabold text-emerald-400 tabular-nums min-h-[34px]">${cashInput || '0'}</div>
+            <div className="bg-[var(--success-soft)] border border-[color-mix(in_srgb,var(--success)_35%,transparent)] rounded-xl p-2.5 text-center">
+              <div className="text-[10px] text-[var(--success)] font-bold uppercase tracking-widest mb-0.5">Cash Received</div>
+              <div className="text-[26px] font-extrabold text-[var(--success)] tabular-nums min-h-[34px]">${cashInput || '0'}</div>
             </div>
             {cashNum > 0 && (
-              <div className={`rounded-xl p-2.5 text-center border ${change >= 0 ? 'bg-emerald-500/15 border-emerald-500/30' : 'bg-red-500/15 border-red-500/30'}`}>
-                <div className={`text-[10px] font-bold uppercase tracking-widest mb-0.5 ${change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+              <div className={`rounded-xl p-2.5 text-center border ${change >= 0 ? 'bg-[var(--success-soft)] border-[color-mix(in_srgb,var(--success)_35%,transparent)]' : 'bg-[var(--danger-soft)] border-[color-mix(in_srgb,var(--danger)_35%,transparent)]'}`}>
+                <div className={`text-[10px] font-bold uppercase tracking-widest mb-0.5 ${change >= 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>
                   {change >= 0 ? 'Change Due' : 'Insufficient'}
                 </div>
-                <div className={`text-[22px] font-extrabold tabular-nums ${change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                <div className={`text-[22px] font-extrabold tabular-nums ${change >= 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>
                   ${Math.abs(change).toFixed(2)}
                 </div>
               </div>
@@ -666,7 +688,7 @@ export function POSTerminalScreen() {
                   onClick={() => handleNumPad(k)}
                   className={`h-11 rounded-xl text-[18px] font-bold transition-all active:scale-90 ${
                     k === 'DEL'
-                      ? 'bg-red-500/10 border border-red-500/25 text-red-400 text-xs'
+                      ? 'bg-[var(--danger-soft)] border border-[color-mix(in_srgb,var(--danger)_30%,transparent)] text-[var(--danger)] text-xs'
                       : 'bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text)] hover:bg-[var(--input-bg)] hover:border-[var(--border-strong)]'
                   }`}
                 >
@@ -677,7 +699,7 @@ export function POSTerminalScreen() {
             <button
               disabled={!canComplete}
               onClick={processPayment}
-              className="w-full h-11 flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-sm transition-all"
+              className="w-full h-11 flex items-center justify-center gap-2 bg-[var(--success)] hover:bg-[var(--success)] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-sm transition-all"
             >
               <IconCheck size={15} /> Complete Sale
             </button>
@@ -701,7 +723,7 @@ export function POSTerminalScreen() {
                     onClick={() => setSelectedBank(bank.id)}
                     className={`h-16 flex flex-col items-center justify-center gap-2 rounded-xl border transition-all ${
                       selectedBank === bank.id
-                        ? 'bg-blue-500/15 border-blue-500/50 text-blue-400'
+                        ? 'bg-[var(--primary-soft)] border-[var(--primary)] text-[var(--primary)]'
                         : 'bg-[var(--surface-2)] border-[var(--border-strong)] text-muted hover:border-[var(--border-strong)]'
                     }`}
                   >
@@ -713,7 +735,7 @@ export function POSTerminalScreen() {
             </div>
 
             <div className="flex-1 flex flex-col items-center justify-center gap-3 bg-[var(--surface-2)] border-2 border-dashed border-[var(--border-strong)] rounded-xl p-4 text-center">
-              <div className="w-14 h-14 rounded-full bg-blue-500/15 flex items-center justify-center text-blue-400">
+              <div className="w-14 h-14 rounded-full bg-[var(--primary-soft)] flex items-center justify-center text-[var(--primary)]">
                 <IconRefresh size={24} />
               </div>
               <div className="text-[13px] font-bold text-[var(--text)]">
@@ -727,7 +749,7 @@ export function POSTerminalScreen() {
             <button
               disabled={!canComplete}
               onClick={processPayment}
-              className="w-full h-11 flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-sm transition-all"
+              className="w-full h-11 flex items-center justify-center gap-2 bg-[var(--success)] hover:bg-[var(--success)] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-sm transition-all"
             >
               <IconCheck size={15} /> Complete Sale
             </button>
@@ -751,7 +773,7 @@ export function POSTerminalScreen() {
                     onClick={() => setSelectedPOS(pos.id)}
                     className={`h-16 flex flex-col items-center justify-center gap-2 rounded-xl border transition-all ${
                       selectedPOS === pos.id
-                        ? 'bg-amber-500/15 border-amber-500/50 text-amber-400'
+                        ? 'bg-[var(--warning-soft)] border-[var(--warning)] text-[var(--warning)]'
                         : 'bg-[var(--surface-2)] border-[var(--border-strong)] text-muted hover:border-[var(--border-strong)]'
                     }`}
                   >
@@ -763,7 +785,7 @@ export function POSTerminalScreen() {
             </div>
 
             <div className="flex-1 flex flex-col items-center justify-center gap-3 bg-[var(--surface-2)] border-2 border-dashed border-[var(--border-strong)] rounded-xl p-4 text-center">
-              <div className="w-14 h-14 rounded-full bg-amber-500/15 flex items-center justify-center text-amber-400">
+              <div className="w-14 h-14 rounded-full bg-[var(--warning-soft)] flex items-center justify-center text-[var(--warning)]">
                 <IconCreditCard size={24} />
               </div>
               <div className="text-[13px] font-bold text-[var(--text)]">
@@ -777,7 +799,7 @@ export function POSTerminalScreen() {
             <button
               disabled={!canComplete}
               onClick={processPayment}
-              className="w-full h-11 flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-sm transition-all"
+              className="w-full h-11 flex items-center justify-center gap-2 bg-[var(--success)] hover:bg-[var(--success)] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-sm transition-all"
             >
               <IconCheck size={15} /> Complete Sale
             </button>
@@ -793,12 +815,12 @@ export function POSTerminalScreen() {
                 <span className="text-[18px] font-extrabold text-[var(--text)] tabular-nums">${total.toFixed(2)}</span>
               </div>
               <div className="flex justify-between items-center mb-2">
-                <span className="text-[10px] text-emerald-400 font-bold uppercase tracking-widest">Paid</span>
-                <span className="text-[14px] font-extrabold text-emerald-400 tabular-nums">${splitTotalPaid.toFixed(2)}</span>
+                <span className="text-[10px] text-[var(--success)] font-bold uppercase tracking-widest">Paid</span>
+                <span className="text-[14px] font-extrabold text-[var(--success)] tabular-nums">${splitTotalPaid.toFixed(2)}</span>
               </div>
               <div className="flex justify-between items-center">
-                <span className="text-[10px] text-amber-400 font-bold uppercase tracking-widest">Remaining</span>
-                <span className={`text-[16px] font-extrabold tabular-nums ${splitRemaining > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
+                <span className="text-[10px] text-[var(--warning)] font-bold uppercase tracking-widest">Remaining</span>
+                <span className={`text-[16px] font-extrabold tabular-nums ${splitRemaining > 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]'}`}>
                   ${Math.abs(splitRemaining).toFixed(2)}
                 </span>
               </div>
@@ -823,10 +845,10 @@ export function POSTerminalScreen() {
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-[13px] font-extrabold text-emerald-400">${payment.amount.toFixed(2)}</span>
+                      <span className="text-[13px] font-extrabold text-[var(--success)]">${payment.amount.toFixed(2)}</span>
                       <button
                         onClick={() => removeSplitPayment(payment.id)}
-                        className="w-5 h-5 rounded flex items-center justify-center text-subtle hover:text-red-400 transition-all"
+                        className="w-5 h-5 rounded flex items-center justify-center text-subtle hover:text-[var(--danger)] transition-all"
                       >
                         <IconX size={12} />
                       </button>
@@ -843,8 +865,8 @@ export function POSTerminalScreen() {
                   <div className="grid grid-cols-3 gap-1.5">
                     <button
                       onClick={() => setSplitPaymentType('cash')}
-                      className={`h-12 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border transition-all ${
-                        splitPaymentType === 'cash' ? 'border-emerald-500/50' : 'border-[var(--border-strong)] hover:border-emerald-500/30'
+                      className={`h-14 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border transition-all ${
+                        splitPaymentType === 'cash' ? 'border-[var(--success)]' : 'border-[var(--border-strong)] hover:border-[color-mix(in_srgb,var(--success)_35%,transparent)]'
                       } rounded-lg`}
                     >
                       <span className="text-lg">💵</span>
@@ -852,8 +874,8 @@ export function POSTerminalScreen() {
                     </button>
                     <button
                       onClick={() => setSplitPaymentType('transfer')}
-                      className={`h-12 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border transition-all ${
-                        splitPaymentType === 'transfer' ? 'border-blue-500/50' : 'border-[var(--border-strong)] hover:border-blue-500/30'
+                      className={`h-14 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border transition-all ${
+                        splitPaymentType === 'transfer' ? 'border-[var(--primary)]' : 'border-[var(--border-strong)] hover:border-[color-mix(in_srgb,var(--primary)_35%,transparent)]'
                       } rounded-lg`}
                     >
                       <span className="text-lg">🏦</span>
@@ -861,8 +883,8 @@ export function POSTerminalScreen() {
                     </button>
                     <button
                       onClick={() => setSplitPaymentType('pos')}
-                      className={`h-12 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border transition-all ${
-                        splitPaymentType === 'pos' ? 'border-amber-500/50' : 'border-[var(--border-strong)] hover:border-amber-500/30'
+                      className={`h-14 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border transition-all ${
+                        splitPaymentType === 'pos' ? 'border-[var(--warning)]' : 'border-[var(--border-strong)] hover:border-[color-mix(in_srgb,var(--warning)_35%,transparent)]'
                       } rounded-lg`}
                     >
                       <span className="text-lg">💳</span>
@@ -873,9 +895,9 @@ export function POSTerminalScreen() {
 
                 {splitPaymentType === 'cash' && (
                   <>
-                    <div className="bg-emerald-500/15 border border-emerald-500/30 rounded-xl p-2.5 text-center">
-                      <div className="text-[10px] text-emerald-400 font-bold uppercase tracking-widest mb-0.5">Enter Cash Amount</div>
-                      <div className="text-[22px] font-extrabold text-emerald-400 tabular-nums min-h-[28px]">${splitCashInput || '0'}</div>
+                    <div className="bg-[var(--success-soft)] border border-[color-mix(in_srgb,var(--success)_35%,transparent)] rounded-xl p-2.5 text-center">
+                      <div className="text-[10px] text-[var(--success)] font-bold uppercase tracking-widest mb-0.5">Enter Cash Amount</div>
+                      <div className="text-[22px] font-extrabold text-[var(--success)] tabular-nums min-h-[28px]">${splitCashInput || '0'}</div>
                     </div>
 
                     <div className="grid grid-cols-4 gap-1">
@@ -885,7 +907,7 @@ export function POSTerminalScreen() {
                           onClick={() => handleSplitNumPad(k)}
                           className={`h-10 rounded-lg text-[16px] font-bold transition-all active:scale-95 ${
                             k === 'DEL'
-                              ? 'bg-red-500/10 border border-red-500/25 text-red-400 text-xs'
+                              ? 'bg-[var(--danger-soft)] border border-[color-mix(in_srgb,var(--danger)_30%,transparent)] text-[var(--danger)] text-xs'
                               : 'bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text)] hover:bg-[var(--input-bg)]'
                           }`}
                         >
@@ -904,7 +926,7 @@ export function POSTerminalScreen() {
                         }
                       }}
                       disabled={!splitCashInput || parseFloat(splitCashInput) <= 0}
-                      className="w-full h-11 flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-sm transition-all"
+                      className="w-full h-11 flex items-center justify-center gap-2 bg-[var(--success)] hover:bg-[var(--success)] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-sm transition-all"
                     >
                       Add Cash Payment
                     </button>
@@ -915,19 +937,19 @@ export function POSTerminalScreen() {
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       onClick={() => addSplitPayment('transfer', splitRemaining, 'gtb')}
-                      className="h-16 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border border-[var(--border-strong)] hover:border-blue-500/50 rounded-xl transition-all"
+                      className="h-16 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border border-[var(--border-strong)] hover:border-[var(--primary)] rounded-xl transition-all"
                     >
                       <span className="text-2xl">🏦</span>
                       <span className="text-[11px] font-bold text-[var(--text)]">GTBank</span>
-                      <span className="text-[10px] font-bold text-blue-400">${splitRemaining.toFixed(2)}</span>
+                      <span className="text-[10px] font-bold text-[var(--primary)]">${splitRemaining.toFixed(2)}</span>
                     </button>
                     <button
                       onClick={() => addSplitPayment('transfer', splitRemaining, 'firstbank')}
-                      className="h-16 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border border-[var(--border-strong)] hover:border-blue-500/50 rounded-xl transition-all"
+                      className="h-16 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border border-[var(--border-strong)] hover:border-[var(--primary)] rounded-xl transition-all"
                     >
                       <span className="text-2xl">🏦</span>
                       <span className="text-[11px] font-bold text-[var(--text)]">FirstBank</span>
-                      <span className="text-[10px] font-bold text-blue-400">${splitRemaining.toFixed(2)}</span>
+                      <span className="text-[10px] font-bold text-[var(--primary)]">${splitRemaining.toFixed(2)}</span>
                     </button>
                   </div>
                 )}
@@ -936,19 +958,19 @@ export function POSTerminalScreen() {
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       onClick={() => addSplitPayment('pos', splitRemaining, undefined, 'gtb_pos')}
-                      className="h-16 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border border-[var(--border-strong)] hover:border-amber-500/50 rounded-xl transition-all"
+                      className="h-16 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border border-[var(--border-strong)] hover:border-[var(--warning)] rounded-xl transition-all"
                     >
                       <span className="text-2xl">💳</span>
                       <span className="text-[11px] font-bold text-[var(--text)]">GTBank POS</span>
-                      <span className="text-[10px] font-bold text-amber-400">${splitRemaining.toFixed(2)}</span>
+                      <span className="text-[10px] font-bold text-[var(--warning)]">${splitRemaining.toFixed(2)}</span>
                     </button>
                     <button
                       onClick={() => addSplitPayment('pos', splitRemaining, undefined, 'firstbank_pos')}
-                      className="h-16 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border border-[var(--border-strong)] hover:border-amber-500/50 rounded-xl transition-all"
+                      className="h-16 flex flex-col items-center justify-center gap-1 bg-[var(--input-bg)] border border-[var(--border-strong)] hover:border-[var(--warning)] rounded-xl transition-all"
                     >
                       <span className="text-2xl">💳</span>
                       <span className="text-[11px] font-bold text-[var(--text)]">FirstBank POS</span>
-                      <span className="text-[10px] font-bold text-amber-400">${splitRemaining.toFixed(2)}</span>
+                      <span className="text-[10px] font-bold text-[var(--warning)]">${splitRemaining.toFixed(2)}</span>
                     </button>
                   </div>
                 )}
@@ -958,7 +980,7 @@ export function POSTerminalScreen() {
             <button
               disabled={!canComplete}
               onClick={processPayment}
-              className="w-full h-11 flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-sm transition-all"
+              className="w-full h-11 flex items-center justify-center gap-2 bg-[var(--success)] hover:bg-[var(--success)] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-sm transition-all"
             >
               <IconCheck size={15} /> Complete Sale
             </button>

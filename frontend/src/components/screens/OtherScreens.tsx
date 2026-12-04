@@ -355,7 +355,7 @@ export function ReportsScreen() {
     },
   ];
   return (
-    <div className="grid grid-cols-3 gap-3">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
       {reports.map((r) => (
         <div
           key={r.name}
@@ -436,7 +436,7 @@ export function SettingsScreen() {
   ];
 
   return (
-    <div className="grid grid-cols-[220px_1fr] gap-4">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[220px_1fr]">
       {/* Sidebar nav */}
       <div
         className="rounded-xl p-2 h-fit border"
@@ -547,7 +547,7 @@ export function SettingsScreen() {
                   <button
                     onClick={handleSaveStore}
                     disabled={updateStore.isPending}
-                    className="h-9 px-4 text-white rounded-lg text-[13px] font-semibold transition-all shadow-[0_2px_8px_rgba(59,130,246,0.3)]"
+                    className="h-9 px-4 text-white rounded-lg text-[13px] font-semibold transition-all shadow-sm"
                     style={{
                       backgroundColor: updateStore.isPending
                         ? "var(--color-primary)80"
@@ -623,7 +623,7 @@ export function SettingsScreen() {
               style={{ borderColor: "var(--color-border)" }}
             >
               <button
-                className="h-9 px-4 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)]"
+                className="h-9 px-4 text-white rounded-lg text-[13px] font-semibold shadow-sm"
                 style={{ backgroundColor: "var(--color-primary)" }}
               >
                 Save Changes

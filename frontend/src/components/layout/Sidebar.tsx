@@ -56,7 +56,7 @@ export function Sidebar({
   const logout = useLogout();
 
   const brandName = store?.name || 'RetailCore';
-  const width = collapsed ? 76 : 260;
+  const width = collapsed ? 76 : 232;
 
   return (
     <>
@@ -75,21 +75,18 @@ export function Sidebar({
         }`}
         style={{
           width,
-          backgroundColor: 'var(--surface)',
-          borderColor: 'var(--border)',
+          background: 'var(--sidebar-bg)',
+          borderColor: 'var(--sidebar-border)',
         }}
       >
         {/* Brand */}
         <div
           className="flex h-16 flex-shrink-0 items-center gap-2.5 border-b px-4"
-          style={{ borderColor: 'var(--border)' }}
+          style={{ borderColor: 'var(--sidebar-border)' }}
         >
           <div
             className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl"
-            style={{
-              background: 'linear-gradient(135deg, var(--primary), var(--accent))',
-              boxShadow: '0 6px 18px -8px var(--primary)',
-            }}
+            style={{ backgroundColor: 'rgba(255,255,255,0.16)' }}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.1" strokeLinecap="round">
               <rect x="2" y="3" width="20" height="14" rx="2" />
@@ -99,13 +96,19 @@ export function Sidebar({
 
           {!collapsed && (
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[15px] font-bold tracking-tight">{brandName}</div>
-              <div className="eyebrow">Point of Sale</div>
+              <div className="truncate text-[15px] font-bold tracking-tight text-white">{brandName}</div>
+              <div className="text-[10px] font-bold uppercase tracking-[0.12em]" style={{ color: 'var(--sidebar-text-subtle)' }}>
+                Point of Sale
+              </div>
             </div>
           )}
 
           {!collapsed && (
-            <button onClick={onCloseMobile} className="icon-btn icon-btn-sm lg:hidden" aria-label="Close navigation">
+            <button
+              onClick={onCloseMobile}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-white/80 hover:bg-white/10 lg:hidden"
+              aria-label="Close navigation"
+            >
               <IconX size={14} />
             </button>
           )}
@@ -115,21 +118,23 @@ export function Sidebar({
         {!collapsed && (
           <div
             className="mx-3 mt-3 flex items-center gap-2.5 rounded-xl border px-3 py-2.5"
-            style={{ backgroundColor: 'var(--input-bg)', borderColor: 'var(--border)' }}
+            style={{ backgroundColor: 'rgba(255,255,255,0.10)', borderColor: 'var(--sidebar-border)' }}
           >
             <div
-              className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg"
-              style={{ backgroundColor: 'var(--primary-soft)', color: 'var(--primary)' }}
+              className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-white"
+              style={{ backgroundColor: 'rgba(255,255,255,0.16)' }}
             >
               <IconStore size={15} />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[12.5px] font-semibold">{store?.name || 'Main Store'}</div>
-              <div className="truncate text-[11px] text-subtle">{store?.description || 'All systems operational'}</div>
+              <div className="truncate text-[12.5px] font-semibold text-white">{store?.name || 'Main Store'}</div>
+              <div className="truncate text-[11px]" style={{ color: 'var(--sidebar-text-subtle)' }}>
+                {store?.description || 'All systems operational'}
+              </div>
             </div>
             <span
               className="h-2 w-2 flex-shrink-0 rounded-full animate-pulse-glow"
-              style={{ backgroundColor: 'var(--success)' }}
+              style={{ backgroundColor: '#4ade80' }}
             />
           </div>
         )}
@@ -139,10 +144,14 @@ export function Sidebar({
           {nav.map((item, i) => {
             if ('section' in item) {
               if (collapsed) {
-                return <div key={i} className="mx-auto my-3 h-px w-8" style={{ backgroundColor: 'var(--border)' }} />;
+                return <div key={i} className="mx-auto my-3 h-px w-8" style={{ backgroundColor: 'var(--sidebar-border)' }} />;
               }
               return (
-                <div key={i} className="eyebrow px-3 pb-1.5 pt-4 first:pt-1">
+                <div
+                  key={i}
+                  className="px-3 pb-1.5 pt-4 text-[10px] font-bold uppercase tracking-[0.12em] first:pt-1"
+                  style={{ color: 'var(--sidebar-text-subtle)' }}
+                >
                   {item.section}
                 </div>
               );
@@ -156,33 +165,29 @@ export function Sidebar({
                 key={id}
                 onClick={() => { onChange?.(id); onCloseMobile?.(); }}
                 title={collapsed ? label : undefined}
+                aria-current={isActive ? 'page' : undefined}
                 className={`group relative mb-0.5 flex w-full items-center gap-3 rounded-xl py-2.5 text-[13px] font-medium transition-all duration-150 ${
                   collapsed ? 'justify-center px-0' : 'px-3'
                 }`}
                 style={{
-                  color: isActive ? 'var(--primary)' : 'var(--text-muted)',
-                  backgroundColor: isActive ? 'var(--primary-soft)' : 'transparent',
+                  color: isActive ? 'var(--sidebar-active-text)' : 'var(--sidebar-text)',
+                  backgroundColor: isActive ? 'var(--sidebar-active-bg)' : 'transparent',
+                  fontWeight: isActive ? 600 : 500,
                 }}
                 onMouseEnter={(e) => {
-                  if (!isActive) e.currentTarget.style.backgroundColor = 'var(--input-bg)';
+                  if (!isActive) e.currentTarget.style.backgroundColor = 'var(--sidebar-hover-bg)';
                 }}
                 onMouseLeave={(e) => {
                   if (!isActive) e.currentTarget.style.backgroundColor = 'transparent';
                 }}
               >
                 {isActive && (
-                  <span
-                    className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full"
-                    style={{ backgroundColor: 'var(--primary)' }}
-                  />
+                  <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-white" />
                 )}
-                <Icon size={17} />
+                <Icon size={18} />
                 {!collapsed && <span className="truncate">{label}</span>}
                 {!collapsed && live && (
-                  <span
-                    className="ml-auto rounded-md px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-white"
-                    style={{ backgroundColor: 'var(--success)' }}
-                  >
+                  <span className="ml-auto rounded-md bg-emerald-400 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-emerald-950">
                     LIVE
                   </span>
                 )}
@@ -195,7 +200,7 @@ export function Sidebar({
         <button
           onClick={onToggleCollapse}
           className="mx-3 mb-2 hidden h-9 items-center justify-center gap-2 rounded-xl border text-[12px] font-semibold transition-all lg:flex"
-          style={{ borderColor: 'var(--border)', color: 'var(--text-subtle)' }}
+          style={{ borderColor: 'var(--sidebar-border)', color: 'var(--sidebar-text)' }}
           aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
           <span className={`transition-transform duration-200 ${collapsed ? '' : 'rotate-180'}`}>
@@ -207,23 +212,26 @@ export function Sidebar({
         {/* User */}
         <div
           className={`flex flex-shrink-0 items-center gap-2.5 border-t px-3 py-3 ${collapsed ? 'justify-center' : ''}`}
-          style={{ borderColor: 'var(--border)' }}
+          style={{ borderColor: 'var(--sidebar-border)' }}
         >
           <div
             className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
-            style={{ background: 'linear-gradient(135deg, var(--primary), var(--accent))' }}
+            style={{ backgroundColor: 'rgba(255,255,255,0.2)' }}
           >
             {initials(user?.name)}
           </div>
           {!collapsed && (
             <>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[12.5px] font-semibold">{user?.name || 'Guest user'}</div>
-                <div className="truncate text-[11px] capitalize text-subtle">{user?.role?.replace('_', ' ') || 'Not signed in'}</div>
+                <div className="truncate text-[12.5px] font-semibold text-white">{user?.name || 'Guest user'}</div>
+                <div className="truncate text-[11px] capitalize" style={{ color: 'var(--sidebar-text-subtle)' }}>
+                  {user?.role?.replace('_', ' ') || 'Not signed in'}
+                </div>
               </div>
               <button
                 onClick={() => logout.mutate()}
-                className="icon-btn icon-btn-sm"
+                className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-white/10"
+                style={{ color: 'var(--sidebar-text)' }}
                 title="Sign out"
                 aria-label="Sign out"
               >

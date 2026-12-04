@@ -12,9 +12,9 @@ interface StaffSelectionModalProps {
 }
 
 const roleColors: Record<string, string> = {
-  admin: 'bg-red-500/15 text-red-400',
-  manager: 'bg-blue-500/15 text-blue-400',
-  cashier: 'bg-emerald-500/15 text-emerald-400',
+  admin: 'bg-[var(--danger-soft)] text-[var(--danger)]',
+  manager: 'bg-[var(--primary-soft)] text-[var(--primary)]',
+  cashier: 'bg-[var(--success-soft)] text-[var(--success)]',
 };
 
 const roleLabels: Record<string, string> = {
@@ -58,7 +58,7 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList }: St
           <button
             onClick={handleConfirm}
             disabled={!selectedStaff}
-            className="h-9 px-4 bg-blue-500 hover:bg-blue-600 disabled:opacity-50 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
+            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50 text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
           >
             Confirm & Complete Sale
           </button>
@@ -66,8 +66,8 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList }: St
       }
     >
       <div className="flex flex-col gap-4">
-        <div className="flex items-center gap-3 p-3 bg-blue-500/10 border border-blue-500/20 rounded-lg">
-          <div className="w-10 h-10 rounded-full bg-blue-500/15 flex items-center justify-center text-blue-400">
+        <div className="flex items-center gap-3 p-3 bg-[var(--primary-soft)] border border-[color-mix(in_srgb,var(--primary)_25%,transparent)] rounded-lg">
+          <div className="w-10 h-10 rounded-full bg-[var(--primary-soft)] flex items-center justify-center text-[var(--primary)]">
             <IconUser size={18} />
           </div>
           <div>
@@ -90,11 +90,11 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList }: St
                   onClick={() => setSelectedStaff(staff)}
                   className={`w-full px-4 py-3 flex items-center gap-3 border-b border-[var(--border)] last:border-0 transition-colors ${
                     selectedStaff?.id === staff.id
-                      ? 'bg-blue-500/15 border-blue-500/30'
+                      ? 'bg-[var(--primary-soft)] border-[color-mix(in_srgb,var(--primary)_35%,transparent)]'
                       : 'hover:bg-[var(--input-bg)]'
                   }`}
                 >
-                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-white text-[13px] font-bold flex-shrink-0">
+                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[var(--primary)] to-[var(--accent)] flex items-center justify-center text-white text-[13px] font-bold flex-shrink-0">
                     {staff.name.split(' ').map(n => n[0]).join('').toUpperCase()}
                   </div>
                   <div className="flex-1 text-left">
@@ -111,11 +111,11 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList }: St
         </div>
 
         {selectedStaff && (
-          <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-lg flex items-center gap-2">
-            <div className="w-6 h-6 rounded-full bg-emerald-500/20 flex items-center justify-center text-emerald-400">
+          <div className="p-3 bg-[var(--success-soft)] border border-[color-mix(in_srgb,var(--success)_25%,transparent)] rounded-lg flex items-center gap-2">
+            <div className="w-6 h-6 rounded-full bg-[var(--success)]/20 flex items-center justify-center text-[var(--success)]">
               <IconUser size={14} />
             </div>
-            <span className="text-[12px] text-emerald-400">
+            <span className="text-[12px] text-[var(--success)]">
               <span className="font-semibold">{selectedStaff.name}</span> will be recorded as the cashier for this sale
             </span>
           </div>
