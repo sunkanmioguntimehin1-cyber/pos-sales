@@ -8,10 +8,10 @@ interface StockAdjustmentFormProps {
   inventory: InventoryItem[];
 }
 
-const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-blue-500 transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
-const selectErrorCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-red-500 rounded-lg text-muted text-[13px] outline-none focus:border-red-500 transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
-const inputCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-blue-500 transition-all";
-const inputErrorCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-red-500 rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-red-500 transition-all";
+const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
+const selectErrorCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--danger)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--danger)] transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
+const inputCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all";
+const inputErrorCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--danger)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--danger)] transition-all";
 
 export function StockAdjustmentForm({ onSubmit, inventory }: StockAdjustmentFormProps) {
   const {
@@ -63,7 +63,7 @@ export function StockAdjustmentForm({ onSubmit, inventory }: StockAdjustmentForm
   return (
     <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 h-fit">
       <div className="font-bold text-[13px] text-[var(--text)] mb-3.5 flex items-center gap-1.5">
-        <IconAlertTriangle size={13} className="text-amber-400" />
+        <IconAlertTriangle size={13} className="text-[var(--warning)]" />
         Stock Adjustment
       </div>
       <form id="stock-adjustment-form" onSubmit={handleSubmit(onFormSubmit)} className="flex flex-col gap-3">
@@ -85,7 +85,7 @@ export function StockAdjustmentForm({ onSubmit, inventory }: StockAdjustmentForm
                     </option>
                   ))}
                 </select>
-                {errors.productCode && <span className="text-[11px] text-red-400 mt-1">{errors.productCode.message}</span>}
+                {errors.productCode && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.productCode.message}</span>}
               </>
             )}
           />
@@ -108,7 +108,7 @@ export function StockAdjustmentForm({ onSubmit, inventory }: StockAdjustmentForm
                   <option value="correction">Count correction</option>
                   <option value="transfer">Transfer out</option>
                 </select>
-                {errors.type && <span className="text-[11px] text-red-400 mt-1">{errors.type.message}</span>}
+                {errors.type && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.type.message}</span>}
               </>
             )}
           />
@@ -128,7 +128,7 @@ export function StockAdjustmentForm({ onSubmit, inventory }: StockAdjustmentForm
                   className={errors.quantity ? inputErrorCls : inputCls}
                   placeholder="Enter quantity"
                 />
-                {errors.quantity && <span className="text-[11px] text-red-400 mt-1">{errors.quantity.message}</span>}
+                {errors.quantity && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.quantity.message}</span>}
               </>
             )}
           />
@@ -150,7 +150,7 @@ export function StockAdjustmentForm({ onSubmit, inventory }: StockAdjustmentForm
           />
         </div>
 
-        <button type="submit" className="w-full h-9 flex items-center justify-center bg-blue-500 hover:bg-blue-600 text-white font-semibold rounded-lg text-[13px] shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all">
+        <button type="submit" className="w-full h-9 flex items-center justify-center bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white font-semibold rounded-lg text-[13px] shadow-sm transition-all">
           Apply Adjustment
         </button>
       </form>
@@ -169,9 +169,9 @@ function CriticalAlerts({ inventory }: { inventory: InventoryItem[] }) {
     <div className="mt-4 pt-4 border-t border-[var(--border)]">
       <div className="text-[10px] font-bold uppercase tracking-widest text-subtle mb-2.5">Critical Alerts</div>
       {criticalItems.map(item => (
-        <div key={item.productCode} className="p-2.5 bg-red-500/10 border border-red-500/20 rounded-lg mb-1.5">
+        <div key={item.productCode} className="p-2.5 bg-[var(--danger-soft)] border border-[color-mix(in_srgb,var(--danger)_25%,transparent)] rounded-lg mb-1.5">
           <div className="text-xs font-semibold text-[var(--text)]">{item.name}</div>
-          <div className="text-[11px] text-red-400 mt-0.5">{item.onHand === 0 ? 'Out of stock' : `${item.onHand} units left`}</div>
+          <div className="text-[11px] text-[var(--danger)] mt-0.5">{item.onHand === 0 ? 'Out of stock' : `${item.onHand} units left`}</div>
         </div>
       ))}
     </div>

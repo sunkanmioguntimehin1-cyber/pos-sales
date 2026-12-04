@@ -35,6 +35,8 @@ export function DashboardScreen() {
   const { data: customers = [], isLoading: customersLoading } = useCustomers();
 
   const completed = useMemo(() => orders.filter((o) => o.status === 'completed'), [orders]);
+  const pendingOrders = useMemo(() => orders.filter((o) => o.status === 'pending'), [orders]);
+  const pendingTotal = pendingOrders.reduce((sum, o) => sum + o.total, 0);
   const totalSales = completed.reduce((sum, o) => sum + o.total, 0);
   const averageOrder = completed.length ? totalSales / completed.length : 0;
   const activeProducts = products.filter((p) => p.isActive).length;
@@ -257,10 +259,25 @@ export function DashboardScreen() {
           )}
         </SectionCard>
 
-        <SectionCard title="Low stock" description="Items at or below threshold" bodyClassName="p-3">
-          {lowStock.length ? (
+        <SectionCard
+          title="Needs attention"
+          description="Low stock and unpaid orders, in one place"
+          bodyClassName="p-3"
+        >
+          {pendingOrders.length || lowStock.length ? (
             <ul className="flex flex-col gap-1">
-              {lowStock.slice(0, 6).map((product) => (
+              {pendingOrders.length > 0 && (
+                <li className="flex items-center justify-between gap-3 rounded-xl bg-[var(--warning-soft)] px-3 py-2.5">
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px] font-semibold">
+                      {pendingOrders.length} pending order{pendingOrders.length !== 1 ? 's' : ''}
+                    </div>
+                    <div className="text-[11.5px] text-muted">Awaiting payment or completion</div>
+                  </div>
+                  <span className="badge badge-warning">{currency(pendingTotal)} due</span>
+                </li>
+              )}
+              {lowStock.slice(0, 5).map((product) => (
                 <li
                   key={product.id}
                   className="flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-[var(--input-bg)]"
@@ -270,7 +287,7 @@ export function DashboardScreen() {
                     <div className="text-[11.5px] text-subtle">{product.sku ?? 'No SKU'}</div>
                   </div>
                   <span className={`badge ${product.stock === 0 ? 'badge-danger' : 'badge-warning'}`}>
-                    {product.stock} left
+                    {product.stock === 0 ? 'Out of stock' : `Low — ${product.stock} left`}
                   </span>
                 </li>
               ))}
@@ -278,8 +295,8 @@ export function DashboardScreen() {
           ) : (
             <EmptyState
               icon={<IconAlertTriangle size={22} />}
-              title="Stock looks healthy"
-              description="No products have dipped below their low-stock threshold."
+              title="All clear"
+              description="No pending orders and no products below their low-stock threshold."
             />
           )}
         </SectionCard>

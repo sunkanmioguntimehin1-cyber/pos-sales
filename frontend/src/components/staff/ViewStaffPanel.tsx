@@ -10,9 +10,9 @@ interface ViewStaffPanelProps {
 }
 
 const roleColors: Record<string, string> = {
-  admin: 'bg-red-500/15 text-red-400',
-  manager: 'bg-blue-500/15 text-blue-400',
-  cashier: 'bg-emerald-500/15 text-emerald-400',
+  admin: 'bg-[var(--danger-soft)] text-[var(--danger)]',
+  manager: 'bg-[var(--primary-soft)] text-[var(--primary)]',
+  cashier: 'bg-[var(--success-soft)] text-[var(--success)]',
 };
 
 const roleLabels: Record<string, string> = {
@@ -34,7 +34,7 @@ export function ViewStaffPanel({ isOpen, onClose, staff }: ViewStaffPanelProps) 
       <div className="flex flex-col gap-5">
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-5">
           <div className="flex items-center gap-4 mb-4">
-            <div className="w-14 h-14 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-white text-lg font-bold">
+            <div className="w-14 h-14 rounded-full bg-gradient-to-br from-[var(--primary)] to-[var(--accent)] flex items-center justify-center text-white text-lg font-bold">
               {staff.name.split(' ').map(n => n[0]).join('').toUpperCase()}
             </div>
             <div>
@@ -46,7 +46,7 @@ export function ViewStaffPanel({ isOpen, onClose, staff }: ViewStaffPanelProps) 
             <div className="ml-auto">
               <span className={`inline-flex px-2.5 py-1 rounded-full text-[10px] font-bold ${
                 staff.status === 'active' 
-                  ? 'bg-emerald-500/15 text-emerald-400' 
+                  ? 'bg-[var(--success-soft)] text-[var(--success)]' 
                   : 'bg-[var(--input-bg)] text-muted'
               }`}>
                 {staff.status === 'active' ? (
@@ -63,7 +63,7 @@ export function ViewStaffPanel({ isOpen, onClose, staff }: ViewStaffPanelProps) 
           <div className="text-[10px] font-bold uppercase tracking-widest text-subtle mb-3">Contact Information</div>
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center text-blue-400">
+              <div className="w-8 h-8 rounded-lg bg-[var(--primary-soft)] flex items-center justify-center text-[var(--primary)]">
                 <IconMail size={14} />
               </div>
               <div>
@@ -72,7 +72,7 @@ export function ViewStaffPanel({ isOpen, onClose, staff }: ViewStaffPanelProps) 
               </div>
             </div>
             <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-400">
+              <div className="w-8 h-8 rounded-lg bg-[var(--success-soft)] flex items-center justify-center text-[var(--success)]">
                 <IconPhone size={14} />
               </div>
               <div>
@@ -81,7 +81,7 @@ export function ViewStaffPanel({ isOpen, onClose, staff }: ViewStaffPanelProps) 
               </div>
             </div>
             <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center text-amber-400">
+              <div className="w-8 h-8 rounded-lg bg-[var(--warning-soft)] flex items-center justify-center text-[var(--warning)]">
                 <IconLock size={14} />
               </div>
               <div>

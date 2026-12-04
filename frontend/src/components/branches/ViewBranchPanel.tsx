@@ -25,7 +25,7 @@ export function ViewBranchPanel({ isOpen, onClose, branch }: ViewBranchPanelProp
             <h3 className="text-[15px] font-bold text-[var(--text)]">{branch.name}</h3>
             <span className={`inline-flex px-2.5 py-1 rounded-full text-[10px] font-bold ${
               branch.isDefault 
-                ? 'bg-emerald-500/15 text-emerald-400' 
+                ? 'bg-[var(--success-soft)] text-[var(--success)]' 
                 : 'bg-[var(--input-bg)] text-muted'
             }`}>
               {branch.isDefault ? (
@@ -45,7 +45,7 @@ export function ViewBranchPanel({ isOpen, onClose, branch }: ViewBranchPanelProp
           <div className="text-[10px] font-bold uppercase tracking-widest text-subtle mb-3">Contact Information</div>
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center text-blue-400">
+              <div className="w-8 h-8 rounded-lg bg-[var(--primary-soft)] flex items-center justify-center text-[var(--primary)]">
                 <IconPhone size={14} />
               </div>
               <div>
