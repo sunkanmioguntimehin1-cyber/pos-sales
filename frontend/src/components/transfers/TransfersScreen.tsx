@@ -12,6 +12,7 @@ import {
 import { AddBranchModal } from '@/components/branches/AddBranchModal';
 import { BranchFormData } from '@/components/branches/types';
 import { useCan } from '@/lib/auth/can';
+import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
 
 interface DraftLine {
   productId: string;
@@ -19,7 +20,7 @@ interface DraftLine {
 }
 
 const field = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-[var(--primary)] focus:shadow-[var(--ring)] transition-all";
-const label = "block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5";
+const label = formLabelCls;
 
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleString(undefined, {
@@ -30,7 +31,7 @@ export function TransfersScreen() {
   const { data: branches = [] } = useBranches();
   const { activeBranch } = useActiveBranch();
   const { data: transfers = [], isLoading, refetch, isFetching } = useTransfers();
-  const { data: staffList = [] } = useStaff({ status: 'active' });
+  const { data: staffList = [] } = useStaff({ status: 'active', limit: 1000 });
   const createTransfer = useCreateTransfer();
   const { has } = useCan();
   const canTransfer = has('stock:transfer');
@@ -64,7 +65,7 @@ export function TransfersScreen() {
 
   // Scoped to the source: `stock` is that location's quantity, so the picker
   // only offers goods actually sitting on that shelf.
-  const { data: sourceProducts = [] } = useProducts({ isActive: true, branchId: fromBranchId });
+  const { data: sourceProducts = [] } = useProducts({ isActive: true, branchId: fromBranchId, limit: 1000 });
   const availableProducts = useMemo(
     () => sourceProducts.filter((p) => (p.stock ?? 0) > 0),
     [sourceProducts]
@@ -131,6 +132,7 @@ export function TransfersScreen() {
 
   return (
     <div className="flex flex-col gap-4">
+      <SectionBar title="Stock transfers between locations" />
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="relative flex-1 min-w-[200px]">
           <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-subtle pointer-events-none">
@@ -271,6 +273,7 @@ export function TransfersScreen() {
         }
       >
         <div className="flex flex-col gap-4">
+          <SectionBar title="Transfer details" />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <span className={label}>From</span>

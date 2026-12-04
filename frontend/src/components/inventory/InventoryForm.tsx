@@ -1,10 +1,11 @@
 'use client';
 import { Control, FieldErrors, Controller } from 'react-hook-form';
 import { InventoryFormData } from './types';
+import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
 
 const inputCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all";
 const inputErrorCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--danger)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--danger)] transition-all";
-const labelCls = "block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5";
+const labelCls = formLabelCls;
 
 interface InventoryFormProps {
   control: Control<InventoryFormData>;
@@ -16,6 +17,7 @@ interface InventoryFormProps {
 export function InventoryForm({ control, errors, canViewCost = true }: InventoryFormProps) {
   return (
     <>
+      <SectionBar title="Product details" className="mb-4" />
       <div className="mb-4">
         <label className={labelCls}>Product Code *</label>
         <Controller

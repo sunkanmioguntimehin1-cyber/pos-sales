@@ -1,18 +1,18 @@
 export { useLogin, useLogout } from './useAuth';
 export { useStore, useUpdateStore } from './useStore';
-export { useStaff, useStaffById, useCreateStaff, useUpdateStaff, useDeleteStaff, useVerifyPin, useSetMyPin, useChangeMyPassword, type Staff } from './useStaff';
+export { useStaff, useStaffPaged, useStaffById, useCreateStaff, useUpdateStaff, useDeleteStaff, useVerifyPin, useSetMyPin, useChangeMyPassword, type Staff } from './useStaff';
 export { useRoles, useCreateRole, useUpdateRole, useDeleteRole, type Role, type PermissionKey } from './useRoles';
 export {
-  useProducts, useProduct, useProductStock, useCreateProduct, useUpdateProduct, useDeleteProduct, useAdjustStock, useSetStockTarget,
+  useProducts, useProductsPaged, useProduct, useProductStock, useCreateProduct, useUpdateProduct, useDeleteProduct, useAdjustStock, useSetStockTarget,
   useCategories, useCreateCategory, useUpdateCategory, useDeleteCategory,
   type Product, type Category, type ProductStockLevel,
   getProductCategoryName, getProductCategoryId,
 } from './useProducts';
 export {
-  useOrders, useOrder, useCreateOrder, useUpdateOrderStatus, type Order,
+  useOrders, useOrdersPaged, useOrder, useCreateOrder, useUpdateOrderStatus, type Order,
   getOrderCustomerName, getOrderStaffName, getOrderBranchName,
 } from './useOrders';
-export { useCustomers, useCustomer, useCreateCustomer, useUpdateCustomer, useDeleteCustomer, type Customer } from './useCustomers';
+export { useCustomers, useCustomersPaged, useCustomer, useCreateCustomer, useUpdateCustomer, useDeleteCustomer, type Customer } from './useCustomers';
 export { useBranches, useBranch, useActiveBranch, useCreateBranch, useUpdateBranch, useDeleteBranch, type Branch } from './useBranches';
 export {
   useTransfers, useCreateTransfer, type StockTransfer,

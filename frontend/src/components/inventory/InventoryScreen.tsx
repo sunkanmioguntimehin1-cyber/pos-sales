@@ -8,7 +8,10 @@ import { StockAdjustmentForm } from './StockAdjustmentForm';
 import { AddInventoryModal } from './AddInventoryModal';
 import { SidePanel } from '@/components/ui/SidePanel';
 import { StockHistoryPanel } from './StockHistoryPanel';
-import { useProducts, useStockMovements, useAdjustStock, useSetStockTarget, useCreateProduct, useBranches, getProductCategoryName } from '@/lib/hooks';
+import { useProductsPaged, useStockMovements, useAdjustStock, useSetStockTarget, useCreateProduct, useBranches, getProductCategoryName } from '@/lib/hooks';
+import { SectionBar } from '@/components/shared/SectionBar';
+import { Pagination } from '@/components/shared/Pagination';
+import toast from 'react-hot-toast';
 // A `<select>` needs a value, so "no location" is a sentinel rather than ''.
 import { ALL_LOCATIONS_SENTINEL as ALL_LOCATIONS, toBranchQueryId } from '@/lib/utils/branchQuery';
 import { useCan } from '@/lib/auth/can';
@@ -16,6 +19,9 @@ import { useCan } from '@/lib/auth/can';
 export function InventoryScreen() {
   const { has } = useCan();
   const canViewCost = has('products:cost');
+  // The backend gates the inventory export behind stock:manage; mirror it so
+  // cashiers never see a button that would only 403.
+  const canExport = has('stock:manage');
   const { data: branches = [] } = useBranches();
   const [locationId, setLocationId] = useState<string>(ALL_LOCATIONS);
   const selectedBranch = branches.find((b) => b.id === locationId);
@@ -29,7 +35,10 @@ export function InventoryScreen() {
 
   // `branchId` scopes `stock` to one location, which is also the location an
   // adjustment from this screen would hit.
-  const { data: products = [], isLoading } = useProducts({ branchId });
+  const [page, setPage] = useState(1);
+  const { data: paged, isLoading, isFetching } = useProductsPaged({ branchId, page, limit: 25 });
+  const products = paged?.items ?? [];
+  const pagination = paged?.pagination ?? { page, limit: 25, total: products.length, pages: 1 };
   const adjustStock = useAdjustStock();
   const setStockTarget = useSetStockTarget();
   const createProduct = useCreateProduct();
@@ -166,8 +175,26 @@ export function InventoryScreen() {
     setHistoryItem(item);
   };
 
+  /** Prints a single stock label in its own window, not the whole app. */
   const handlePrint = (item: InventoryItem) => {
-    window.print();
+    const win = window.open('', '_blank', 'width=360,height=320');
+    if (!win) {
+      toast.error('Pop-up blocked — allow pop-ups to print the label');
+      return;
+    }
+    const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Label ${esc(item.productCode)}</title>
+      <style>@page{margin:6mm}body{font-family:ui-monospace,Menlo,monospace;color:#000;max-width:70mm}
+      h1{font-size:15px;margin:0 0 4px}.row{display:flex;justify-content:space-between;font-size:12px;margin:2px 0}</style></head>
+      <body><h1>${esc(item.name)}</h1>
+      <div class="row"><span>Code</span><span>${esc(item.productCode)}</span></div>
+      <div class="row"><span>Category</span><span>${esc(item.category)}</span></div>
+      <div class="row"><span>${esc(onHandLabel)}</span><span>${item.onHand}</span></div>
+      <div class="row"><span>Reorder at</span><span>${item.reorder}</span></div>
+      </body></html>`);
+    win.document.close();
+    win.focus();
+    win.setTimeout(() => { win.print(); win.close(); }, 150);
   };
 
   const handleExportXlsx = async () => {
@@ -197,12 +224,13 @@ export function InventoryScreen() {
 
   return (
     <div className="flex flex-col gap-4">
+      <SectionBar title="Stock levels" />
       <div className="grid grid-cols-4 gap-3">
         {[
-          { label: 'Total Products', value: inventory.length.toString(), color: 'text-[var(--primary)]'    },
-          { label: 'Total Units',    value: totalUnits.toLocaleString(), color: 'text-[var(--text)]'   },
-          { label: 'Low Stock',     value: lowStockCount.toString(),    color: 'text-[var(--warning)]'   },
-          { label: 'Out of Stock',  value: outOfStockCount.toString(), color: 'text-[var(--danger)]'     },
+          { label: 'Total Products', value: pagination.total.toString(), color: 'text-[var(--primary)]'    },
+          { label: 'Units (this page)',    value: totalUnits.toLocaleString(), color: 'text-[var(--text)]'   },
+          { label: 'Low Stock (this page)',     value: lowStockCount.toString(),    color: 'text-[var(--warning)]'   },
+          { label: 'Out of Stock (this page)',  value: outOfStockCount.toString(), color: 'text-[var(--danger)]'     },
         ].map(c => (
           <div key={c.label} className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
             <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">{c.label}</div>
@@ -219,7 +247,7 @@ export function InventoryScreen() {
           <select
             className="h-9 pl-8 pr-8 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] font-semibold outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]"
             value={locationId}
-            onChange={(e) => setLocationId(e.target.value)}
+            onChange={(e) => { setLocationId(e.target.value); setPage(1); }}
             aria-label="Stock location"
           >
             <option value={ALL_LOCATIONS}>All locations (company total)</option>
@@ -230,7 +258,7 @@ export function InventoryScreen() {
             ))}
           </select>
         </div>
-        {selectedBranch && (
+        {selectedBranch && canExport && (
           <button
             onClick={handleExportXlsx}
             className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-lg text-[13px] font-semibold transition-all"
@@ -257,13 +285,23 @@ export function InventoryScreen() {
         onAdjustStock={() => setIsAdjustPanelOpen(true)}
         onViewHistory={handleViewHistory}
         onPrint={handlePrint}
-        onExport={selectedBranch ? handleExportXlsx : undefined}
+        onExport={selectedBranch && canExport ? handleExportXlsx : undefined}
         onHandLabel={onHandLabel}
         showTotal={!!selectedBranch}
         adjustDisabledReason={
           selectedBranch ? undefined : 'Select a single location to adjust its stock'
         }
       />
+
+      <div className="overflow-hidden rounded-xl border border-[var(--border)]">
+        <Pagination
+          pagination={pagination}
+          showing={inventory.length}
+          noun="products"
+          onPageChange={setPage}
+          isFetching={isFetching}
+        />
+      </div>
 
       <AddInventoryModal
         isOpen={isAddModalOpen}

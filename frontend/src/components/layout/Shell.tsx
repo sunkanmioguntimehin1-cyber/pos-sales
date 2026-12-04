@@ -9,20 +9,21 @@ interface ShellProps {
   defaultTab?: string;
 }
 
-const PAGE_META: Record<string, [string, string]> = {
-  dashboard:  ['Dashboard',    'Live overview of your store performance'],
-  pos:        ['POS Terminal', 'Process sales and manage transactions'],
-  orders:     ['Orders',       'View and manage all transactions'],
-  products:   ['Products',     'Manage your product catalog'],
-  categories: ['Categories',   'Organize products into categories'],
-  inventory:  ['Inventory',    'Track stock levels and movements'],
-  transfers:  ['Transfers',    'Move stock between locations'],
-  customers:  ['Customers',    'Customer database and purchase history'],
-  reports:    ['Reports',      'Sales analytics and performance metrics'],
-  branches:   ['Branches',     'Manage store locations and branches'],
-  staff:      ['Staff',        'Manage staff members and roles'],
-  roles:      ['Roles & Permissions', 'Define custom roles and what they can access'],
-  settings:   ['Settings',     'Store configuration and preferences'],
+// [title, subtitle, breadcrumb section]
+const PAGE_META: Record<string, [string, string, string]> = {
+  dashboard:  ['Dashboard',    'Live overview of your store performance', 'Overview'],
+  pos:        ['POS Terminal', 'Process sales and manage transactions', 'Overview'],
+  orders:     ['Orders',       'View and manage all transactions', 'Overview'],
+  products:   ['Products',     'Manage your product catalog', 'Overview'],
+  categories: ['Categories',   'Organize products into categories', 'Overview'],
+  inventory:  ['Inventory',    'Track stock levels and movements', 'Operations'],
+  transfers:  ['Transfers',    'Move stock between locations', 'Operations'],
+  customers:  ['Customers',    'Customer database and purchase history', 'Operations'],
+  reports:    ['Reports',      'Sales analytics and performance metrics', 'Operations'],
+  branches:   ['Branches',     'Manage store locations and branches', 'Configuration'],
+  staff:      ['Staff',        'Manage staff members and roles', 'Configuration'],
+  roles:      ['Roles & Permissions', 'Define custom roles and what they can access', 'Configuration'],
+  settings:   ['Settings',     'Store configuration and preferences', 'Configuration'],
 };
 
 const COLLAPSE_KEY = 'sidebar-collapsed';
@@ -37,7 +38,8 @@ function subscribeCollapsed(listener: () => void) {
 }
 
 function getCollapsed() {
-  if (collapsedState === null) collapsedState = localStorage.getItem(COLLAPSE_KEY) === 'true';
+  // The slim icon rail is the default; only an explicit expand opts out of it.
+  if (collapsedState === null) collapsedState = localStorage.getItem(COLLAPSE_KEY) !== 'false';
   return collapsedState;
 }
 
@@ -50,8 +52,8 @@ function setCollapsed(value: boolean) {
 export function Shell({ children, defaultTab = 'dashboard' }: ShellProps) {
   const [active, setActive] = useState(defaultTab);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [title, subtitle] = PAGE_META[active] ?? [active, ''];
-  const collapsed = useSyncExternalStore(subscribeCollapsed, getCollapsed, () => false);
+  const [title, subtitle, section] = PAGE_META[active] ?? [active, '', ''];
+  const collapsed = useSyncExternalStore(subscribeCollapsed, getCollapsed, () => true);
 
   const toggleCollapse = () => setCollapsed(!collapsed);
 
@@ -67,12 +69,12 @@ export function Shell({ children, defaultTab = 'dashboard' }: ShellProps) {
       />
 
       <main
-        className={`flex min-w-0 flex-1 flex-col overflow-hidden transition-[margin] duration-250 ease-out ${
-          collapsed ? 'lg:ml-[76px]' : 'lg:ml-[232px]'
+        className={`flex min-w-0 flex-1 flex-col overflow-hidden transition-[margin] duration-200 ease-out ${
+          collapsed ? 'lg:ml-[76px]' : 'lg:ml-[216px]'
         }`}
       >
-        <Topbar title={title} subtitle={subtitle} onOpenMobileNav={() => setMobileOpen(true)} />
-        <div className="scroll-area flex-1 overflow-y-auto p-4 sm:p-6 lg:px-8 lg:py-6">
+        <Topbar title={title} subtitle={subtitle} section={section} onOpenMobileNav={() => setMobileOpen(true)} />
+        <div className="scroll-area flex-1 overflow-y-auto p-4 sm:p-5 lg:p-6">
           <div key={active} className="animate-fade-up mx-auto w-full max-w-[1440px]">
             {children(active)}
           </div>
@@ -83,8 +85,8 @@ export function Shell({ children, defaultTab = 'dashboard' }: ShellProps) {
 
       {/* Mobile bottom navigation — the five most-used sections. */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-40 flex items-stretch justify-around border-t px-1 pb-[env(safe-area-inset-bottom)] lg:hidden"
-        style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', boxShadow: 'var(--shadow-md)' }}
+        className="fixed inset-x-0 bottom-0 z-40 flex items-stretch justify-around px-1 pb-[env(safe-area-inset-bottom)] lg:hidden"
+        style={{ backgroundColor: 'var(--sidebar-bg)' }}
         aria-label="Primary"
       >
         {(
@@ -102,10 +104,18 @@ export function Shell({ children, defaultTab = 'dashboard' }: ShellProps) {
               key={id}
               onClick={() => setActive(id)}
               aria-current={isActive ? 'page' : undefined}
-              className="flex min-w-0 flex-1 flex-col items-center gap-0.5 py-2 text-[10px] font-semibold"
-              style={{ color: isActive ? 'var(--primary)' : 'var(--text-subtle)' }}
+              className="flex min-w-0 flex-1 flex-col items-center gap-0.5 py-1.5 text-[10px] font-semibold"
+              style={{ color: 'var(--sidebar-text)' }}
             >
-              <Icon size={20} />
+              <span
+                className="flex items-center justify-center rounded-full px-3.5 py-1"
+                style={{
+                  backgroundColor: isActive ? 'var(--sidebar-active-bg)' : 'transparent',
+                  color: isActive ? 'var(--sidebar-active-text)' : 'var(--sidebar-text)',
+                }}
+              >
+                <Icon size={19} />
+              </span>
               <span className="truncate">{label}</span>
             </button>
           );

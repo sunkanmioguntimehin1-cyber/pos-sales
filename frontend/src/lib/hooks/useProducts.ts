@@ -10,7 +10,7 @@ export { getProductCategoryName, getProductCategoryId } from '@/lib/api/products
 const PRODUCTS = ['products'] as const;
 const CATEGORIES = ['categories'] as const;
 
-export function useProducts(filters?: { category?: string; search?: string; isActive?: boolean; branchId?: string; enabled?: boolean }) {
+export function useProducts(filters?: { category?: string; search?: string; isActive?: boolean; branchId?: string; page?: number; limit?: number; withImage?: boolean; enabled?: boolean }) {
   // `enabled` only controls whether the query runs (used by the Branch Details
   // panel) and is stripped so it never becomes an API parameter.
   const { enabled = true, ...query } = filters || {};
@@ -20,6 +20,18 @@ export function useProducts(filters?: { category?: string; search?: string; isAc
     queryFn: () => productsApi.getAll(query),
     staleTime: 60 * 1000,
     enabled,
+  });
+}
+
+/** Paged variant: same filters, but data is { items, pagination } for pager UI. */
+export function useProductsPaged(filters?: { category?: string; search?: string; isActive?: boolean; branchId?: string; page?: number; limit?: number; withImage?: boolean; enabled?: boolean }) {
+  const { enabled = true, ...query } = filters || {};
+  return useQuery({
+    queryKey: ['products', 'paged', query],
+    queryFn: () => productsApi.getAllPaged(query),
+    staleTime: 60 * 1000,
+    enabled,
+    placeholderData: (previous) => previous,
   });
 }
 

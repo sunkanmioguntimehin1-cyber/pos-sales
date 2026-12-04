@@ -17,12 +17,24 @@ async function startMemoryServer() {
 export async function connectDB() {
   let uri = MONGODB_URI;
 
-  if (USE_MEMORY_DB || !uri) {
+  // The ephemeral in-memory database is opt-in ONLY, via USE_MEMORY_DB=true.
+  // A missing MONGODB_URI used to start it silently, which meant a deployment
+  // that lost its .env would boot happily, accept sales all day, and wipe
+  // them on restart. Missing configuration is now a loud startup failure in
+  // every environment; local throwaway development asks for it explicitly
+  // (`npm run dev:memory`).
+  if (USE_MEMORY_DB) {
     if (MONGODB_URI) {
       console.warn('⚠️  USE_MEMORY_DB=true — ignoring MONGODB_URI');
     }
     console.log('🗄️  Starting in-memory MongoDB…');
     uri = await startMemoryServer();
+  } else if (!uri) {
+    console.error('❌ MONGODB_URI is not set — refusing to start.');
+    console.error('   Set MONGODB_URI in backend/.env to your MongoDB connection string,');
+    console.error('   or set USE_MEMORY_DB=true (npm run dev:memory) for a throwaway');
+    console.error('   in-memory database whose data is wiped when the process exits.');
+    process.exit(1);
   }
 
   try {

@@ -48,7 +48,10 @@ export function SkeletonCards({ count = 4 }: { count?: number }) {
 export function SkeletonList({ count = 5 }: { count?: number }) {
   return (
     <div className="card overflow-hidden">
-      <div className="border-b px-5 py-4" style={{ borderColor: 'var(--border)' }}>
+      <div
+        className="border-b px-4 py-3"
+        style={{ borderColor: 'var(--section-bar-border)', backgroundColor: 'var(--section-bar-bg)' }}
+      >
         <Skeleton className="h-4 w-32" />
       </div>
       <div className="space-y-4 p-5">
@@ -72,7 +75,7 @@ export function SkeletonForm({ fields = 4 }: { fields?: number }) {
       {Array.from({ length: fields }).map((_, i) => (
         <div key={i}>
           <Skeleton className="mb-2 h-3 w-24" />
-          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-[38px] w-full" />
         </div>
       ))}
     </div>

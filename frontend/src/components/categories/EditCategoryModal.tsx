@@ -10,8 +10,6 @@ interface CategoryDisplay {
   description?: string;
   color?: string;
   productCount: number;
-  isActive: boolean;
-  createdAt: string;
 }
 
 interface EditCategoryModalProps {
@@ -38,8 +36,6 @@ export function EditCategoryModal({ isOpen, onClose, category, onUpdate, existin
       reset({
         name: category.name,
         description: category.description || '',
-        emoji: '📦',
-        status: category.isActive ? 'active' : 'inactive',
       });
     }
   }, [category, reset]);

@@ -7,6 +7,7 @@ import { useRoles } from '@/lib/hooks';
 import { useCan } from '@/lib/auth/can';
 import { RoleFormModal } from './RoleFormModal';
 import { DeleteRoleModal } from './DeleteRoleModal';
+import { SectionBar } from '@/components/shared/SectionBar';
 
 export function RolesScreen() {
   const { data: roles = [], isLoading } = useRoles();
@@ -22,6 +23,7 @@ export function RolesScreen() {
 
   return (
     <div className="flex flex-col gap-4">
+      <SectionBar title="Roles & permissions" />
       <div className="grid grid-cols-4 gap-3">
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Total Roles</div>

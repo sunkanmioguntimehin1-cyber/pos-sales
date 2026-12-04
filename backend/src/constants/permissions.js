@@ -8,6 +8,10 @@
  */
 export const PERMISSIONS = {
   pos: 'Ring up sales (use the POS)',
+  // Manager-level: giving money back at the till (a discount, or switching
+  // tax off for a sale) needs more trust than ringing the sale up. Enforced
+  // server-side in createOrder against the signed-in user's token.
+  'pos:discount': 'Apply discounts / waive tax at POS',
 
   'products:view': 'View products and categories',
   'products:manage': 'Create, edit and delete products and categories',
@@ -40,7 +44,7 @@ export const ALL_PERMISSIONS = Object.keys(PERMISSIONS);
 
 /** Grouped by noun for the Roles screen's checkbox list. */
 export const PERMISSION_GROUPS = [
-  { label: 'Sales', permissions: ['pos'] },
+  { label: 'Sales', permissions: ['pos', 'pos:discount'] },
   { label: 'Products', permissions: ['products:view', 'products:manage', 'products:cost'] },
   { label: 'Stock & Inventory', permissions: ['stock:view', 'stock:manage', 'stock:transfer'] },
   { label: 'Orders', permissions: ['orders:view', 'orders:manage'] },

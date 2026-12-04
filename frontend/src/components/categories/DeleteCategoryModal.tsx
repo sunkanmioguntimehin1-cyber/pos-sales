@@ -8,8 +8,6 @@ interface CategoryDisplay {
   description?: string;
   color?: string;
   productCount: number;
-  isActive: boolean;
-  createdAt: string;
 }
 
 interface DeleteCategoryModalProps {

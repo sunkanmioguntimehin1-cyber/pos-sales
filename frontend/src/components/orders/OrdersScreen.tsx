@@ -6,9 +6,13 @@ import {
 import { Modal } from '@/components/ui/Modal';
 import { SkeletonTable } from '@/components/ui/Skeleton';
 import {
-  useOrders, useUpdateOrderStatus, Order,
+  useOrdersPaged, useUpdateOrderStatus, Order,
   getOrderCustomerName, getOrderStaffName, getOrderBranchName,
 } from '@/lib/hooks';
+import { SectionBar } from '@/components/shared/SectionBar';
+import { Pagination } from '@/components/shared/Pagination';
+import { downloadCsv, datedCsvName } from '@/lib/utils/csv';
+import { formatMoney } from '@/lib/utils/currency';
 import { useCan } from '@/lib/auth/can';
 import { OrderDetailPanel } from './OrderDetailPanel';
 
@@ -78,23 +82,49 @@ export function OrdersScreen() {
   const { has } = useCan();
   const canManageOrders = has('orders:manage');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [page, setPage] = useState(1);
 
   const { startDate, endDate } = dateF === 'All'
     ? { startDate: undefined, endDate: undefined }
     : DATE_RANGES[dateF]();
 
-  const { data: orders = [], isLoading } = useOrders({
+  const { data: paged, isLoading, isFetching } = useOrdersPaged({
     status: statusF !== ALL_STATUSES ? statusF : undefined,
     startDate: startDate ? startDate.toISOString() : undefined,
     // Full timestamp, not a bare date: truncating endOfDay() to YYYY-MM-DD
     // would resolve to midnight and silently drop the final day of the range.
     endDate: endDate ? endDate.toISOString() : undefined,
+    page,
+    limit: 25,
   });
+  const orders = paged?.items ?? [];
+  const pagination = paged?.pagination ?? { page, limit: 25, total: orders.length, pages: 1 };
 
   const filtered = orders.filter(o =>
     (statusF === ALL_STATUSES || o.status === statusF) &&
     (o.orderNumber.toLowerCase().includes(search.toLowerCase()) || (getOrderCustomerName(o) || 'Walk-in').toLowerCase().includes(search.toLowerCase()))
   );
+
+  const handleExportCsv = () => {
+    downloadCsv(
+      datedCsvName('orders'),
+      ['Order', 'Date', 'Customer', 'Cashier', 'Branch', 'Items', 'Subtotal (NGN)', 'Tax (NGN)', 'Discount (NGN)', 'Total (NGN)', 'Payment method', 'Status'],
+      filtered.map(o => [
+        o.orderNumber,
+        new Date(o.createdAt).toISOString(),
+        getOrderCustomerName(o) || 'Walk-in',
+        getOrderStaffName(o) || '',
+        getOrderBranchName(o) ?? '',
+        o.items.length,
+        o.subtotal.toFixed(2),
+        o.tax.toFixed(2),
+        (o.discount ?? 0).toFixed(2),
+        o.total.toFixed(2),
+        o.paymentMethod || '',
+        o.status,
+      ]),
+    );
+  };
 
   const revenue  = filtered.filter(o => o.status === 'completed').reduce((s, o) => s + o.total, 0);
   const refunded = filtered.filter(o => o.status === 'refunded').reduce((s, o) => s + o.total, 0);
@@ -116,11 +146,12 @@ export function OrdersScreen() {
 
   return (
     <div className="flex flex-col gap-4">
+      <SectionBar title="Orders summary (this page)" />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
-          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Revenue (today)</div>
-          <div className="text-[22px] font-extrabold tabular-nums text-[var(--success)]">{isLoading ? '...' : `₦${revenue.toFixed(2)}`}</div>
+          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Revenue (this page)</div>
+          <div className="text-[22px] font-extrabold tabular-nums text-[var(--success)]">{isLoading ? '...' : formatMoney(revenue)}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Transactions</div>
@@ -128,7 +159,7 @@ export function OrdersScreen() {
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Refunded</div>
-          <div className="text-[22px] font-extrabold tabular-nums text-[var(--warning)]">{isLoading ? '...' : `₦${refunded.toFixed(2)}`}</div>
+          <div className="text-[22px] font-extrabold tabular-nums text-[var(--warning)]">{isLoading ? '...' : formatMoney(refunded)}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Voided</div>
@@ -140,18 +171,23 @@ export function OrdersScreen() {
         <div className="px-4 py-3 flex items-center gap-2.5 border-b border-[var(--border)] flex-wrap">
           <div className="relative max-w-[260px]">
             <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-subtle pointer-events-none"><IconSearch size={14} /></span>
-            <input className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all" placeholder="Search order #, customer..." value={search} onChange={e => setSearch(e.target.value)} />
+            <input className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all" placeholder="Search this page: order #, customer..." value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} />
           </div>
-          <select className={selectCls} value={statusF} onChange={e => setStatusF(e.target.value)}>
+          <select className={selectCls} value={statusF} onChange={e => { setStatusF(e.target.value); setPage(1); }}>
             <option value={ALL_STATUSES}>All Status</option>
             {STATUS_OPTIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
-          <select className={selectCls} value={dateF} onChange={e => setDateF(e.target.value as DateRangeKey | 'All')}>
+          <select className={selectCls} value={dateF} onChange={e => { setDateF(e.target.value as DateRangeKey | 'All'); setPage(1); }}>
             <option value="All">All Dates</option>
             {(Object.keys(DATE_RANGES) as DateRangeKey[]).map(d => <option key={d} value={d}>{d}</option>)}
           </select>
           <div className="flex-1" />
-          <button className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] hover:bg-[var(--input-bg)] rounded-lg text-[13px] font-semibold transition-all">
+          <button
+            onClick={handleExportCsv}
+            disabled={filtered.length === 0}
+            title="Download the orders currently shown (this page, with filters) as CSV"
+            className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] hover:bg-[var(--input-bg)] rounded-lg text-[13px] font-semibold transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+          >
             <IconDownload size={12} /> Export CSV
           </button>
         </div>
@@ -190,10 +226,10 @@ export function OrdersScreen() {
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
                       <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${o.paymentMethod === 'cash' ? 'bg-[var(--input-bg)] text-muted' : 'bg-[var(--primary-soft)] text-[var(--primary)]'}`}>{o.paymentMethod || '-'}</span>
                     </td>
-                    <td className="px-3.5 py-3 border-b border-[var(--border)] font-bold tabular-nums text-sm text-[var(--text)]">
-                      ₦{o.total.toFixed(2)}
+                    <td className="px-3.5 py-3 border-b border-[var(--border)] text-right font-bold tabular-nums text-sm text-[var(--text)]">
+                      {formatMoney(o.total)}
                       {!!o.discount && o.discount > 0 && (
-                        <div className="text-[10px] font-semibold text-[var(--warning)]">−₦{o.discount.toFixed(2)}</div>
+                        <div className="text-[10px] font-semibold text-[var(--warning)]">−{formatMoney(o.discount)}</div>
                       )}
                     </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)] text-xs text-subtle">{formatTime(o.createdAt)}</td>
@@ -237,14 +273,13 @@ export function OrdersScreen() {
           )}
         </div>
 
-        <div className="px-4 py-2.5 border-t border-[var(--border)] bg-[var(--surface-2)] flex items-center justify-between">
-          <span className="text-xs text-subtle">Showing {filtered.length} of {orders.length} orders</span>
-          <div className="flex gap-1">
-            {['← Prev', '1', '2', '3', 'Next →'].map((p, i) => (
-              <button key={p} className={`h-7 min-w-[32px] px-2 flex items-center justify-center rounded-md text-xs font-semibold transition-all ${i === 1 ? 'bg-[var(--primary)] text-white' : 'bg-[var(--input-bg)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)]'}`}>{p}</button>
-            ))}
-          </div>
-        </div>
+        <Pagination
+          pagination={pagination}
+          showing={filtered.length}
+          noun="orders"
+          onPageChange={setPage}
+          isFetching={isFetching}
+        />
       </div>
 
       <Modal

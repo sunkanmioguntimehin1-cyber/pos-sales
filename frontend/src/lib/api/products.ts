@@ -1,4 +1,5 @@
 import api from './axios';
+import { appendPagination, toPagedResult, type PaginationMeta, type PaginationParams, type PagedResult } from './pagination';
 
 export interface PopulatedCategory {
   _id: string;
@@ -108,19 +109,35 @@ export function getProductCategoryId(product: Pick<Product, 'categoryId'>): stri
   return typeof categoryId === 'object' ? categoryId.id : categoryId;
 }
 
+export type ProductListParams = {
+  category?: string; search?: string; isActive?: boolean; branchId?: string;
+  /** Opt in to base64 thumbnails (POS grid / Products list); omitted by default. */
+  withImage?: boolean;
+} & PaginationParams;
+
+function productsQuery(params?: ProductListParams): string {
+  const searchParams = new URLSearchParams();
+  if (params?.category) searchParams.set('category', params.category);
+  if (params?.search) searchParams.set('search', params.search);
+  if (params?.isActive !== undefined) searchParams.set('isActive', String(params.isActive));
+  // Scopes the returned `stock` to one location. The POS passes the branch
+  // its terminal is set to, so a product reads as unavailable at a branch
+  // that has never been sent any units.
+  if (params?.branchId) searchParams.set('branchId', params.branchId);
+  if (params?.withImage) searchParams.set('withImage', '1');
+  appendPagination(searchParams, params);
+  const query = searchParams.toString();
+  return `/api/products${query ? `?${query}` : ''}`;
+}
+
 export const productsApi = {
-  getAll: (params?: { category?: string; search?: string; isActive?: boolean; branchId?: string }) => {
-    const searchParams = new URLSearchParams();
-    if (params?.category) searchParams.set('category', params.category);
-    if (params?.search) searchParams.set('search', params.search);
-    if (params?.isActive !== undefined) searchParams.set('isActive', String(params.isActive));
-    // Scopes the returned `stock` to one location. The POS passes the branch
-    // its terminal is set to, so a product reads as unavailable at a branch
-    // that has never been sent any units.
-    if (params?.branchId) searchParams.set('branchId', params.branchId);
-    const query = searchParams.toString();
-    return api.get<{ products: Product[] }>(`/api/products${query ? `?${query}` : ''}`).then(res => res.data.products);
-  },
+  getAll: (params?: ProductListParams) =>
+    api.get<{ products: Product[]; pagination?: PaginationMeta }>(productsQuery(params)).then(res => res.data.products),
+
+  /** Same list, with the pagination metadata the pager UI needs. */
+  getAllPaged: (params?: ProductListParams): Promise<PagedResult<Product>> =>
+    api.get<{ products: Product[]; pagination?: PaginationMeta }>(productsQuery(params))
+      .then(res => toPagedResult(res.data.products, res.data.pagination, params)),
   
   getById: (productId: string) => 
     api.get<{ product: Product }>(`/api/products/${productId}`).then(res => res.data.product),

@@ -1,4 +1,5 @@
 import api from './axios';
+import { appendPagination, toPagedResult, type PaginationMeta, type PaginationParams, type PagedResult } from './pagination';
 
 export interface Staff {
   id: string;
@@ -42,19 +43,32 @@ export interface CreateStaffData {
 
 export type UpdateStaffData = Partial<CreateStaffData>;
 
+export type StaffListParams = {
+  role?: string; status?: string; search?: string; branchId?: string;
+} & PaginationParams;
+
+function staffQuery(params?: StaffListParams): string {
+  const searchParams = new URLSearchParams();
+  if (params?.role) searchParams.set('role', params.role);
+  if (params?.status) searchParams.set('status', params.status);
+  if (params?.search) searchParams.set('search', params.search);
+  // Narrows to staff who work at this location, plus admins, who are not
+  // location-bound. Used by the POS so a sale cannot be rung up by someone
+  // based at a different branch.
+  if (params?.branchId) searchParams.set('branchId', params.branchId);
+  appendPagination(searchParams, params);
+  const query = searchParams.toString();
+  return `/api/staff${query ? `?${query}` : ''}`;
+}
+
 export const staffApi = {
-  getAll: (params?: { role?: string; status?: string; search?: string; branchId?: string }) => {
-    const searchParams = new URLSearchParams();
-    if (params?.role) searchParams.set('role', params.role);
-    if (params?.status) searchParams.set('status', params.status);
-    if (params?.search) searchParams.set('search', params.search);
-    // Narrows to staff who work at this location, plus admins, who are not
-    // location-bound. Used by the POS so a sale cannot be rung up by someone
-    // based at a different branch.
-    if (params?.branchId) searchParams.set('branchId', params.branchId);
-    const query = searchParams.toString();
-    return api.get<{ staff: Staff[] }>(`/api/staff${query ? `?${query}` : ''}`).then(res => res.data.staff);
-  },
+  getAll: (params?: StaffListParams) =>
+    api.get<{ staff: Staff[]; pagination?: PaginationMeta }>(staffQuery(params)).then(res => res.data.staff),
+
+  /** Same list, with the pagination metadata the pager UI needs. */
+  getAllPaged: (params?: StaffListParams): Promise<PagedResult<Staff>> =>
+    api.get<{ staff: Staff[]; pagination?: PaginationMeta }>(staffQuery(params))
+      .then(res => toPagedResult(res.data.staff, res.data.pagination, params)),
 
   getById: (staffId: string) =>
     api.get<{ staff: Staff }>(`/api/staff/${staffId}`).then(res => res.data.staff),

@@ -5,6 +5,29 @@ import { Stock } from '../models/stock.model.js';
 import { Branch } from '../models/branch.model.js';
 import { respondWithError } from '../utils/respondWithError.js';
 import { generateBarcode } from '../utils/barcode.js';
+import { parsePagination, paginationMeta } from '../utils/pagination.js';
+import { parseInteger, parseNonNegativeInteger } from '../utils/quantity.js';
+
+/** Cost fields are visible/editable only with `products:cost`. */
+const COST_FIELDS = ['costPrice', 'overheadCost', 'operatingCost'];
+
+function canSeeCost(req) {
+  return (req.user?.permissions || []).includes('products:cost');
+}
+
+/**
+ * Serialises a product for the response, stripping cost fields when the
+ * caller lacks `products:cost`. Used on detail/create/update/adjust
+ * responses; the list endpoint excludes them (and the base64 image) in the
+ * query itself so they never leave the database.
+ */
+function presentProduct(product, req) {
+  const presented = product.toObject();
+  if (!canSeeCost(req)) {
+    for (const field of COST_FIELDS) delete presented[field];
+  }
+  return presented;
+}
 import {
   getHeadOfficeId, getProductStockLevels, setLocationStock, adjustLocationStock, getLocationStock, InsufficientStockError,
 } from '../services/stock.service.js';
@@ -13,6 +36,12 @@ import { recordMovements, getMovements as getStockMovements } from '../services/
 export async function getProducts(req, res) {
   try {
     const { category, search, isActive, branchId } = req.query;
+
+    const pagination = parsePagination(req.query);
+    if (pagination.error) {
+      res.status(400).json({ error: pagination.error });
+      return;
+    }
 
     const filter = {};
 
@@ -32,9 +61,21 @@ export async function getProducts(req, res) {
       ];
     }
 
-    const products = await Product.find(filter)
-      .populate('categoryId', 'name color')
-      .sort({ name: 1 });
+    // The list excludes the base64 image by default (megabytes across a page
+    // of products; the detail endpoint keeps it) — screens that render
+    // thumbnails (POS grid, Products list) opt in explicitly with
+    // ?withImage=1. Cost fields only for `products:cost` holders.
+    const withImage = req.query.withImage === '1' || req.query.withImage === 'true';
+    const exclusions = [...(withImage ? [] : ['-image']), ...(canSeeCost(req) ? [] : COST_FIELDS.map((f) => `-${f}`))];
+    const [products, total] = await Promise.all([
+      Product.find(filter)
+        .select(exclusions.join(' '))
+        .populate('categoryId', 'name color')
+        .sort({ name: 1 })
+        .skip(pagination.skip)
+        .limit(pagination.limit),
+      Product.countDocuments(filter),
+    ]);
 
     // `?branchId=` re-scopes the returned `stock` to that location without
     // touching the stored total, so the POS can show what is sellable at the
@@ -65,7 +106,7 @@ export async function getProducts(req, res) {
       }
     }
 
-    res.json({ products });
+    res.json({ products, pagination: paginationMeta(pagination, total) });
   } catch (error) {
     respondWithError(res, error, { context: 'Get products error', message: 'Failed to get products' });
   }
@@ -82,7 +123,9 @@ export async function getProduct(req, res) {
       return;
     }
 
-    res.json({ product });
+    // Detail keeps the image; cost fields still need `products:cost`, or
+    // the list gating would be one click away from pointless.
+    res.json({ product: presentProduct(product, req) });
   } catch (error) {
     respondWithError(res, error, { context: 'Get product error', message: 'Failed to get product' });
   }
@@ -97,8 +140,27 @@ export async function createProduct(req, res) {
       return;
     }
 
+    if (!canSeeCost(req) && COST_FIELDS.some((field) => req.body[field] !== undefined)) {
+      res.status(403).json({
+        error: 'Insufficient permissions — setting product costs requires products:cost',
+      });
+      return;
+    }
+
+    const openingStock = stock === undefined ? 0 : parseNonNegativeInteger(stock);
+    if (openingStock === null) {
+      res.status(400).json({ error: 'Stock must be a non-negative integer' });
+      return;
+    }
+    if (
+      lowStockThreshold !== undefined &&
+      parseNonNegativeInteger(lowStockThreshold) === null
+    ) {
+      res.status(400).json({ error: 'Low stock threshold must be a non-negative integer' });
+      return;
+    }
+
     const headOfficeId = await getHeadOfficeId();
-    const openingStock = Math.max(0, Number(stock) || 0);
 
     const product = new Product({
       name,
@@ -138,22 +200,31 @@ export async function createProduct(req, res) {
     });
 
     // The opening quantity is a movement like any other: it enters the log so
-    // the Movement Log shows where a brand-new product's stock came from.
-    await recordMovements([{
-      productId: product._id,
-      branchId: headOfficeId,
-      type: 'receive',
-      quantity: openingStock,
-      source: 'create',
-      sourceId: product._id,
-      ref: product.sku || 'New product',
-      note: 'Opening stock',
-      staffId: req.user?.userId,
-    }]);
+    // the Movement Log shows where a brand-new product's stock came from. If
+    // the log write fails, the product and its stock row are removed again —
+    // stock that exists without a ledger entry is exactly what the log is
+    // meant to prevent, and the caller can simply retry the create.
+    try {
+      await recordMovements([{
+        productId: product._id,
+        branchId: headOfficeId,
+        type: 'receive',
+        quantity: openingStock,
+        source: 'create',
+        sourceId: product._id,
+        ref: product.sku || 'New product',
+        note: 'Opening stock',
+        staffId: req.user?.userId,
+      }]);
+    } catch (error) {
+      await Stock.deleteMany({ productId: product._id });
+      await Product.findByIdAndDelete(product._id);
+      throw error;
+    }
 
     await product.populate('categoryId', 'name color');
 
-    res.status(201).json({ product });
+    res.status(201).json({ product: presentProduct(product, req) });
   } catch (error) {
     respondWithError(res, error, { context: 'Create product error', message: 'Failed to create product' });
   }
@@ -178,9 +249,31 @@ export async function updateProduct(req, res) {
     // is not written directly onto the document — it is routed to a location
     // through the stock service, which owns the total.
     const stockWasProvided = req.body.stock !== undefined;
+    const requestedStock = stockWasProvided
+      ? parseNonNegativeInteger(req.body.stock)
+      : undefined;
+    if (stockWasProvided && requestedStock === null) {
+      res.status(400).json({ error: 'Stock must be a non-negative integer' });
+      return;
+    }
+
+    if (!canSeeCost(req) && COST_FIELDS.some((field) => updates[field] !== undefined)) {
+      res.status(403).json({
+        error: 'Insufficient permissions — setting product costs requires products:cost',
+      });
+      return;
+    }
 
     if (Object.keys(updates).length === 0 && !stockWasProvided) {
       res.status(400).json({ error: 'No updatable fields provided' });
+      return;
+    }
+
+    // Existence first: writing stock for a product that does not exist would
+    // leave an orphan Stock row behind the 404.
+    const existing = await Product.findById(productId).select('_id').lean();
+    if (!existing) {
+      res.status(404).json({ error: 'Product not found' });
       return;
     }
 
@@ -194,18 +287,36 @@ export async function updateProduct(req, res) {
 
     if (stockWasProvided) {
       // The edit form's stock box is an absolute figure, so it sets the head
-      // office quantity and leaves any other location untouched.
-      await setLocationStock(productId, await getHeadOfficeId(), Math.max(0, Number(req.body.stock) || 0));
+      // office quantity and leaves any other location untouched. Like every
+      // stock write it enters the Movement Log; if the log write fails the
+      // quantity is put back rather than left unlogged.
+      const headOfficeId = await getHeadOfficeId();
+      const before = await getLocationStock(productId, headOfficeId);
+      await setLocationStock(productId, headOfficeId, requestedStock);
+      const delta = requestedStock - before;
+      if (delta !== 0) {
+        try {
+          await recordMovements([{
+            productId,
+            branchId: headOfficeId,
+            type: 'correction',
+            quantity: delta,
+            source: 'adjust',
+            sourceId: productId,
+            ref: 'Product edit',
+            note: `Stock set from ${before} to ${requestedStock} via product edit`,
+            staffId: req.user?.userId,
+          }]);
+        } catch (error) {
+          await setLocationStock(productId, headOfficeId, before);
+          throw error;
+        }
+      }
     }
 
     const product = await Product.findById(productId).populate('categoryId', 'name color');
 
-    if (!product) {
-      res.status(404).json({ error: 'Product not found' });
-      return;
-    }
-
-    res.json({ product });
+    res.json({ product: presentProduct(product, req) });
   } catch (error) {
     respondWithError(res, error, { context: 'Update product error', message: 'Failed to update product' });
   }
@@ -215,11 +326,37 @@ export async function deleteProduct(req, res) {
   try {
     const { productId } = req.params;
 
-    const product = await Product.findByIdAndDelete({ _id: productId });
+    const product = await Product.findById(productId);
     if (!product) {
       res.status(404).json({ error: 'Product not found' });
       return;
     }
+
+    // Hard delete stays, but the units it removes enter the Movement Log
+    // first — one correction row per location holding stock — so the ledger
+    // can answer where they went after the product is gone. Logging happens
+    // while the product still exists so entries carry its real name, and a
+    // log failure aborts the delete rather than removing stock silently.
+    const stockRows = await Stock.find({ productId: product._id })
+      .select('branchId quantity')
+      .lean();
+    await recordMovements(
+      stockRows
+        .filter((row) => row.quantity > 0)
+        .map((row) => ({
+          productId: product._id,
+          branchId: row.branchId,
+          type: 'correction',
+          quantity: -row.quantity,
+          source: 'adjust',
+          sourceId: product._id,
+          ref: 'Product deleted',
+          note: `Removed on product deletion (${product.name})`,
+          staffId: req.user?.userId,
+        }))
+    );
+
+    await Product.findByIdAndDelete(product._id);
 
     // Per-location rows are the source of truth; leaving them behind would
     // resurrect the product's stock if the same id were ever reused, and would
@@ -388,7 +525,11 @@ export async function setProductStockTarget(req, res) {
       res.status(400).json({ error: 'minQuantity is required' });
       return;
     }
-    const safe = Math.max(0, Number(minQuantity) || 0);
+    const safe = parseNonNegativeInteger(minQuantity);
+    if (safe === null) {
+      res.status(400).json({ error: 'minQuantity must be a non-negative integer' });
+      return;
+    }
 
     const [product, branch] = await Promise.all([
       Product.findById(productId).select('name sku').lean(),
@@ -425,6 +566,25 @@ export async function adjustStock(req, res) {
       return;
     }
 
+    if (type !== undefined && type !== 'set' && type !== 'adjust') {
+      res.status(400).json({ error: "type must be 'set' or 'adjust'" });
+      return;
+    }
+
+    // Whole units only. `set` takes an absolute level (zero is a real count);
+    // `adjust` takes a signed delta, where zero would be a no-op write.
+    const amount = type === 'set'
+      ? parseNonNegativeInteger(adjustment)
+      : parseInteger(adjustment);
+    if (amount === null || (type !== 'set' && amount === 0)) {
+      res.status(400).json({
+        error: type === 'set'
+          ? 'Adjustment must be a non-negative integer'
+          : 'Adjustment must be a non-zero integer',
+      });
+      return;
+    }
+
     const product = await Product.findById({ _id: productId });
     if (!product) {
       res.status(404).json({ error: 'Product not found' });
@@ -432,9 +592,16 @@ export async function adjustStock(req, res) {
     }
 
     // Defaults to the head office so every existing caller keeps working
-    // without naming a location.
+    // without naming a location. A named location must exist — adjusting
+    // stock at a phantom branch would strand units nobody can reach.
     const targetBranchId = branchId || (await getHeadOfficeId());
-    const amount = Number(adjustment) || 0;
+    if (branchId) {
+      const branch = await Branch.findById(branchId).select('_id').lean();
+      if (!branch) {
+        res.status(404).json({ error: 'Branch not found' });
+        return;
+      }
+    }
 
     // The Movement Log records the delta actually applied, so the before
     // quantity is captured for corrections and for clamping write-offs.
@@ -459,27 +626,33 @@ export async function adjustStock(req, res) {
       }
     }
 
-    // A zero delta is a no-op and would only clutter the log with rooms made.
+    // A zero delta is a no-op and would only clutter the log.
     if (delta !== 0) {
       const logType = type === 'set' ? 'correction' : (amount > 0 ? 'receive' : 'damage');
       const note = type === 'set'
         ? `Count correction from ${before} to ${amount}`
         : (amount > 0 ? `Restocked +${amount}` : `Written off ${Math.abs(amount)}`);
-      await recordMovements([{
-        productId,
-        branchId: targetBranchId,
-        type: logType,
-        quantity: delta,
-        source: 'adjust',
-        sourceId: product._id,
-        ref: 'Manual adjustment',
-        note,
-        staffId: req.user?.userId,
-      }]);
+      try {
+        await recordMovements([{
+          productId,
+          branchId: targetBranchId,
+          type: logType,
+          quantity: delta,
+          source: 'adjust',
+          sourceId: product._id,
+          ref: 'Manual adjustment',
+          note,
+          staffId: req.user?.userId,
+        }]);
+      } catch (error) {
+        // No unlogged stock writes: put the shelf back where it was.
+        await setLocationStock(productId, targetBranchId, before);
+        throw error;
+      }
     }
 
     const updated = await Product.findById(productId).populate('categoryId', 'name color');
-    res.json({ product: updated });
+    res.json({ product: presentProduct(updated, req) });
   } catch (error) {
     respondWithError(res, error, { context: 'Adjust stock error', message: 'Failed to adjust stock' });
   }
@@ -515,12 +688,24 @@ export async function createCategory(req, res) {
 export async function updateCategory(req, res) {
   try {
     const { categoryId } = req.params;
-    const updates = req.body;
+
+    // Allowlist rather than spreading req.body (same pattern as products,
+    // branches and customers): immutable fields stay immutable.
+    const MUTABLE_FIELDS = ['name', 'description', 'color'];
+    const updates = {};
+    for (const field of MUTABLE_FIELDS) {
+      if (req.body[field] !== undefined) updates[field] = req.body[field];
+    }
+
+    if (Object.keys(updates).length === 0) {
+      res.status(400).json({ error: 'No updatable fields provided' });
+      return;
+    }
 
     const category = await Category.findByIdAndUpdate(
       { _id: categoryId },
-      updates,
-      { new: true }
+      { $set: updates },
+      { new: true, runValidators: true }
     );
 
     if (!category) {

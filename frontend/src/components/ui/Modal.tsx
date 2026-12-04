@@ -44,24 +44,29 @@ export function Modal({ isOpen, onClose, title, children, footer, width = 'md' }
         onClick={onClose}
       />
       <div
-        className={`animate-scale-in relative w-full ${widthClasses[width]} overflow-hidden rounded-2xl border shadow-2xl`}
-        style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+        className={`animate-scale-in relative w-full ${widthClasses[width]} overflow-hidden rounded-[var(--radius-xl)] border`}
+        style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', boxShadow: 'var(--shadow-lg)' }}
       >
         <div
-          className="flex items-center justify-between border-b px-5 py-4"
-          style={{ borderColor: 'var(--border)' }}
+          className="flex flex-shrink-0 items-center justify-between border-b px-5 py-3"
+          style={{
+            borderColor: 'var(--section-bar-border)',
+            backgroundColor: 'var(--section-bar-bg)',
+          }}
         >
-          <h2 className="text-[15px] font-semibold tracking-tight">{title}</h2>
+          <h2 className="text-[14px] font-semibold tracking-tight" style={{ color: 'var(--section-bar-text)' }}>
+            {title}
+          </h2>
           <button onClick={onClose} className="icon-btn icon-btn-sm" aria-label="Close">
             <IconX size={16} />
           </button>
         </div>
-        <div className="scroll-area max-h-[calc(100vh-200px)] overflow-y-auto px-5 py-4">
+        <div className="scroll-area max-h-[calc(100vh-200px)] overflow-y-auto px-5 py-5">
           {children}
         </div>
         {footer && (
           <div
-            className="flex items-center justify-end gap-2 border-t px-5 py-4"
+            className="flex flex-shrink-0 items-center justify-end gap-2 border-t px-5 py-3.5"
             style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-2)' }}
           >
             {footer}

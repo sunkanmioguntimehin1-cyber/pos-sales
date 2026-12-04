@@ -22,12 +22,19 @@ export function SectionCard({
     <section className={`card overflow-hidden ${className}`}>
       {(title || actions) && (
         <header
-          className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4"
-          style={{ borderColor: 'var(--border)' }}
+          className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3"
+          style={{
+            borderColor: 'var(--section-bar-border)',
+            backgroundColor: 'var(--section-bar-bg)',
+          }}
         >
           <div className="min-w-0">
-            {title && <h2 className="text-[14px] font-semibold tracking-tight">{title}</h2>}
-            {description && <p className="mt-0.5 text-[12px] text-subtle">{description}</p>}
+            {title && (
+              <h2 className="text-[13.5px] font-semibold tracking-tight" style={{ color: 'var(--section-bar-text)' }}>
+                {title}
+              </h2>
+            )}
+            {description && <p className="mt-0.5 text-[12px] text-muted">{description}</p>}
           </div>
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </header>
@@ -62,18 +69,14 @@ export function StatCard({ label, value, hint, icon, tone = 'primary', trend, lo
     trend?.direction === 'down' ? 'var(--danger)' : trend?.direction === 'up' ? 'var(--success)' : 'var(--text-muted)';
 
   return (
-    <article className="card card-interactive relative overflow-hidden p-5">
-      <span
-        className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full opacity-60 blur-2xl"
-        style={{ background: soft }}
-      />
-      <div className="relative flex items-start justify-between gap-3">
+    <article className="card card-interactive p-5">
+      <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <p className="eyebrow">{label}</p>
           {loading ? (
             <div className="skeleton mt-3 h-8 w-24" />
           ) : (
-            <p className="mt-2.5 text-[28px] font-bold leading-none tracking-tight tabular-nums">{value}</p>
+            <p className="mt-2.5 text-[26px] font-bold leading-none tracking-tight tabular-nums">{value}</p>
           )}
           <div className="mt-3 flex items-center gap-2 text-[12px]">
             {trend && (
@@ -100,7 +103,7 @@ export function StatCard({ label, value, hint, icon, tone = 'primary', trend, lo
 
         {icon && (
           <div
-            className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl"
+            className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg"
             style={{ backgroundColor: soft, color: solid }}
           >
             {icon}
@@ -123,8 +126,8 @@ export function EmptyState({ icon, title, description, action, className = '' }:
   return (
     <div className={`flex flex-col items-center justify-center px-6 py-14 text-center ${className}`}>
       <div
-        className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl"
-        style={{ backgroundColor: 'var(--input-bg)', color: 'var(--text-subtle)' }}
+        className="mb-4 flex h-12 w-12 items-center justify-center rounded-lg"
+        style={{ backgroundColor: 'var(--surface-2)', color: 'var(--text-subtle)' }}
       >
         {icon ?? (
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">

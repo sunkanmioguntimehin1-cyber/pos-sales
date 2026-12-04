@@ -1,5 +1,6 @@
 'use client';
 import { SidePanel } from '@/components/ui/SidePanel';
+import { SectionBar } from '@/components/shared/SectionBar';
 import { IconMail, IconPhone, IconLock, IconCheck, IconX, IconStore } from '@/components/ui/Icons';
 import { Staff } from './types';
 
@@ -60,7 +61,7 @@ export function ViewStaffPanel({ isOpen, onClose, staff }: ViewStaffPanelProps) 
         </div>
 
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
-          <div className="text-[10px] font-bold uppercase tracking-widest text-subtle mb-3">Contact Information</div>
+          <SectionBar title="Contact Information" className="mb-3" />
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 rounded-lg bg-[var(--primary-soft)] flex items-center justify-center text-[var(--primary)]">
@@ -107,7 +108,7 @@ export function ViewStaffPanel({ isOpen, onClose, staff }: ViewStaffPanelProps) 
         </div>
 
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
-          <div className="text-[10px] font-bold uppercase tracking-widest text-subtle mb-3">Statistics</div>
+          <SectionBar title="Statistics" className="mb-3" />
           <div className="grid grid-cols-2 gap-3">
             <div className="text-center p-3 bg-[var(--card)] rounded-lg border border-[var(--border)]">
               <div className="text-lg font-extrabold text-[var(--text)]">0</div>

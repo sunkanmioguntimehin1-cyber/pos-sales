@@ -6,7 +6,7 @@ import { toBranchQueryId } from '@/lib/utils/branchQuery';
 export type { Order, CreateOrderData } from '@/lib/api/orders';
 export { getOrderCustomerName, getOrderStaffName, getOrderBranchName } from '@/lib/api/orders';
 
-export function useOrders(filters?: { status?: string; branchId?: string; customerId?: string; startDate?: string; endDate?: string; enabled?: boolean }) {
+export function useOrders(filters?: { status?: string; branchId?: string; customerId?: string; startDate?: string; endDate?: string; page?: number; limit?: number; enabled?: boolean }) {
   // `enabled` only controls whether the query runs (used by the Branch Details
   // panel) and is stripped so it never becomes an API parameter.
   const { enabled = true, ...query } = filters || {};
@@ -19,6 +19,19 @@ export function useOrders(filters?: { status?: string; branchId?: string; custom
     queryFn: () => ordersApi.getAll({ ...query, branchId }),
     staleTime: 30 * 1000,
     enabled,
+  });
+}
+
+/** Paged variant: same filters, but data is { items, pagination } for pager UI. */
+export function useOrdersPaged(filters?: { status?: string; branchId?: string; customerId?: string; startDate?: string; endDate?: string; page?: number; limit?: number; enabled?: boolean }) {
+  const { enabled = true, ...query } = filters || {};
+  const branchId = toBranchQueryId(query.branchId);
+  return useQuery({
+    queryKey: ['orders', 'paged', query],
+    queryFn: () => ordersApi.getAllPaged({ ...query, branchId }),
+    staleTime: 30 * 1000,
+    enabled,
+    placeholderData: (previous) => previous,
   });
 }
 

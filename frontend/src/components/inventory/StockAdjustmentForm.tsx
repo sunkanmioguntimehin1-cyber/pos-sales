@@ -2,6 +2,7 @@
 import { useForm, Controller } from 'react-hook-form';
 import { IconAlertTriangle } from '@/components/ui/Icons';
 import { StockAdjustmentFormData, InventoryItem, ADJUSTMENT_TYPE_OPTIONS } from './types';
+import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
 
 interface StockAdjustmentFormProps {
   onSubmit: (data: StockAdjustmentFormData) => void;
@@ -80,16 +81,17 @@ export function StockAdjustmentForm({ onSubmit, inventory, locationName }: Stock
 
   return (
     <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 h-fit">
-      <div className="font-bold text-[13px] text-[var(--text)] mb-1.5 flex items-center gap-1.5">
-        <IconAlertTriangle size={13} className="text-[var(--warning)]" />
-        Stock Adjustment
-      </div>
+      <SectionBar
+        title="Stock adjustment"
+        className="mb-2"
+        action={<IconAlertTriangle size={13} className="text-[var(--warning)]" />}
+      />
       <div className="text-[11px] text-subtle mb-3.5">
         Applied to <span className="font-semibold text-[var(--text)]">{locationName ?? 'head office'}</span>.
       </div>
       <form id="stock-adjustment-form" onSubmit={handleSubmit(onFormSubmit)} className="flex flex-col gap-3">
         <div>
-          <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">Product *</label>
+          <label className={formLabelCls}>Product *</label>
           <Controller
             name="productCode"
             control={control}
@@ -113,7 +115,7 @@ export function StockAdjustmentForm({ onSubmit, inventory, locationName }: Stock
         </div>
 
         <div>
-          <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">Type *</label>
+          <label className={formLabelCls}>Type *</label>
           <Controller
             name="type"
             control={control}
@@ -135,7 +137,7 @@ export function StockAdjustmentForm({ onSubmit, inventory, locationName }: Stock
         </div>
 
         <div>
-          <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">Quantity *</label>
+          <label className={formLabelCls}>Quantity *</label>
           <Controller
             name="quantity"
             control={control}
@@ -155,7 +157,7 @@ export function StockAdjustmentForm({ onSubmit, inventory, locationName }: Stock
         </div>
 
         <div>
-          <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">Reason / Note</label>
+          <label className={formLabelCls}>Reason / Note</label>
           <Controller
             name="note"
             control={control}
@@ -171,7 +173,7 @@ export function StockAdjustmentForm({ onSubmit, inventory, locationName }: Stock
         </div>
 
         <div>
-          <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">
+          <label className={formLabelCls}>
             Minimum Level (optional) — for {locationName ?? 'this location'}
           </label>
           <Controller
@@ -212,7 +214,7 @@ function CriticalAlerts({ inventory }: { inventory: InventoryItem[] }) {
 
   return (
     <div className="mt-4 pt-4 border-t border-[var(--border)]">
-      <div className="text-[10px] font-bold uppercase tracking-widest text-subtle mb-2.5">Critical Alerts</div>
+      <SectionBar title="Critical alerts" className="mb-2.5" />
       {criticalItems.map(item => (
         <div key={item.productCode} className="p-2.5 bg-[var(--danger-soft)] border border-[color-mix(in_srgb,var(--danger)_25%,transparent)] rounded-lg mb-1.5">
           <div className="text-xs font-semibold text-[var(--text)]">{item.name}</div>

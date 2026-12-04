@@ -49,6 +49,34 @@ export function requirePermission(...required) {
   };
 }
 
+/**
+ * Like requirePermission, but any ONE of the named permissions is enough.
+ *
+ * Used where two different jobs legitimately reach the same endpoint — e.g.
+ * the staff list backs both the Staff screen (`staff:view`) and the POS
+ * staff-attribution picker (`pos`, with contact fields stripped by the
+ * controller for callers who only hold `pos`).
+ */
+export function requireAnyPermission(...anyOf) {
+  return (req, res, next) => {
+    if (!req.user) {
+      res.status(401).json({ error: 'Not authenticated' });
+      return;
+    }
+
+    const granted = req.user.permissions || [];
+    if (!anyOf.some((permission) => granted.includes(permission))) {
+      const grantedStr = granted.length > 0 ? granted.join(', ') : 'none';
+      res.status(403).json({
+        error: `Insufficient permissions — requires one of ${anyOf.join(', ')} (you have ${grantedStr})`,
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
 export function requireRole(...allowedRoles) {
   return (req, res, next) => {
     if (!req.user) {

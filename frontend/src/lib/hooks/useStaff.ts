@@ -9,7 +9,7 @@ export type { Staff } from '@/lib/api/staff';
 
 const STAFF = ['staff'] as const;
 
-export function useStaff(filters?: { role?: string; status?: string; search?: string; branchId?: string; enabled?: boolean }) {
+export function useStaff(filters?: { role?: string; status?: string; search?: string; branchId?: string; page?: number; limit?: number; enabled?: boolean }) {
   // `enabled` only controls whether the query runs (used by the Branch Details
   // panel, which may lack the permission to fetch a section). It must not leak
   // into the API call.
@@ -24,6 +24,19 @@ export function useStaff(filters?: { role?: string; status?: string; search?: st
     queryFn: () => staffApi.getAll({ ...query, branchId }),
     staleTime: 60 * 1000,
     enabled,
+  });
+}
+
+/** Paged variant: same filters, but data is { items, pagination } for pager UI. */
+export function useStaffPaged(filters?: { role?: string; status?: string; search?: string; branchId?: string; page?: number; limit?: number; enabled?: boolean }) {
+  const { enabled = true, ...query } = filters || {};
+  const branchId = toBranchQueryId(query.branchId);
+  return useQuery({
+    queryKey: ['staff', 'paged', query],
+    queryFn: () => staffApi.getAllPaged({ ...query, branchId }),
+    staleTime: 60 * 1000,
+    enabled,
+    placeholderData: (previous) => previous,
   });
 }
 

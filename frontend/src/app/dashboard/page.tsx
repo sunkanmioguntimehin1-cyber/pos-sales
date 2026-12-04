@@ -1,5 +1,5 @@
 'use client';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Shell } from '@/components/layout/Shell';
 import { DashboardScreen } from '@/components/dashboard/DashboardScreen';
@@ -65,6 +65,10 @@ export default function DashboardPage() {
   // token-less visitor should be bounced to the login screen.
   const token = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
+  // The Shell owns the active tab internally and exposes no setter, so
+  // "Open register" remounts it on the POS tab (collapse state is external
+  // and survives; only the tab changes).
+  const [shellMount, setShellMount] = useState<{ key: number; tab: string }>({ key: 0, tab: 'dashboard' });
 
   useEffect(() => {
     if (!token) {
@@ -75,7 +79,7 @@ export default function DashboardPage() {
   if (!token) return null;
 
   return (
-    <Shell defaultTab="dashboard">
+    <Shell key={shellMount.key} defaultTab={shellMount.tab}>
       {(active) => {
         const permission = TAB_PERMISSION[active];
         if (permission && !can(user, permission)) {
@@ -83,7 +87,7 @@ export default function DashboardPage() {
         }
 
         switch (active) {
-          case 'dashboard':  return <DashboardScreen />;
+          case 'dashboard':  return <DashboardScreen onOpenRegister={() => setShellMount((m) => ({ key: m.key + 1, tab: 'pos' }))} />;
           case 'pos':        return <POSTerminalScreen />;
           case 'products':   return <ProductsScreen />;
           case 'categories': return <CategoriesScreen />;
@@ -96,7 +100,7 @@ export default function DashboardPage() {
           case 'staff':      return <StaffScreen />;
           case 'roles':      return <RolesScreen />;
           case 'settings':   return <SettingsScreen />;
-          default:           return <DashboardScreen />;
+          default:           return <DashboardScreen onOpenRegister={() => setShellMount((m) => ({ key: m.key + 1, tab: 'pos' }))} />;
         }
       }}
     </Shell>

@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { IconSearch, IconPlus, IconEdit, IconHistory, IconPrinter, IconSliders, IconDownload } from '@/components/ui/Icons';
 import { InventoryItem, StockLog } from './types';
 import { useCan } from '@/lib/auth/can';
+import { SectionBar } from '@/components/shared/SectionBar';
 
 interface InventoryTableProps {
   inventory: InventoryItem[];
@@ -55,6 +56,13 @@ export function InventoryTable({ inventory, logs, onAddInventory, onAdjustStock,
     [inventory],
   );
 
+  const filteredLogs = logs.filter(log =>
+    !search ||
+    log.product.toLowerCase().includes(search.toLowerCase()) ||
+    log.ref.toLowerCase().includes(search.toLowerCase()) ||
+    log.user.toLowerCase().includes(search.toLowerCase())
+  );
+
   const filtered = inventory.filter(item =>
     (catFilter === 'All' || item.category === catFilter) &&
     (item.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -63,6 +71,7 @@ export function InventoryTable({ inventory, logs, onAddInventory, onAdjustStock,
 
   return (
     <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden">
+      <SectionBar title={tab === 'stock' ? 'Stock levels (this page)' : 'Movement log'} className="rounded-none" />
       <div className="px-4 py-3 flex items-center gap-2.5 border-b border-[var(--border)] flex-wrap">
         <div className="flex gap-0.5 p-[3px] bg-[var(--surface-2)] rounded-xl border border-[var(--border)] flex-shrink-0">
           {(['stock', 'logs'] as const).map(t => (
@@ -83,7 +92,7 @@ export function InventoryTable({ inventory, logs, onAddInventory, onAdjustStock,
           </span>
           <input 
             className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all" 
-            placeholder={tab === 'stock' ? "Search by name or code…" : "Search logs…"} 
+            placeholder={tab === 'stock' ? "Search this page by name or code…" : "Search logs…"} 
             value={search} 
             onChange={e => setSearch(e.target.value)} 
           />
@@ -136,28 +145,16 @@ export function InventoryTable({ inventory, logs, onAddInventory, onAdjustStock,
           showTotal={showTotal}
         />
       ) : (
-        <LogsTable logs={logs} />
+        <LogsTable logs={filteredLogs} />
       )}
 
-      <div className="px-4 py-2.5 border-t border-[var(--border)] bg-[var(--surface-2)] flex items-center justify-between">
+      <div className="px-4 py-2.5 border-t border-[var(--border)] bg-[var(--surface-2)]">
         <span className="text-xs text-subtle">
-          {tab === 'stock' 
-            ? `Showing ${filtered.length} of ${inventory.length} items`
-            : `Showing ${logs.length} log entries`
+          {tab === 'stock'
+            ? `Showing ${filtered.length} of ${inventory.length} items on this page`
+            : `Showing ${filteredLogs.length} of ${logs.length} log entries`
           }
         </span>
-        <div className="flex gap-1">
-          {['Prev', '1', 'Next'].map((p, i) => (
-            <button 
-              key={p} 
-              className={`h-7 min-w-[28px] px-2 flex items-center justify-center rounded-md text-xs font-semibold transition-all ${
-                i === 1 ? 'bg-[var(--primary)] text-white' : 'bg-[var(--input-bg)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)]'
-              }`}
-            >
-              {p}
-            </button>
-          ))}
-        </div>
       </div>
     </div>
   );
