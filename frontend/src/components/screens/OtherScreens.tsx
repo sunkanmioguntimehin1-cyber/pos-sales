@@ -1,405 +1,249 @@
-// 'use client';
-// import { useState, useEffect } from 'react';
-// import { UsersAndRoles } from '@/components/settings/UsersAndRoles';
-// import { PaymentMethodSettings } from '@/components/settings/PaymentMethodSettings';
-// import { Staff } from '@/components/staff/types';
-// import { useCustomers, useStaff, useStore, useUpdateStore } from '@/lib/hooks';
-// import { Skeleton } from '@/components/ui/Skeleton';
-
-// export function CustomersScreen() {
-//   const { data: customers = [], isLoading } = useCustomers();
-//   const tierColor: Record<string, string> = {
-//     platinum: 'text-violet-400',
-//     gold:     'text-amber-400',
-//     silver:   'text-muted',
-//     bronze:   'text-orange-400',
-//   };
-
-//   if (isLoading) {
-//     return (
-//       <div className="flex flex-col gap-4">
-//         <div className="grid grid-cols-4 gap-3">
-//           {[1, 2, 3, 4].map(i => (
-//             <Skeleton key={i} className="h-[72px] rounded-xl" />
-//           ))}
-//         </div>
-//         <Skeleton className="h-[400px] rounded-xl" />
-//       </div>
-//     );
-//   }
-
-//   const totalSpent = customers.reduce((sum, c) => sum + (c.totalSpent || 0), 0);
-//   const avgSpent = customers.length > 0 ? Math.round(totalSpent / customers.length) : 0;
-
-//   return (
-//     <div className="flex flex-col gap-4">
-//       <div className="grid grid-cols-4 gap-3">
-//         {[
-//           { label: 'Total Customers',     value: customers.length.toLocaleString(), color: 'text-blue-400'    },
-//           { label: 'Active (30d)',         value: '-', color: 'text-emerald-400' },
-//           { label: 'Avg. Lifetime Value',  value: `$${avgSpent.toLocaleString()}`, color: 'text-[var(--text)]'   },
-//           { label: 'Loyalty Members',      value: '-', color: 'text-violet-400'  },
-//         ].map(c => (
-//           <div key={c.label} className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
-//             <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">{c.label}</div>
-//             <div className={`text-[24px] font-extrabold tabular-nums ${c.color}`}>{c.value}</div>
-//           </div>
-//         ))}
-//       </div>
-
-//       <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden">
-//         <div className="px-4 py-3.5 border-b border-[var(--border)] font-bold text-[13px] text-[var(--text)]">Customer Database</div>
-//         <table className="w-full border-collapse">
-//           <thead>
-//             <tr>
-//               {['Customer', 'Phone', 'Tier', 'Visits', 'Total Spent', 'Last Visit'].map(h => (
-//                 <th key={h} className="px-3.5 py-2.5 text-left text-[10px] font-bold uppercase tracking-widest text-subtle border-b border-[var(--border)] bg-[var(--surface-2)] whitespace-nowrap">{h}</th>
-//               ))}
-//             </tr>
-//           </thead>
-//           <tbody>
-//             {customers.map(c => (
-//               <tr key={c.id} className="hover:bg-[var(--input-bg)] transition-colors">
-//                 <td className="px-3.5 py-3 border-b border-[var(--border)]">
-//                   <div className="flex items-center gap-2.5">
-//                     <div className="w-[30px] h-[30px] rounded-full bg-gradient-to-br from-blue-500 to-violet-500 flex items-center justify-center text-[10px] font-extrabold text-white flex-shrink-0">
-//                       {c.name.split(' ').map(n => n[0]).join('')}
-//                     </div>
-//                     <div>
-//                       <div className="font-semibold text-[var(--text)] text-[13px]">{c.name}</div>
-//                       <div className="text-[10px] text-subtle">{c.email}</div>
-//                     </div>
-//                   </div>
-//                 </td>
-//                 <td className="px-3.5 py-3 border-b border-[var(--border)] text-muted text-xs">{c.phone || '-'}</td>
-//                 <td className="px-3.5 py-3 border-b border-[var(--border)]">
-//                   <span className={`text-xs font-extrabold ${tierColor[c.tier] || ''}`}>★ {c.tier}</span>
-//                 </td>
-//                 <td className="px-3.5 py-3 border-b border-[var(--border)] tabular-nums text-[var(--text)]">{c.visitCount || 0}</td>
-//                 <td className="px-3.5 py-3 border-b border-[var(--border)] font-bold text-emerald-400 tabular-nums">${(c.totalSpent || 0).toLocaleString()}</td>
-//                 <td className="px-3.5 py-3 border-b border-[var(--border)] text-xs text-subtle">{c.lastVisit || '-'}</td>
-//               </tr>
-//             ))}
-//           </tbody>
-//         </table>
-//       </div>
-//     </div>
-//   );
-// }
-
-// export function ReportsScreen() {
-//   const reports = [
-//     { name: 'Daily Sales Summary',    desc: 'Revenue, transactions, avg basket by day',  icon: '📊' },
-//     { name: 'Product Performance',    desc: 'Top sellers, slow movers, margin analysis', icon: '📦' },
-//     { name: 'Staff Performance',      desc: 'Sales per cashier, hours, conversions',     icon: '👥' },
-//     { name: 'Inventory Valuation',    desc: 'Stock value at cost and retail price',      icon: '🏪' },
-//     { name: 'Cash Drawer Report',     desc: 'Opening/closing balances per session',      icon: '💰' },
-//     { name: 'Customer Analytics',     desc: 'Retention, lifetime value, frequency',      icon: '📈' },
-//   ];
-//   return (
-//     <div className="grid grid-cols-3 gap-3">
-//       {reports.map(r => (
-//         <div key={r.name} className="bg-[var(--card)] border border-[var(--border)] hover:border-[var(--border-strong)] rounded-xl p-5 cursor-pointer transition-all hover:-translate-y-px">
-//           <div className="text-[32px] mb-3">{r.icon}</div>
-//           <div className="font-bold text-[13px] text-[var(--text)] mb-1.5">{r.name}</div>
-//           <div className="text-[11px] text-subtle leading-relaxed mb-3.5">{r.desc}</div>
-//           <button className="h-7 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-lg text-[11px] font-semibold transition-all">
-//             Generate Report →
-//           </button>
-//         </div>
-//       ))}
-//     </div>
-//   );
-// }
-
-// export function SettingsScreen() {
-//   const [activeTab, setActiveTab] = useState('store');
-//   const { data: store, isLoading: storeLoading } = useStore();
-//   const updateStore = useUpdateStore();
-//   const [storeName, setStoreName] = useState('');
-//   const [storeDesc, setStoreDesc] = useState('');
-//   const { data: staff = [] } = useStaff();
-
-//   useEffect(() => {
-//     if (store) {
-//       setStoreNameOverride(store.name);
-//       setStoreDescOverride(store.description || '');
-//     }
-//   }, [store]);
-
-//   const handleSaveStore = () => {
-//     updateStore.mutate({ name: storeName, description: storeDesc });
-//   };
-
-//   const tabs = [
-//     { id: 'store', label: 'Store Info' },
-//     { id: 'tax', label: 'Tax Settings' },
-//     { id: 'payment', label: 'Payment Methods' },
-//     { id: 'receipts', label: 'Receipts' },
-//     { id: 'users', label: 'Users & Roles' },
-//     { id: 'integrations', label: 'Integrations' },
-//     { id: 'backup', label: 'Backup & Export' },
-//   ];
-
-//   return (
-//     <div className="grid grid-cols-[220px_1fr] gap-4">
-//       <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-2 h-fit">
-//         {tabs.map(tab => (
-//           <button
-//             key={tab.id}
-//             onClick={() => setActiveTab(tab.id)}
-//             className={`w-full flex items-center gap-2.5 px-3.5 py-2 my-0.5 rounded-lg text-xs font-semibold transition-all text-left border ${
-//               activeTab === tab.id
-//                 ? 'text-blue-400 bg-blue-500/15 border-blue-500/20'
-//                 : 'text-subtle bg-transparent border-transparent hover:text-muted hover:bg-[var(--surface-2)]'
-//             }`}
-//           >
-//             {tab.label}
-//           </button>
-//         ))}
-//       </div>
-
-//       <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-6">
-//         {activeTab === 'store' && (
-//           <>
-//             <div className="font-extrabold text-base text-[var(--text)] mb-0.5">Store Information</div>
-//             <div className="text-subtle text-xs mb-5">Configure your store details and operating information</div>
-//             {storeLoading ? (
-//               <div className="text-subtle text-sm">Loading...</div>
-//             ) : (
-//               <>
-//                 <div className="grid grid-cols-2 gap-3.5 mb-5">
-//                   <div>
-//                     <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">Store Name</label>
-//                     <input
-//                       value={storeName}
-//                       onChange={e => setStoreNameOverride(e.target.value)}
-//                       className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-blue-500 focus:shadow-[0_0_0_3px_rgba(59,130,246,0.15)] transition-all"
-//                     />
-//                   </div>
-//                   <div>
-//                     <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">Description</label>
-//                     <input
-//                       value={storeDesc}
-//                       onChange={e => setStoreDescOverride(e.target.value)}
-//                       className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-blue-500 focus:shadow-[0_0_0_3px_rgba(59,130,246,0.15)] transition-all"
-//                     />
-//                   </div>
-//                   <div>
-//                     <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">Currency</label>
-//                     <select className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-blue-500 transition-all appearance-none">
-//                       <option>EUR (€)</option><option>USD ($)</option><option>GBP (£)</option>
-//                     </select>
-//                   </div>
-//                 </div>
-//                 <div className="pt-4 border-t border-[var(--border)] flex justify-end gap-2.5">
-//                   <button
-//                     onClick={handleSaveStore}
-//                     disabled={updateStore.isPending}
-//                     className="h-9 px-4 bg-blue-500 hover:bg-blue-600 disabled:bg-blue-500/50 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all"
-//                   >
-//                     {updateStore.isPending ? 'Saving...' : 'Save Changes'}
-//                   </button>
-//                 </div>
-//               </>
-//             )}
-//           </>
-//         )}
-
-//         {activeTab === 'tax' && (
-//           <>
-//             <div className="font-extrabold text-base text-[var(--text)] mb-0.5">Tax Settings</div>
-//             <div className="text-subtle text-xs mb-5">Configure tax rates and calculations</div>
-//             <div className="grid grid-cols-2 gap-3.5 mb-5">
-//               <div>
-//                 <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">Default Tax Rate (%)</label>
-//                 <input type="number" defaultValue="21" className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-blue-500" />
-//               </div>
-//               <div>
-//                 <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">Tax Number</label>
-//                 <input type="text" defaultValue="NL123456789B01" className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-blue-500" />
-//               </div>
-//               <div>
-//                 <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">Tax Included in Price</label>
-//                 <select className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-blue-500">
-//                   <option>Yes</option><option>No</option>
-//                 </select>
-//               </div>
-//             </div>
-//             <div className="pt-4 border-t border-[var(--border)] flex justify-end gap-2.5">
-//               <button className="h-9 px-4 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all">Save Changes</button>
-//             </div>
-//           </>
-//         )}
-
-//         {activeTab === 'payment' && <PaymentMethodSettings />}
-
-//         {activeTab === 'receipts' && (
-//           <>
-//             <div className="font-extrabold text-base text-[var(--text)] mb-0.5">Receipt Settings</div>
-//             <div className="text-subtle text-xs mb-5">Configure receipt header, footer and email settings</div>
-//             <div className="grid grid-cols-1 gap-3.5 mb-5">
-//               <div>
-//                 <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">Receipt Header</label>
-//                 <input defaultValue="RetailCore Main Store" className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-blue-500" />
-//               </div>
-//               <div>
-//                 <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">Receipt Footer Message</label>
-//                 <input defaultValue="Thank you for shopping with us!" className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-blue-500" />
-//               </div>
-//               <div>
-//                 <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">Store Email for Receipts</label>
-//                 <input type="email" defaultValue="receipts@retailcore.com" className="w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-blue-500" />
-//               </div>
-//             </div>
-//             <div className="pt-4 border-t border-[var(--border)] flex justify-end gap-2.5">
-//               <button className="h-9 px-4 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[13px] font-semibold shadow-[0_2px_8px_rgba(59,130,246,0.3)] transition-all">Save Changes</button>
-//             </div>
-//           </>
-//         )}
-
-//         {activeTab === 'users' && <div className="text-muted">User management is available in the Staff section.</div>}
-
-//         {activeTab === 'integrations' && (
-//           <>
-//             <div className="font-extrabold text-base text-[var(--text)] mb-0.5">Integrations</div>
-//             <div className="text-subtle text-xs mb-5">Connect with third-party services</div>
-//             <div className="grid grid-cols-2 gap-3">
-//               {[
-//                 { name: 'QuickBooks', desc: 'Sync sales and inventory', icon: '📒' },
-//                 { name: 'Xero', desc: 'Accounting integration', icon: '📊' },
-//                 { name: 'Shopify', desc: 'E-commerce sync', icon: '🛍️' },
-//                 { name: 'Square', desc: 'Payment processor', icon: '◼️' },
-//               ].map(int => (
-//                 <div key={int.name} className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4 hover:border-[var(--border-strong)] transition-all">
-//                   <div className="text-2xl mb-2">{int.icon}</div>
-//                   <div className="text-[13px] font-semibold text-[var(--text)]">{int.name}</div>
-//                   <div className="text-[11px] text-subtle mb-3">{int.desc}</div>
-//                   <button className="h-7 px-3 bg-blue-500/10 border border-blue-500/30 text-blue-400 hover:bg-blue-500/20 rounded-lg text-[11px] font-semibold transition-all">
-//                     Connect
-//                   </button>
-//                 </div>
-//               ))}
-//             </div>
-//           </>
-//         )}
-
-//         {activeTab === 'backup' && (
-//           <>
-//             <div className="font-extrabold text-base text-[var(--text)] mb-0.5">Backup & Export</div>
-//             <div className="text-subtle text-xs mb-5">Manage data backups and exports</div>
-//             <div className="flex flex-col gap-3">
-//               {[
-//                 { label: 'Export All Data', desc: 'Download complete backup of all data', action: 'Export Now' },
-//                 { label: 'Daily Auto-Backup', desc: 'Automatically backup data every day at midnight', action: 'Configure' },
-//                 { label: 'Import Data', desc: 'Restore from a previous backup file', action: 'Import' },
-//               ].map(item => (
-//                 <div key={item.label} className="flex items-center justify-between bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
-//                   <div>
-//                     <div className="text-[13px] font-semibold text-[var(--text)]">{item.label}</div>
-//                     <div className="text-[11px] text-subtle">{item.desc}</div>
-//                   </div>
-//                   <button className="h-8 px-4 bg-blue-500/10 border border-blue-500/30 text-blue-400 hover:bg-blue-500/20 rounded-lg text-[12px] font-semibold transition-all">
-//                     {item.action}
-//                   </button>
-//                 </div>
-//               ))}
-//             </div>
-//           </>
-//         )}
-//       </div>
-//     </div>
-//   );
-// }
-
 "use client";
-import { useState, useEffect } from "react";
+import { useMemo, useState } from "react";
 import { PaymentMethodSettings } from "@/components/settings/PaymentMethodSettings";
-import { useStaff, useStore, useUpdateStore, useSetMyPin, useChangeMyPassword } from "@/lib/hooks";
+import {
+  useOrders, useProducts, useCustomers, useStore, useUpdateStore,
+  useSetMyPin, useChangeMyPassword, getOrderStaffName,
+} from "@/lib/hooks";
 import { useCan } from "@/lib/auth/can";
 import { useAuthStore } from "@/store/authStore";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { SectionBar, formLabelCls } from "@/components/shared/SectionBar";
+import { downloadCsv, datedCsvName, type CsvCell } from "@/lib/utils/csv";
+import { formatMoney } from "@/lib/utils/currency";
 
-// Note: CustomersScreen has been REMOVED from this file.
-// Use the full-featured version from @/components/customers/CustomersScreen instead.
 
+interface ReportDef {
+  id: string;
+  name: string;
+  desc: string;
+  icon: string;
+  headers: string[];
+  rows: CsvCell[][];
+  unavailable?: string;
+}
+
+/**
+ * Reports computed in the browser from already-fetched orders/products/
+ * customers. Each card states its data range; the cash-drawer report has no
+ * session data behind it, so it says so instead of pretending.
+ */
 export function ReportsScreen() {
-  const reports = [
-    {
-      name: "Daily Sales Summary",
-      desc: "Revenue, transactions, avg basket by day",
-      icon: "📊",
-    },
-    {
-      name: "Product Performance",
-      desc: "Top sellers, slow movers, margin analysis",
-      icon: "📦",
-    },
-    {
-      name: "Staff Performance",
-      desc: "Sales per cashier, hours, conversions",
-      icon: "👥",
-    },
-    {
-      name: "Inventory Valuation",
-      desc: "Stock value at cost and retail price",
-      icon: "🏪",
-    },
-    {
-      name: "Cash Drawer Report",
-      desc: "Opening/closing balances per session",
-      icon: "💰",
-    },
-    {
-      name: "Customer Analytics",
-      desc: "Retention, lifetime value, frequency",
-      icon: "📈",
-    },
-  ];
+  const { has } = useCan();
+  const canViewCost = has("products:cost");
+  const { data: orders = [], isLoading: ordersLoading } = useOrders({ limit: 1000 });
+  const { data: products = [] } = useProducts({ limit: 1000 });
+  const { data: customers = [] } = useCustomers({ limit: 1000 });
+  const [openReport, setOpenReport] = useState<string | null>(null);
+
+  const completed = useMemo(() => orders.filter((o) => o.status === "completed"), [orders]);
+  const rangeLabel = useMemo(() => {
+    if (!orders.length) return "No orders fetched yet";
+    const dates = orders.map((o) => new Date(o.createdAt).getTime()).filter((n) => !Number.isNaN(n));
+    const fmt = (n: number) => new Date(n).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+    return `Based on the most recent ${orders.length} orders (${fmt(Math.min(...dates))} – ${fmt(Math.max(...dates))})`;
+  }, [orders]);
+
+  const reports: ReportDef[] = useMemo(() => {
+    // Daily sales, trailing 14 days.
+    const byDay = new Map<string, { revenue: number; count: number }>();
+    completed.forEach((o) => {
+      const key = new Date(o.createdAt).toISOString().slice(0, 10);
+      const entry = byDay.get(key) ?? { revenue: 0, count: 0 };
+      entry.revenue += o.total;
+      entry.count += 1;
+      byDay.set(key, entry);
+    });
+    const dailyRows = [...byDay.entries()]
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .slice(0, 14)
+      .map(([day, v]) => [day, v.count, v.revenue.toFixed(2), (v.count ? v.revenue / v.count : 0).toFixed(2)]);
+
+    const byProduct = new Map<string, { qty: number; revenue: number }>();
+    completed.forEach((o) =>
+      o.items?.forEach((item) => {
+        const entry = byProduct.get(item.productName) ?? { qty: 0, revenue: 0 };
+        entry.qty += item.quantity;
+        entry.revenue += item.totalPrice;
+        byProduct.set(item.productName, entry);
+      }),
+    );
+    const productRows = [...byProduct.entries()]
+      .sort((a, b) => b[1].revenue - a[1].revenue)
+      .slice(0, 20)
+      .map(([name, v]) => [name, v.qty, v.revenue.toFixed(2)]);
+
+    const byStaff = new Map<string, { count: number; revenue: number }>();
+    completed.forEach((o) => {
+      const name = getOrderStaffName(o) ?? "Unknown";
+      const entry = byStaff.get(name) ?? { count: 0, revenue: 0 };
+      entry.count += 1;
+      entry.revenue += o.total;
+      byStaff.set(name, entry);
+    });
+    const staffRows = [...byStaff.entries()]
+      .sort((a, b) => b[1].revenue - a[1].revenue)
+      .map(([name, v]) => [name, v.count, v.revenue.toFixed(2), (v.count ? v.revenue / v.count : 0).toFixed(2)]);
+
+    const inventoryRows = [...products]
+      .sort((a, b) => b.stock * b.price - a.stock * a.price)
+      .slice(0, 50)
+      .map((p) => [
+        p.name,
+        p.sku ?? "",
+        p.stock,
+        p.price.toFixed(2),
+        (p.stock * p.price).toFixed(2),
+        ...(canViewCost ? [((p.costPrice ?? 0) * p.stock).toFixed(2)] : []),
+      ]);
+
+    const customerRows = [...customers]
+      .sort((a, b) => (b.totalSpent || 0) - (a.totalSpent || 0))
+      .slice(0, 20)
+      .map((c) => [c.name, c.tier, c.visitCount || 0, (c.totalSpent || 0).toFixed(2), c.lastVisit ?? ""]);
+
+    return [
+      {
+        id: "daily",
+        name: "Daily Sales Summary",
+        desc: "Revenue, transactions and average basket by day (last 14 selling days)",
+        icon: "📊",
+        headers: ["Day", "Transactions", "Revenue (NGN)", "Avg basket (NGN)"],
+        rows: dailyRows,
+      },
+      {
+        id: "products",
+        name: "Product Performance",
+        desc: "Top sellers by revenue from completed orders",
+        icon: "📦",
+        headers: ["Product", "Units sold", "Revenue (NGN)"],
+        rows: productRows,
+      },
+      {
+        id: "staff",
+        name: "Staff Performance",
+        desc: "Completed sales and revenue per cashier",
+        icon: "👥",
+        headers: ["Cashier", "Sales", "Revenue (NGN)", "Avg basket (NGN)"],
+        rows: staffRows,
+      },
+      {
+        id: "inventory",
+        name: "Inventory Valuation",
+        desc: canViewCost
+          ? "Stock value at retail and at cost, highest first"
+          : "Stock value at retail price, highest first",
+        icon: "🏪",
+        headers: ["Product", "SKU", "On hand", "Price (NGN)", "Retail value (NGN)", ...(canViewCost ? ["Cost value (NGN)"] : [])],
+        rows: inventoryRows,
+      },
+      {
+        id: "cash-drawer",
+        name: "Cash Drawer Report",
+        desc: "Opening/closing balances per session",
+        icon: "💰",
+        headers: [],
+        rows: [],
+        unavailable:
+          "Not available yet — the till does not record drawer sessions (opening float, close-out, Z-report), so there is nothing honest to report here.",
+      },
+      {
+        id: "customers",
+        name: "Customer Analytics",
+        desc: "Top customers by lifetime spend, with visits and last visit",
+        icon: "📈",
+        headers: ["Customer", "Tier", "Visits", "Lifetime spend (NGN)", "Last visit"],
+        rows: customerRows,
+      },
+    ];
+  }, [completed, products, customers, canViewCost]);
+
+  const active = reports.find((r) => r.id === openReport);
+
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-      {reports.map((r) => (
-        <div
-          key={r.name}
-          className="border rounded-xl p-5 cursor-pointer transition-all hover:-translate-y-px"
-          style={{
-            backgroundColor: "var(--color-card)",
-            borderColor: "var(--color-border)",
-          }}
-          onMouseEnter={(e) =>
-            ((e.currentTarget as HTMLDivElement).style.borderColor =
-              "var(--color-border-hover)")
-          }
-          onMouseLeave={(e) =>
-            ((e.currentTarget as HTMLDivElement).style.borderColor =
-              "var(--color-border)")
-          }
-        >
-          <div className="text-[32px] mb-3">{r.icon}</div>
+    <div className="flex flex-col gap-4">
+      <SectionBar title="Reports" />
+      <p className="text-[12px] text-subtle">
+        {ordersLoading ? "Loading orders…" : rangeLabel}. Product and customer figures use the
+        current catalogue and customer list (up to 1,000 rows each).
+      </p>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {reports.map((r) => (
           <div
-            className="font-bold text-[13px] mb-1.5"
-            style={{ color: "var(--color-text)" }}
+            key={r.id}
+            className="card flex flex-col p-5"
           >
-            {r.name}
+            <div className="mb-3 text-[32px]">{r.icon}</div>
+            <div className="mb-1.5 text-[13px] font-bold text-[var(--text)]">{r.name}</div>
+            <div className="mb-3.5 flex-1 text-[11px] leading-relaxed text-muted">{r.desc}</div>
+            {r.unavailable ? (
+              <>
+                <button
+                  disabled
+                  title={r.unavailable}
+                  className="btn btn-secondary btn-sm cursor-not-allowed self-start opacity-50"
+                >
+                  Not available yet
+                </button>
+                <p className="mt-2 text-[11px] text-subtle">{r.unavailable}</p>
+              </>
+            ) : (
+              <button
+                onClick={() => setOpenReport(openReport === r.id ? null : r.id)}
+                className="btn btn-secondary btn-sm self-start"
+              >
+                {openReport === r.id ? "Hide report" : "Generate Report →"}
+              </button>
+            )}
           </div>
-          <div
-            className="text-[11px] leading-relaxed mb-3.5"
-            style={{ color: "var(--color-text-muted)" }}
-          >
-            {r.desc}
-          </div>
-          <button
-            className="h-7 px-3 rounded-lg text-[11px] font-semibold transition-all border"
-            style={{
-              backgroundColor: "var(--color-surface)",
-              borderColor: "var(--color-border)",
-              color: "var(--color-text-muted)",
-            }}
-          >
-            Generate Report →
-          </button>
+        ))}
+      </div>
+
+      {active && !active.unavailable && (
+        <div className="card overflow-hidden">
+          <SectionBar
+            title={active.name}
+            className="rounded-none"
+            action={
+              <button
+                onClick={() => downloadCsv(datedCsvName(`report-${active.id}`), active.headers, active.rows)}
+                disabled={active.rows.length === 0}
+                className="btn btn-secondary btn-sm disabled:opacity-40"
+              >
+                Download CSV
+              </button>
+            }
+          />
+          <p className="px-4 pt-3 text-[11px] text-subtle">{rangeLabel}</p>
+          {active.rows.length === 0 ? (
+            <p className="p-4 text-[13px] text-muted">No data for this report yet.</p>
+          ) : (
+            <div className="scroll-area overflow-x-auto p-2">
+              <table className="table">
+                <thead>
+                  <tr>
+                    {active.headers.map((h, i) => (
+                      <th key={h} className={i > 0 ? "text-right" : undefined}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {active.rows.map((row, i) => (
+                    <tr key={i}>
+                      {row.map((cell, j) => (
+                        <td key={j} className={j > 0 ? "text-right tabular-nums" : "font-medium"}>
+                          {typeof cell === "string" && /^\d+\.\d{2}$/.test(cell)
+                            ? formatMoney(Number(cell))
+                            : String(cell ?? "")}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
-      ))}
+      )}
     </div>
   );
 }
@@ -421,22 +265,22 @@ function SecuritySettings() {
   const inputCls = "w-full h-9 px-3 rounded-lg text-[13px] outline-none transition-all";
   const pinInputCls = `${inputCls} tracking-widest`;
   const inputStyle = {
-    backgroundColor: "var(--color-input-bg)",
-    border: "1px solid var(--color-border)",
-    color: "var(--color-text)",
+    backgroundColor: "var(--input-bg)",
+    border: "1px solid var(--border)",
+    color: "var(--text)",
   };
-  const labelCls = "block text-[10px] font-bold uppercase tracking-widest mb-1.5";
-  const labelStyle = { color: "var(--color-text-subtle)" };
+  const labelCls = formLabelCls;
+  const labelStyle = undefined;
   const hintCls = "rounded-lg p-3 mb-5 text-[11px] border max-w-sm";
   const hintStyle = {
-    color: "var(--color-text-muted)",
-    backgroundColor: "var(--color-surface)",
-    borderColor: "var(--color-border)",
+    color: "var(--text-muted)",
+    backgroundColor: "var(--surface-2)",
+    borderColor: "var(--border)",
   };
   const saveBtnCls =
     "h-9 px-4 text-white rounded-lg text-[13px] font-semibold shadow-sm disabled:opacity-40 disabled:cursor-not-allowed";
   const saveBtnStyle = (pending: boolean) => ({
-    backgroundColor: pending ? "var(--color-primary)80" : "var(--color-primary)",
+    backgroundColor: pending ? "color-mix(in srgb, var(--primary) 50%, transparent)" : "var(--primary)",
   });
   const errorOf = (err: unknown, fallback: string) =>
     (err as { response?: { data?: { error?: string } } })?.response?.data?.error ?? fallback;
@@ -492,16 +336,14 @@ function SecuritySettings() {
 
   return (
     <>
-      <div className="font-extrabold text-base mb-0.5" style={{ color: "var(--color-text)" }}>
+      <div className="font-extrabold text-base mb-0.5" style={{ color: "var(--text)" }}>
         Security
       </div>
-      <div className="text-xs mb-5" style={{ color: "var(--color-text-muted)" }}>
+      <div className="text-xs mb-5" style={{ color: "var(--text-muted)" }}>
         Manage your login password and the passcode used to verify sales at the POS
       </div>
 
-      <div className="font-bold text-[13px] mb-3" style={{ color: "var(--color-text)" }}>
-        Login Password
-      </div>
+      <SectionBar title="Login Password" className="mb-4" />
       <div className="grid grid-cols-1 gap-3.5 mb-5 max-w-sm">
         <div>
           <label className={labelCls} style={labelStyle}>
@@ -554,7 +396,7 @@ function SecuritySettings() {
       )}
       <div
         className="pt-4 border-b pb-6 mb-6 flex justify-end"
-        style={{ borderColor: "var(--color-border)" }}
+        style={{ borderColor: "var(--border)" }}
       >
         <button
           onClick={handleSavePassword}
@@ -566,9 +408,7 @@ function SecuritySettings() {
         </button>
       </div>
 
-      <div className="font-bold text-[13px] mb-3" style={{ color: "var(--color-text)" }}>
-        POS Passcode
-      </div>
+      <SectionBar title="POS Passcode" className="mb-4" />
       <div className="grid grid-cols-1 gap-3.5 mb-5 max-w-sm">
         {hasPin && (
           <div>
@@ -624,7 +464,7 @@ function SecuritySettings() {
       {pinError && (
         <div className="text-[12px] text-[var(--danger)] font-medium mb-4">{pinError}</div>
       )}
-      <div className="pt-4 border-t flex justify-end" style={{ borderColor: "var(--color-border)" }}>
+      <div className="pt-4 border-t flex justify-end" style={{ borderColor: "var(--border)" }}>
         <button
           onClick={handleSavePin}
           disabled={setMyPin.isPending}
@@ -687,9 +527,9 @@ export function SettingsScreen() {
   const inputCls =
     "w-full h-9 px-3 rounded-lg text-[13px] outline-none transition-all";
   const inputStyle = {
-    backgroundColor: "var(--color-input-bg)",
-    border: "1px solid var(--color-border)",
-    color: "var(--color-text)",
+    backgroundColor: "var(--input-bg)",
+    border: "1px solid var(--border)",
+    color: "var(--text)",
   };
   const selectStyle = { ...inputStyle, appearance: "none" as const };
 
@@ -710,8 +550,8 @@ export function SettingsScreen() {
       <div
         className="rounded-xl p-2 h-fit border"
         style={{
-          backgroundColor: "var(--color-card)",
-          borderColor: "var(--color-border)",
+          backgroundColor: "var(--card)",
+          borderColor: "var(--border)",
         }}
       >
         {tabs.map((tab) => (
@@ -722,12 +562,12 @@ export function SettingsScreen() {
             style={{
               color:
                 activeTab === tab.id
-                  ? "var(--color-primary)"
-                  : "var(--color-text-muted)",
+                  ? "var(--primary)"
+                  : "var(--text-muted)",
               backgroundColor:
-                activeTab === tab.id ? "var(--color-primary)1a" : "transparent",
+                activeTab === tab.id ? "color-mix(in srgb, var(--primary) 10%, transparent)" : "transparent",
               borderColor:
-                activeTab === tab.id ? "var(--color-primary)33" : "transparent",
+                activeTab === tab.id ? "color-mix(in srgb, var(--primary) 20%, transparent)" : "transparent",
             }}
           >
             {tab.label}
@@ -739,28 +579,29 @@ export function SettingsScreen() {
       <div
         className="rounded-xl p-6 border"
         style={{
-          backgroundColor: "var(--color-card)",
-          borderColor: "var(--color-border)",
+          backgroundColor: "var(--card)",
+          borderColor: "var(--border)",
         }}
       >
         {activeTab === "store" && (
           <>
             <div
               className="font-extrabold text-base mb-0.5"
-              style={{ color: "var(--color-text)" }}
+              style={{ color: "var(--text)" }}
             >
               Store Information
             </div>
             <div
               className="text-xs mb-5"
-              style={{ color: "var(--color-text-muted)" }}
+              style={{ color: "var(--text-muted)" }}
             >
-              Configure your store details and operating information
+              Configure your store details and operating information. Prices are in Nigerian naira (₦).
             </div>
+            <SectionBar title="Store details" className="mb-4" />
             {storeLoading ? (
               <div
                 className="text-sm"
-                style={{ color: "var(--color-text-muted)" }}
+                style={{ color: "var(--text-muted)" }}
               >
                 Loading...
               </div>
@@ -769,8 +610,8 @@ export function SettingsScreen() {
                 <div className="grid grid-cols-2 gap-3.5 mb-5">
                   <div>
                     <label
-                      className="block text-[10px] font-bold uppercase tracking-widest mb-1.5"
-                      style={{ color: "var(--color-text-subtle)" }}
+                      className={formLabelCls}
+                      style={{ color: "var(--text-subtle)" }}
                     >
                       Store Name
                     </label>
@@ -783,8 +624,8 @@ export function SettingsScreen() {
                   </div>
                   <div>
                     <label
-                      className="block text-[10px] font-bold uppercase tracking-widest mb-1.5"
-                      style={{ color: "var(--color-text-subtle)" }}
+                      className={formLabelCls}
+                      style={{ color: "var(--text-subtle)" }}
                     >
                       Description
                     </label>
@@ -795,23 +636,10 @@ export function SettingsScreen() {
                       style={inputStyle}
                     />
                   </div>
-                  <div>
-                    <label
-                      className="block text-[10px] font-bold uppercase tracking-widest mb-1.5"
-                      style={{ color: "var(--color-text-subtle)" }}
-                    >
-                      Currency
-                    </label>
-                    <select className={inputCls} style={selectStyle}>
-                      <option>EUR (€)</option>
-                      <option>USD</option>
-                      <option>GBP (£)</option>
-                    </select>
-                  </div>
                 </div>
                 <div
                   className="pt-4 border-t flex justify-end"
-                  style={{ borderColor: "var(--color-border)" }}
+                  style={{ borderColor: "var(--border)" }}
                 >
                   <button
                     onClick={handleSaveStore}
@@ -819,8 +647,8 @@ export function SettingsScreen() {
                     className="h-9 px-4 text-white rounded-lg text-[13px] font-semibold transition-all shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
                     style={{
                       backgroundColor: updateStore.isPending
-                        ? "var(--color-primary)80"
-                        : "var(--color-primary)",
+                        ? "color-mix(in srgb, var(--primary) 50%, transparent)"
+                        : "var(--primary)",
                     }}
                     title={canManageSettings ? undefined : "Your role doesn't include permission to edit store settings"}
                   >
@@ -836,21 +664,22 @@ export function SettingsScreen() {
           <>
             <div
               className="font-extrabold text-base mb-0.5"
-              style={{ color: "var(--color-text)" }}
+              style={{ color: "var(--text)" }}
             >
               Tax Settings
             </div>
             <div
               className="text-xs mb-5"
-              style={{ color: "var(--color-text-muted)" }}
+              style={{ color: "var(--text-muted)" }}
             >
               Configure tax rates and calculations
             </div>
+            <SectionBar title="Tax" className="mb-4" />
             <div className="grid grid-cols-2 gap-3.5 mb-5">
               <div>
                 <label
-                  className="block text-[10px] font-bold uppercase tracking-widest mb-1.5"
-                  style={{ color: "var(--color-text-subtle)" }}
+                  className={formLabelCls}
+                  style={{ color: "var(--text-subtle)" }}
                 >
                   Default Tax Rate (%)
                 </label>
@@ -867,8 +696,8 @@ export function SettingsScreen() {
               </div>
               <div>
                 <label
-                  className="block text-[10px] font-bold uppercase tracking-widest mb-1.5"
-                  style={{ color: "var(--color-text-subtle)" }}
+                  className={formLabelCls}
+                  style={{ color: "var(--text-subtle)" }}
                 >
                   Tax Number
                 </label>
@@ -882,8 +711,8 @@ export function SettingsScreen() {
               </div>
               <div>
                 <label
-                  className="block text-[10px] font-bold uppercase tracking-widest mb-1.5"
-                  style={{ color: "var(--color-text-subtle)" }}
+                  className={formLabelCls}
+                  style={{ color: "var(--text-subtle)" }}
                 >
                   Tax Included in Price
                 </label>
@@ -900,7 +729,7 @@ export function SettingsScreen() {
             </div>
             <div
               className="pt-4 border-t flex justify-end"
-              style={{ borderColor: "var(--color-border)" }}
+              style={{ borderColor: "var(--border)" }}
             >
               <button
                 onClick={handleSaveStore}
@@ -908,8 +737,8 @@ export function SettingsScreen() {
                 className="h-9 px-4 text-white rounded-lg text-[13px] font-semibold shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{
                   backgroundColor: updateStore.isPending
-                    ? "var(--color-primary)80"
-                    : "var(--color-primary)",
+                    ? "color-mix(in srgb, var(--primary) 50%, transparent)"
+                    : "var(--primary)",
                 }}
                 title={canManageSettings ? undefined : "Your role doesn't include permission to edit store settings"}
               >
@@ -923,21 +752,22 @@ export function SettingsScreen() {
           <>
             <div
               className="font-extrabold text-base mb-0.5"
-              style={{ color: "var(--color-text)" }}
+              style={{ color: "var(--text)" }}
             >
               Discount Settings
             </div>
             <div
               className="text-xs mb-5"
-              style={{ color: "var(--color-text-muted)" }}
+              style={{ color: "var(--text-muted)" }}
             >
-              Set the store-wide discount cashiers can apply to a sale at checkout
+              Set the store-wide discount staff with the discount permission can apply at checkout
             </div>
+            <SectionBar title="Discount" className="mb-4" />
             <div className="grid grid-cols-2 gap-3.5 mb-5">
               <div>
                 <label
-                  className="block text-[10px] font-bold uppercase tracking-widest mb-1.5"
-                  style={{ color: "var(--color-text-subtle)" }}
+                  className={formLabelCls}
+                  style={{ color: "var(--text-subtle)" }}
                 >
                   Discount Rate (%)
                 </label>
@@ -956,9 +786,9 @@ export function SettingsScreen() {
             <div
               className="rounded-lg p-3 mb-5 text-[11px] border"
               style={{
-                color: "var(--color-text-muted)",
-                backgroundColor: "var(--color-surface)",
-                borderColor: "var(--color-border)",
+                color: "var(--text-muted)",
+                backgroundColor: "var(--surface-2)",
+                borderColor: "var(--border)",
               }}
             >
               Set to 0 to turn discounts off. When set, the checkout shows a
@@ -967,7 +797,7 @@ export function SettingsScreen() {
             </div>
             <div
               className="pt-4 border-t flex justify-end"
-              style={{ borderColor: "var(--color-border)" }}
+              style={{ borderColor: "var(--border)" }}
             >
               <button
                 onClick={handleSaveDiscount}
@@ -975,8 +805,8 @@ export function SettingsScreen() {
                 className="h-9 px-4 text-white rounded-lg text-[13px] font-semibold shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{
                   backgroundColor: updateStore.isPending
-                    ? "var(--color-primary)80"
-                    : "var(--color-primary)",
+                    ? "color-mix(in srgb, var(--primary) 50%, transparent)"
+                    : "var(--primary)",
                 }}
                 title={canManageSettings ? undefined : "Your role doesn't include permission to edit store settings"}
               >
@@ -990,203 +820,97 @@ export function SettingsScreen() {
 
         {activeTab === "receipts" && (
           <>
-            <div
-              className="font-extrabold text-base mb-0.5"
-              style={{ color: "var(--color-text)" }}
-            >
+            <div className="font-extrabold text-base mb-0.5" style={{ color: "var(--text)" }}>
               Receipt Settings
             </div>
+            <div className="text-xs mb-5" style={{ color: "var(--text-muted)" }}>
+              Receipt printing at the till
+            </div>
+            <SectionBar title="Receipts" className="mb-4" />
             <div
-              className="text-xs mb-5"
-              style={{ color: "var(--color-text-muted)" }}
+              className="rounded-lg p-4 text-[12.5px] border"
+              style={{
+                color: "var(--text-muted)",
+                backgroundColor: "var(--surface-2)",
+                borderColor: "var(--border)",
+              }}
             >
-              Configure receipt header, footer and email settings
+              Receipts print from the POS terminal and the Orders screen using
+              your store name. Custom receipt headers, footers and email
+              receipts are not available yet — there are no settings to save
+              here, so nothing on this tab pretends otherwise.
             </div>
-            <div className="grid grid-cols-1 gap-3.5 mb-5">
-              <div>
-                <label
-                  className="block text-[10px] font-bold uppercase tracking-widest mb-1.5"
-                  style={{ color: "var(--color-text-subtle)" }}
-                >
-                  Receipt Header
-                </label>
-                <input
-                  defaultValue="RetailCore Main Store"
-                  className={inputCls}
-                  style={inputStyle}
-                />
-              </div>
-              <div>
-                <label
-                  className="block text-[10px] font-bold uppercase tracking-widest mb-1.5"
-                  style={{ color: "var(--color-text-subtle)" }}
-                >
-                  Receipt Footer Message
-                </label>
-                <input
-                  defaultValue="Thank you for shopping with us!"
-                  className={inputCls}
-                  style={inputStyle}
-                />
-              </div>
-              <div>
-                <label
-                  className="block text-[10px] font-bold uppercase tracking-widest mb-1.5"
-                  style={{ color: "var(--color-text-subtle)" }}
-                >
-                  Store Email for Receipts
-                </label>
-                <input
-                  type="email"
-                  defaultValue="receipts@retailcore.com"
-                  className={inputCls}
-                  style={inputStyle}
-                />
-              </div>
-            </div>
-            <div
-              className="pt-4 border-t flex justify-end"
-              style={{ borderColor: "var(--color-border)" }}
+            <button
+              disabled
+              title="Receipt customisation is not available yet"
+              className="btn btn-secondary mt-4 cursor-not-allowed opacity-50"
             >
-              <button
-                className="h-9 px-4 text-white rounded-lg text-[13px] font-semibold"
-                style={{ backgroundColor: "var(--color-primary)" }}
-              >
-                Save Changes
-              </button>
-            </div>
+              Not available yet
+            </button>
           </>
         )}
 
         {activeTab === "integrations" && (
           <>
-            <div
-              className="font-extrabold text-base mb-0.5"
-              style={{ color: "var(--color-text)" }}
-            >
+            <div className="font-extrabold text-base mb-0.5" style={{ color: "var(--text)" }}>
               Integrations
             </div>
-            <div
-              className="text-xs mb-5"
-              style={{ color: "var(--color-text-muted)" }}
-            >
+            <div className="text-xs mb-5" style={{ color: "var(--text-muted)" }}>
               Connect with third-party services
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              {[
-                {
-                  name: "QuickBooks",
-                  desc: "Sync sales and inventory",
-                  icon: "📒",
-                },
-                { name: "Xero", desc: "Accounting integration", icon: "📊" },
-                { name: "Shopify", desc: "E-commerce sync", icon: "🛍️" },
-                { name: "Square", desc: "Payment processor", icon: "◼️" },
-              ].map((int) => (
-                <div
-                  key={int.name}
-                  className="border rounded-xl p-4 transition-all"
-                  style={{
-                    backgroundColor: "var(--color-surface)",
-                    borderColor: "var(--color-border)",
-                  }}
-                >
-                  <div className="text-2xl mb-2">{int.icon}</div>
-                  <div
-                    className="text-[13px] font-semibold mb-0.5"
-                    style={{ color: "var(--color-text)" }}
-                  >
-                    {int.name}
-                  </div>
-                  <div
-                    className="text-[11px] mb-3"
-                    style={{ color: "var(--color-text-muted)" }}
-                  >
-                    {int.desc}
-                  </div>
-                  <button
-                    className="h-7 px-3 rounded-lg text-[11px] font-semibold transition-all border"
-                    style={{
-                      backgroundColor: "var(--color-primary)1a",
-                      borderColor: "var(--color-primary)4d",
-                      color: "var(--color-primary)",
-                    }}
-                  >
-                    Connect
-                  </button>
-                </div>
-              ))}
+            <SectionBar title="Integrations" className="mb-4" />
+            <div
+              className="rounded-lg p-4 text-[12.5px] border"
+              style={{
+                color: "var(--text-muted)",
+                backgroundColor: "var(--surface-2)",
+                borderColor: "var(--border)",
+              }}
+            >
+              No integrations are available yet. Accounting, e-commerce and
+              payment-processor connections have not been built, so there is
+              nothing to connect here.
             </div>
+            <button
+              disabled
+              title="Integrations are not available yet"
+              className="btn btn-secondary mt-4 cursor-not-allowed opacity-50"
+            >
+              Not available yet
+            </button>
           </>
         )}
 
         {activeTab === "backup" && (
           <>
+            <div className="font-extrabold text-base mb-0.5" style={{ color: "var(--text)" }}>
+              Backup &amp; Export
+            </div>
+            <div className="text-xs mb-5" style={{ color: "var(--text-muted)" }}>
+              How your data is backed up
+            </div>
+            <SectionBar title="Backup" className="mb-4" />
             <div
-              className="font-extrabold text-base mb-0.5"
-              style={{ color: "var(--color-text)" }}
+              className="rounded-lg p-4 text-[12.5px] border"
+              style={{
+                color: "var(--text-muted)",
+                backgroundColor: "var(--surface-2)",
+                borderColor: "var(--border)",
+              }}
             >
-              Backup & Export
+              There is no in-app backup button. Backups are taken at the
+              database level — see the backup approach documented in the
+              backend README (<span className="font-mono">backend/README.md</span>).
+              For day-to-day exports, use the CSV downloads on the Orders,
+              Products, Categories and Reports screens.
             </div>
-            <div
-              className="text-xs mb-5"
-              style={{ color: "var(--color-text-muted)" }}
+            <button
+              disabled
+              title="In-app backup is not available yet — see backend/README.md"
+              className="btn btn-secondary mt-4 cursor-not-allowed opacity-50"
             >
-              Manage data backups and exports
-            </div>
-            <div className="flex flex-col gap-3">
-              {[
-                {
-                  label: "Export All Data",
-                  desc: "Download complete backup of all data",
-                  action: "Export Now",
-                },
-                {
-                  label: "Daily Auto-Backup",
-                  desc: "Automatically backup data every day at midnight",
-                  action: "Configure",
-                },
-                {
-                  label: "Import Data",
-                  desc: "Restore from a previous backup file",
-                  action: "Import",
-                },
-              ].map((item) => (
-                <div
-                  key={item.label}
-                  className="flex items-center justify-between border rounded-xl p-4"
-                  style={{
-                    backgroundColor: "var(--color-surface)",
-                    borderColor: "var(--color-border)",
-                  }}
-                >
-                  <div>
-                    <div
-                      className="text-[13px] font-semibold"
-                      style={{ color: "var(--color-text)" }}
-                    >
-                      {item.label}
-                    </div>
-                    <div
-                      className="text-[11px]"
-                      style={{ color: "var(--color-text-muted)" }}
-                    >
-                      {item.desc}
-                    </div>
-                  </div>
-                  <button
-                    className="h-8 px-4 rounded-lg text-[12px] font-semibold transition-all border"
-                    style={{
-                      backgroundColor: "var(--color-primary)1a",
-                      borderColor: "var(--color-primary)4d",
-                      color: "var(--color-primary)",
-                    }}
-                  >
-                    {item.action}
-                  </button>
-                </div>
-              ))}
-            </div>
+              Not available yet
+            </button>
           </>
         )}
 

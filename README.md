@@ -1,23 +1,41 @@
-# POS SaaS
+# POS Sales
 
-A multi-tenant Point of Sale (POS) SaaS application.
+A point-of-sale application for **one shop with multiple branches** — a head
+office plus branch locations, each holding its own stock. It is not a
+multi-tenant SaaS: one deployment serves one business, with staff roles and
+permissions controlling who can do what inside it.
+
+Highlights:
+
+- POS terminal with cash / transfer / POS-terminal / split payments, staff
+  PIN attribution, tax (8.25% fallback rate) and a store-wide discount.
+  Applying a discount or waiving tax requires the manager-level
+  `pos:discount` permission, enforced by the backend.
+- Per-branch stock with transfers between locations and a movement log that
+  records every stock change (sales, receives, adjustments, transfers,
+  refunds/cancellations restocking the shelf they came from).
+- Products, categories, customers, branches, staff and editable roles with
+  a permission catalogue. Nobody can assign a role more powerful than their
+  own, and the last user who can manage roles cannot be removed.
+- Currency is ₦.
 
 ## Structure
 
 ```
 ├── frontend/           # Next.js frontend (React)
 │   └── src/
-│       ├── app/       # Pages (login, dashboard, superadmin)
+│       ├── app/        # Pages
 │       ├── components/ # React components
-│       ├── lib/api/   # API client
-│       └── store/     # Zustand stores
+│       ├── lib/api/    # API client
+│       └── store/      # Zustand stores
 │
-└── backend/           # Express.js backend (API)
+└── backend/            # Express.js backend (API)
     └── src/
-        ├── models/    # MongoDB schemas
-        ├── routes/    # API endpoints
+        ├── models/     # MongoDB schemas
+        ├── routes/     # API endpoints
         ├── controllers/ # Business logic
-        └── middleware/  # Auth & tenant isolation
+        ├── services/   # Stock, movement log, roles
+        └── middleware/ # Auth & permission checks
 ```
 
 ## Quick Start
@@ -44,18 +62,23 @@ Set at least these in `.env`:
 | `ADMIN_PASSWORD` | Password for that account — set a real one, not the default.    |
 | `JWT_SECRET`     | Token signing key. `openssl rand -hex 32`                        |
 
-If `MONGODB_URI` is set, the backend **will not start** if Atlas is unreachable
-— it fails fast instead of falling back to a throwaway database.
+The backend **will not start** without a database: if `MONGODB_URI` is
+missing (and `USE_MEMORY_DB` is not `true`), or Atlas is unreachable, it
+exits with an error instead of falling back to a throwaway database. The
+ephemeral in-memory database is available only when explicitly requested
+with `USE_MEMORY_DB=true` (`npm run dev:memory`) for local development, and
+its data is wiped when the process exits.
 
 ### 3. Start Backend
 
 ```bash
 cd backend
 npm install
-npm run dev
+npm run dev          # against MONGODB_URI
+# or: npm run dev:memory   # throwaway in-memory database, local dev only
 ```
 
-You should see `✅ Connected to MongoDB "pos-saas"` in the logs.
+You should see `✅ Connected to MongoDB` in the logs.
 
 ### 4. Start Frontend
 
@@ -77,7 +100,8 @@ npm run dev
 
 ## API Docs
 
-See `backend/README.md` for full API documentation.
+See `backend/README.md` for full API documentation, including the backup
+approach.
 
 ## Tech Stack
 
@@ -85,5 +109,5 @@ See `backend/README.md` for full API documentation.
 |-------|------------|
 | Frontend | Next.js, React, Zustand |
 | Backend | Express.js (JavaScript, ESM) |
-| Database | MongoDB Atlas (optional in-memory fallback for offline dev) |
-| Auth | JWT |
+| Database | MongoDB Atlas (explicit opt-in in-memory DB for local dev only) |
+| Auth | JWT with per-role permissions |

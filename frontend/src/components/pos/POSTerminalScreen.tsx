@@ -21,6 +21,9 @@ import {
   useStore, useUpdateStore,
   getProductCategoryId, getProductCategoryName,
 } from '@/lib/hooks';
+import { useCan } from '@/lib/auth/can';
+import { SectionBar } from '@/components/shared/SectionBar';
+import { printReceipt } from '@/lib/utils/printReceipt';
 
 type PayView = 'methods' | 'cash' | 'transfer' | 'pos' | 'split' | 'success';
 
@@ -57,12 +60,16 @@ export function POSTerminalScreen() {
   // the selected location, so a product that was never sent to a branch shows
   // as out of stock there instead of leaking the head office's count.
   const { activeBranch } = useActiveBranch();
+  // The till needs the whole catalogue/customer/staff list for search and
+  // barcode scanning, so ask well past the API's default page of 100.
   const { data: products = [], isLoading: isLoadingProducts } = useProducts({
     isActive: true,
     branchId: activeBranch?.id,
+    limit: 1000,
+    withImage: true,
   });
   const { data: categories = [], isLoading: isLoadingCategories } = useCategories();
-  const { data: customers = [], isLoading: isLoadingCustomers } = useCustomers();
+  const { data: customers = [], isLoading: isLoadingCustomers } = useCustomers({ limit: 1000 });
   // Only staff who work at the till's location (plus admins, who the backend
   // always includes). Without this, a cashier based at another branch could
   // ring up a sale here, and their orders would be attributed to the wrong
@@ -71,8 +78,14 @@ export function POSTerminalScreen() {
   const { data: staffList = [], isLoading: isLoadingStaff } = useStaff({
     status: 'active',
     branchId: activeBranch?.id,
+    limit: 1000,
   });
   const { data: store } = useStore();
+  const { has } = useCan();
+  // Discounts and waiving tax need manager approval (enforced server-side
+  // too); deleting a POS terminal is a settings change, not a cashier action.
+  const canDiscount = has('pos:discount');
+  const canManageSettings = has('settings:manage');
   const createOrder = useCreateOrder();
   const createCustomer = useCreateCustomer();
   const updateStore = useUpdateStore();
@@ -202,7 +215,7 @@ export function POSTerminalScreen() {
   // When tax is included in the price it is the portion already inside the
   // subtotal; otherwise it is charged on top of the taxable goods only. The
   // cashier can switch tax off for the whole sale with the toggle at checkout.
-  const tax = !taxEnabled
+  const tax = !(taxEnabled || !canDiscount)
     ? 0
     : taxIncluded
       ? taxableSubtotal * (taxRate / (100 + taxRate))
@@ -211,9 +224,9 @@ export function POSTerminalScreen() {
   // The discount is a percentage of the tax-inclusive total: the admin sets the
   // rate, the cashier only decides whether to give it. Tax is left untouched.
   const { discountAmount, total } = useMemo(() => {
-    const discount = discountEnabled ? round2(grossTotal * (discountRate / 100)) : 0;
+    const discount = discountEnabled && canDiscount ? round2(grossTotal * (discountRate / 100)) : 0;
     return { discountAmount: discount, total: round2(grossTotal - discount) };
-  }, [discountEnabled, grossTotal, discountRate]);
+  }, [discountEnabled, canDiscount, grossTotal, discountRate]);
   const totalItems = cart.reduce((s, c) => s + c.qty, 0);
   const cashNum = parseFloat(cashInput || '0');
   const change = cashNum - total;
@@ -287,7 +300,7 @@ export function POSTerminalScreen() {
         subtotal: orderSubtotal,
         tax: orderTax,
         discount: round2(discountAmount),
-        discountRate: discountEnabled ? discountRate : 0,
+        discountRate: discountEnabled && canDiscount ? discountRate : 0,
         total: orderTotal,
         paymentMethod: buildPaymentLabel(),
         staffId: staff.id,
@@ -378,6 +391,29 @@ export function POSTerminalScreen() {
     });
     // Link the new customer to the open sale so the order is attributed to them.
     setSelectedCustomer(created);
+  };
+
+  /** Prints the open cart as a pro-forma receipt (before payment). */
+  const handlePrintReceipt = () => {
+    const opened = printReceipt({
+      storeName: store?.name,
+      isProForma: true,
+      customerName: selectedCustomer?.name,
+      lines: cart.map((item) => ({
+        name: item.name,
+        quantity: item.qty,
+        unitPrice: item.price,
+        totalPrice: item.price * item.qty,
+      })),
+      subtotal,
+      tax,
+      taxRate,
+      taxIncluded,
+      discount: discountAmount,
+      discountRate: discountEnabled && canDiscount ? discountRate : 0,
+      total,
+    });
+    if (!opened) toast.error('Pop-up blocked — allow pop-ups to print the receipt');
   };
 
   const goBack = () => {
@@ -543,9 +579,9 @@ export function POSTerminalScreen() {
       {/* ── Cart panel ── */}
       <div className="w-[380px] flex flex-col bg-[var(--card)] border border-[var(--border)] rounded-2xl overflow-hidden flex-shrink-0">
         {/* Header */}
-        <div className="px-3.5 py-3 border-b border-[var(--border)] flex items-center justify-between flex-shrink-0">
+        <div className="section-bar flex-shrink-0 rounded-none border-x-0 border-t-0">
           <div>
-            <div className="font-extrabold text-[13px] text-[var(--text)]">Current Sale</div>
+            <div className="section-bar-title">Current Sale</div>
             <div className="text-[10px] text-subtle mt-px">{totalItems} item{totalItems !== 1 ? 's' : ''} in cart</div>
           </div>
           <div className="flex gap-1.5">
@@ -664,6 +700,34 @@ export function POSTerminalScreen() {
                 Purchase recorded for <span className="text-[var(--text)] font-semibold">{selectedCustomer.name}</span>
               </div>
             )}
+            <button
+              onClick={() => {
+                const opened = printReceipt({
+                  storeName: store?.name,
+                  orderNumber: completedSaleData?.orderNumber,
+                  customerName: selectedCustomer?.name,
+                  staffName: completedSaleData?.staffName,
+                  paymentMethod: completedSaleData?.paymentMethod,
+                  lines: cart.map((item) => ({
+                    name: item.name,
+                    quantity: item.qty,
+                    unitPrice: item.price,
+                    totalPrice: item.price * item.qty,
+                  })),
+                  subtotal,
+                  tax,
+                  taxRate,
+                  taxIncluded,
+                  discount: discountAmount,
+                  discountRate: discountEnabled && canDiscount ? discountRate : 0,
+                  total,
+                });
+                if (!opened) toast.error('Pop-up blocked — allow pop-ups to print the receipt');
+              }}
+              className="btn btn-secondary flex items-center gap-2"
+            >
+              <IconPrinter size={14} /> Print Receipt
+            </button>
           </div>
         )}
 
@@ -726,12 +790,13 @@ export function POSTerminalScreen() {
                     <button
                       type="button"
                       role="switch"
-                      aria-checked={taxEnabled}
+                      aria-checked={taxEnabled || !canDiscount}
+                      disabled={!canDiscount}
                       onClick={() => setTaxEnabled(v => !v)}
-                      title={taxEnabled ? 'Turn tax off for this sale' : 'Turn tax on for this sale'}
-                      className={`w-8 h-4 rounded-full transition-all relative flex-shrink-0 ${taxEnabled ? 'bg-[var(--success)]' : 'bg-[var(--border-strong)]'}`}
+                      title={!canDiscount ? 'Manager approval required to waive tax' : taxEnabled ? 'Turn tax off for this sale' : 'Turn tax on for this sale'}
+                      className={`w-8 h-4 rounded-full transition-all relative flex-shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${taxEnabled || !canDiscount ? 'bg-[var(--success)]' : 'bg-[var(--border-strong)]'}`}
                     >
-                      <span className={`absolute top-0.5 w-3 h-3 rounded-full bg-white shadow transition-all ${taxEnabled ? 'left-4' : 'left-0.5'}`} />
+                      <span className={`absolute top-0.5 w-3 h-3 rounded-full bg-white shadow transition-all ${taxEnabled || !canDiscount ? 'left-4' : 'left-0.5'}`} />
                     </button>
                   </span>
                   <span className="tabular-nums">₦{tax.toFixed(2)}</span>
@@ -743,16 +808,17 @@ export function POSTerminalScreen() {
                       <button
                         type="button"
                         role="switch"
-                        aria-checked={discountEnabled}
+                        aria-checked={discountEnabled && canDiscount}
+                        disabled={!canDiscount}
                         onClick={() => setDiscountEnabled(v => !v)}
-                        title={discountEnabled ? 'Remove the discount from this sale' : 'Apply the discount to this sale'}
-                        className={`w-8 h-4 rounded-full transition-all relative flex-shrink-0 ${discountEnabled ? 'bg-[var(--warning)]' : 'bg-[var(--border-strong)]'}`}
+                        title={!canDiscount ? 'Manager approval required to apply a discount' : discountEnabled ? 'Remove the discount from this sale' : 'Apply the discount to this sale'}
+                        className={`w-8 h-4 rounded-full transition-all relative flex-shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${discountEnabled && canDiscount ? 'bg-[var(--warning)]' : 'bg-[var(--border-strong)]'}`}
                       >
-                        <span className={`absolute top-0.5 w-3 h-3 rounded-full bg-white shadow transition-all ${discountEnabled ? 'left-4' : 'left-0.5'}`} />
+                        <span className={`absolute top-0.5 w-3 h-3 rounded-full bg-white shadow transition-all ${discountEnabled && canDiscount ? 'left-4' : 'left-0.5'}`} />
                       </button>
                     </span>
-                    <span className={`tabular-nums ${discountEnabled ? 'text-[var(--warning)]' : ''}`}>
-                      {discountEnabled ? `-₦${discountAmount.toFixed(2)}` : '₦0.00'}
+                    <span className={`tabular-nums ${discountEnabled && canDiscount ? 'text-[var(--warning)]' : ''}`}>
+                      {discountEnabled && canDiscount ? `-₦${discountAmount.toFixed(2)}` : '₦0.00'}
                     </span>
                   </div>
                 )}
@@ -767,6 +833,12 @@ export function POSTerminalScreen() {
                 )}
               </div>
               
+              {!canDiscount && (
+                <div className="mb-2 text-[11px] text-subtle">
+                  Manager approval required to apply a discount or waive tax.
+                </div>
+              )}
+              <SectionBar title="Payment" className="mb-2" />
               <div className="grid grid-cols-2 gap-2 mb-2">
                 {cashEnabled && (
                   <button
@@ -813,7 +885,12 @@ export function POSTerminalScreen() {
                   All payment methods are disabled. Enable at least one in Settings → Payment Methods.
                 </div>
               )}
-              <button disabled={cart.length === 0} className="w-full h-9 flex items-center justify-center gap-1.5 bg-transparent border border-[var(--border)] text-muted hover:text-[var(--text)] hover:border-[var(--border-strong)] disabled:opacity-40 disabled:cursor-not-allowed rounded-xl text-xs font-semibold transition-all">
+              <button
+                disabled={cart.length === 0}
+                onClick={handlePrintReceipt}
+                title="Print a pro-forma receipt for the open cart"
+                className="w-full h-9 flex items-center justify-center gap-1.5 bg-transparent border border-[var(--border)] text-muted hover:text-[var(--text)] hover:border-[var(--border-strong)] disabled:opacity-40 disabled:cursor-not-allowed rounded-xl text-xs font-semibold transition-all"
+              >
                 <IconPrinter size={12} /> Print Receipt
               </button>
             </div>
@@ -842,9 +919,15 @@ export function POSTerminalScreen() {
               </div>
             )}
             <div className="grid grid-cols-3 gap-1.5">
-              {['20', '50', '100'].map(v => (
-                <button key={v} onClick={() => setCashInput(v)} className="h-9 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:bg-[var(--input-bg)] hover:text-[var(--text)] rounded-lg text-[13px] font-semibold transition-all">
-                  ₦{v}
+              <button
+                onClick={() => setCashInput(total.toFixed(2))}
+                className="h-9 bg-[var(--primary-soft)] border border-[color-mix(in_srgb,var(--primary)_35%,transparent)] text-[var(--primary)] hover:bg-[var(--primary-soft)] rounded-lg text-[13px] font-semibold transition-all"
+              >
+                Exact
+              </button>
+              {[500, 1000, 2000, 5000, 10000].map(v => (
+                <button key={v} onClick={() => setCashInput(String(v))} className="h-9 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:bg-[var(--input-bg)] hover:text-[var(--text)] rounded-lg text-[13px] font-semibold transition-all">
+                  ₦{v.toLocaleString()}
                 </button>
               ))}
             </div>
@@ -947,7 +1030,7 @@ export function POSTerminalScreen() {
                       <span className="text-2xl">💳</span>
                       <span className="text-[11px] font-bold truncate max-w-full px-2">{pos.name || posLabels[pos.id as keyof typeof posLabels] || pos.id}</span>
                     </button>
-                    {payConfig && (
+                    {payConfig && canManageSettings && (
                       <button
                         type="button"
                         onClick={() => removePosMachine(pos.id)}
@@ -1202,7 +1285,7 @@ export function POSTerminalScreen() {
         tax={tax}
         subtotal={subtotal}
         discount={discountAmount}
-        discountRate={discountEnabled ? discountRate : 0}
+        discountRate={discountEnabled && canDiscount ? discountRate : 0}
         taxRate={taxRate}
         taxIncluded={taxIncluded}
         paymentMethod={completedSaleData?.paymentMethod || ''}

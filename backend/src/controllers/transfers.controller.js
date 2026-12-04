@@ -2,10 +2,11 @@ import { StockTransfer } from '../models/stockTransfer.model.js';
 import { Product } from '../models/product.model.js';
 import { Branch } from '../models/branch.model.js';
 import { respondWithError } from '../utils/respondWithError.js';
+import { parsePositiveInteger } from '../utils/quantity.js';
 import {
   transferStock, getLocationStock, InsufficientStockError,
 } from '../services/stock.service.js';
-import { recordMovements, transferRef } from '../services/stockLog.service.js';
+import { recordMovementsReliably, transferRef } from '../services/stockLog.service.js';
 
 /**
  * Collapses duplicate lines for the same product into one.
@@ -101,12 +102,19 @@ export async function createTransfer(req, res) {
       return;
     }
 
-    const invalid = items.find(
-      (item) => !item?.productId || !item?.quantity || Number(item.quantity) <= 0
-    );
-    if (invalid) {
-      res.status(400).json({ error: 'Each item needs a productId and a quantity above zero' });
-      return;
+    // Quantities are coerced to whole units here, before normalizeItems sums
+    // duplicate lines — otherwise string quantities would concatenate
+    // ("2" + "3" = "23") instead of adding.
+    const coercedItems = [];
+    for (const item of items) {
+      const quantity = parsePositiveInteger(item?.quantity);
+      if (!item?.productId || quantity === null) {
+        res.status(400).json({
+          error: 'Each item needs a productId and a positive integer quantity',
+        });
+        return;
+      }
+      coercedItems.push({ ...item, quantity });
     }
 
     const [fromBranch, toBranch] = await Promise.all([
@@ -127,7 +135,7 @@ export async function createTransfer(req, res) {
       return;
     }
 
-    const lines = normalizeItems(items);
+    const lines = normalizeItems(coercedItems);
 
     // VALIDATION PASS — no movements, so a rejected transfer leaves both
     // locations untouched. Availability is checked against the source
@@ -191,52 +199,80 @@ export async function createTransfer(req, res) {
       .lean();
     const names = new Map(products.map((product) => [String(product._id), product.name]));
 
-    const transfer = await StockTransfer.create({
-      fromBranchId,
-      toBranchId,
-      items: lines.map((line) => ({
-        productId: line.productId,
-        productName: names.get(String(line.productId)) || line.productName || 'Unknown product',
-        quantity: line.quantity,
-      })),
-      status: 'completed',
-      staffId: staffId || req.user?.userId,
-      notes,
-    });
-
-    // A transfer touches two shelves, so the log gets one row per direction —
-    // both share the transfer ref so the UI can pair "HQ → Accra Mall" queries.
-    const ref = transferRef(transfer._id);
-    await recordMovements(
-      lines.flatMap((line) => [
-        {
+    // The stock has moved; the transfer record and its movement rows are the
+    // evidence. If either write fails, reverse the movement (and remove a
+    // half-recorded transfer) rather than leaving units relocated with no
+    // ledger entry — the caller can retry the whole transfer.
+    let transfer;
+    try {
+      transfer = await StockTransfer.create({
+        fromBranchId,
+        toBranchId,
+        items: lines.map((line) => ({
           productId: line.productId,
-          branchId: fromBranchId,
-          type: 'transfer',
-          quantity: -line.quantity,
-          source: 'transfer',
-          sourceId: transfer._id,
-          fromBranchId,
-          toBranchId,
-          ref,
-          note: notes,
-          staffId: transfer.staffId,
-        },
-        {
-          productId: line.productId,
-          branchId: toBranchId,
-          type: 'transfer',
+          productName: names.get(String(line.productId)) || line.productName || 'Unknown product',
           quantity: line.quantity,
-          source: 'transfer',
-          sourceId: transfer._id,
-          fromBranchId,
-          toBranchId,
-          ref,
-          note: notes,
-          staffId: transfer.staffId,
-        },
-      ])
-    );
+        })),
+        status: 'completed',
+        staffId: staffId || req.user?.userId,
+        notes,
+      });
+
+      // A transfer touches two shelves, so the log gets one row per direction —
+      // both share the transfer ref so the UI can pair "HQ → Accra Mall" queries.
+      const ref = transferRef(transfer._id);
+      await recordMovementsReliably(
+        lines.flatMap((line) => [
+          {
+            productId: line.productId,
+            branchId: fromBranchId,
+            type: 'transfer',
+            quantity: -line.quantity,
+            source: 'transfer',
+            sourceId: transfer._id,
+            fromBranchId,
+            toBranchId,
+            ref,
+            note: notes,
+            staffId: transfer.staffId,
+          },
+          {
+            productId: line.productId,
+            branchId: toBranchId,
+            type: 'transfer',
+            quantity: line.quantity,
+            source: 'transfer',
+            sourceId: transfer._id,
+            fromBranchId,
+            toBranchId,
+            ref,
+            note: notes,
+            staffId: transfer.staffId,
+          },
+        ])
+      );
+    } catch (error) {
+      if (transfer) {
+        await StockTransfer.findByIdAndDelete(transfer._id).catch((deleteError) => {
+          console.error(`❌ Failed to remove half-recorded transfer ${transfer._id}:`, deleteError.message);
+        });
+      }
+      for (const line of moved) {
+        try {
+          await transferStock({
+            productId: line.productId,
+            fromBranchId: toBranchId,
+            toBranchId: fromBranchId,
+            quantity: line.quantity,
+          });
+        } catch (rollbackError) {
+          console.error(
+            `❌ Failed to roll back transfer of ${line.quantity} x ${line.productId}: ${rollbackError.message}`
+          );
+        }
+      }
+      throw error;
+    }
 
     await transfer.populate([
       { path: 'fromBranchId', select: 'name type' },

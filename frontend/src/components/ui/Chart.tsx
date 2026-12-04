@@ -52,7 +52,7 @@ export function AreaChart({ data, height = 200, color = 'var(--primary)', format
       ))}
 
       <path d={area} fill={`url(#${gradientId})`} />
-      <path d={line} fill="none" stroke={color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      <path d={line} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
 
       {points.map((p) => (
         <g key={p.label}>
@@ -102,7 +102,7 @@ export function BarList({ items, formatValue }: BarListProps) {
               className="h-full rounded-full transition-[width] duration-500"
               style={{
                 width: `${Math.max((item.value / max) * 100, 3)}%`,
-                background: 'linear-gradient(90deg, var(--primary), var(--accent))',
+                backgroundColor: 'var(--primary)',
               }}
             />
           </div>

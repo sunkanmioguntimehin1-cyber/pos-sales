@@ -7,9 +7,13 @@ import { ViewProductPanel } from './ViewProductPanel';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { SkeletonTable } from '@/components/ui/Skeleton';
 import {
-  useProducts, useCategories, useCreateProduct, useUpdateProduct, useDeleteProduct, Product,
+  useProductsPaged, useCategories, useCreateProduct, useUpdateProduct, useDeleteProduct, Product,
   getProductCategoryName,
 } from '@/lib/hooks';
+import { SectionBar } from '@/components/shared/SectionBar';
+import { Pagination } from '@/components/shared/Pagination';
+import { downloadCsv, datedCsvName } from '@/lib/utils/csv';
+import { formatMoney } from '@/lib/utils/currency';
 import { CreateProductData } from '@/lib/api/products';
 import { useCan } from '@/lib/auth/can';
 
@@ -81,10 +85,16 @@ export function ProductsScreen() {
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
 
-  const { data: products = [], isLoading } = useProducts({
+  const [page, setPage] = useState(1);
+  const { data: paged, isLoading, isFetching } = useProductsPaged({
     category: catFilter !== ALL ? catFilter : undefined,
     search: search || undefined,
+    page,
+    limit: 25,
+    withImage: true,
   });
+  const products = paged?.items ?? [];
+  const pagination = paged?.pagination ?? { page, limit: 25, total: products.length, pages: 1 };
 
   const { data: categories = [] } = useCategories();
 
@@ -173,27 +183,46 @@ export function ProductsScreen() {
     setSelectedProduct(null);
   };
 
+  const handleExportCsv = () => {
+    downloadCsv(
+      datedCsvName('products'),
+      ['Name', 'SKU', 'Barcode', 'Category', 'Price (NGN)', ...(canViewCost ? ['Cost (NGN)'] : []), 'Stock', 'Status', 'Taxable'],
+      filteredProducts.map(p => [
+        p.name,
+        p.sku ?? '',
+        p.barcode ?? '',
+        getProductCategoryName(p) ?? '',
+        p.price.toFixed(2),
+        ...(canViewCost ? [(p.costPrice ?? 0).toFixed(2)] : []),
+        p.stock,
+        getProductStatus(p),
+        p.taxable !== false ? 'yes' : 'no',
+      ]),
+    );
+  };
+
   const activeCount = products.filter(p => getProductStatus(p) === 'active').length;
   const lowStockCount = products.filter(p => getProductStatus(p) === 'low').length;
   const outOfStockCount = products.filter(p => getProductStatus(p) === 'out').length;
 
   return (
     <div className="flex flex-col gap-4">
+      <SectionBar title="Product catalogue" />
       <div className="grid grid-cols-4 gap-3">
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Total Products</div>
-          <div className="text-[26px] font-extrabold text-[var(--primary)]">{isLoading ? '...' : products.length}</div>
+          <div className="text-[26px] font-extrabold text-[var(--primary)]">{isLoading ? '...' : pagination.total}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
-          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Active Listings</div>
+          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">In Stock (this page)</div>
           <div className="text-[26px] font-extrabold text-[var(--success)]">{isLoading ? '...' : activeCount}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
-          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Low Stock Items</div>
+          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Low Stock (this page)</div>
           <div className="text-[26px] font-extrabold text-[var(--warning)]">{isLoading ? '...' : lowStockCount}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
-          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Out of Stock</div>
+          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Out of Stock (this page)</div>
           <div className="text-[26px] font-extrabold text-[var(--danger)]">{isLoading ? '...' : outOfStockCount}</div>
         </div>
       </div>
@@ -208,22 +237,27 @@ export function ProductsScreen() {
               className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all" 
               placeholder="Search by name or SKU..." 
               value={search} 
-              onChange={e => setSearch(e.target.value)} 
+              onChange={e => { setSearch(e.target.value); setPage(1); }} 
             />
           </div>
-          <select className={selectCls} value={catFilter} onChange={e => setCatFilter(e.target.value)}>
+          <select className={selectCls} value={catFilter} onChange={e => { setCatFilter(e.target.value); setPage(1); }}>
             <option value={ALL}>All Categories</option>
             {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-          <select className={selectCls} value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+          <select className={selectCls} value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setPage(1); }}>
             <option value="All">All Status</option>
             <option value="active">Active</option>
             <option value="low">Low Stock</option>
             <option value="out">Out of Stock</option>
           </select>
           <div className="flex-1" />
-          <button className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] hover:bg-[var(--input-bg)] rounded-lg text-[13px] font-semibold transition-all">
-            <IconDownload size={12} /> Export
+          <button
+            onClick={handleExportCsv}
+            disabled={filteredProducts.length === 0}
+            title="Download the products currently shown (this page, with filters) as CSV"
+            className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] hover:bg-[var(--input-bg)] rounded-lg text-[13px] font-semibold transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <IconDownload size={12} /> Export CSV
           </button>
           {canManage && (
             <button
@@ -244,9 +278,6 @@ export function ProductsScreen() {
             <table className="w-full border-collapse">
               <thead>
                 <tr>
-                  <th className="w-10 px-3.5 py-2.5 text-left border-b border-[var(--border)] bg-[var(--surface-2)]">
-                    <input type="checkbox" className="accent-[var(--primary)]" />
-                  </th>
                   {['Product', 'Category', 'Price', 'Total Stock', 'Status', ''].map(h => (
                     <th key={h} className="px-3.5 py-2.5 text-left text-[10px] font-bold uppercase tracking-widest text-subtle border-b border-[var(--border)] bg-[var(--surface-2)] whitespace-nowrap">
                       {h}
@@ -257,9 +288,6 @@ export function ProductsScreen() {
               <tbody>
                 {filteredProducts.map(p => (
                   <tr key={p.id} className="hover:bg-[var(--input-bg)] transition-colors cursor-pointer" onClick={() => openViewPanel(p)}>
-                    <td className="px-3.5 py-3 border-b border-[var(--border)]" onClick={e => e.stopPropagation()}>
-                      <input type="checkbox" className="accent-[var(--primary)]" />
-                    </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
                       <div className="flex items-center gap-2.5">
                         <div className="w-9 h-9 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] flex items-center justify-center text-lg flex-shrink-0 overflow-hidden">
@@ -274,7 +302,7 @@ export function ProductsScreen() {
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
                       <span className="text-xs text-muted">{getProductCategoryName(p) || '-'}</span>
                     </td>
-                    <td className="px-3.5 py-3 border-b border-[var(--border)] font-bold tabular-nums text-[var(--text)]">₦{p.price.toFixed(2)}</td>
+                    <td className="px-3.5 py-3 border-b border-[var(--border)] font-bold tabular-nums text-[var(--text)]">{formatMoney(p.price)}</td>
                     <td className={`px-3.5 py-3 border-b border-[var(--border)] font-bold tabular-nums ${p.stock === 0 ? 'text-[var(--danger)]' : p.stock < (p.lowStockThreshold || 10) ? 'text-[var(--warning)]' : 'text-[var(--text)]'}`}>{p.stock}</td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">{statusBadge(getProductStatus(p), p.stock)}</td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)]" onClick={e => e.stopPropagation()}>
@@ -292,14 +320,13 @@ export function ProductsScreen() {
           )}
         </div>
 
-        <div className="px-4 py-2.5 border-t border-[var(--border)] bg-[var(--surface-2)] flex items-center justify-between">
-          <span className="text-xs text-subtle">Showing {filteredProducts.length} of {products.length} products</span>
-          <div className="flex gap-1">
-            {['Prev', '1', '2', '3', 'Next'].map((p, i) => (
-              <button key={p} className={`h-7 min-w-[28px] px-2 flex items-center justify-center rounded-md text-xs font-semibold transition-all ${i === 1 ? 'bg-[var(--primary)] text-white' : 'bg-[var(--input-bg)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)]'}`}>{p}</button>
-            ))}
-          </div>
-        </div>
+        <Pagination
+          pagination={pagination}
+          showing={filteredProducts.length}
+          noun="products"
+          onPageChange={setPage}
+          isFetching={isFetching}
+        />
       </div>
 
       <AddProductModal

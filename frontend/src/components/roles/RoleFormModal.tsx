@@ -6,6 +6,7 @@ import {
   Role, PermissionKey, PERMISSION_GROUPS, permissionLabel,
 } from '@/lib/api';
 import { useCreateRole, useUpdateRole } from '@/lib/hooks';
+import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
 
 interface RoleFormModalProps {
   isOpen: boolean;
@@ -15,7 +16,7 @@ interface RoleFormModalProps {
 }
 
 const inputCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all";
-const labelCls = "block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5";
+const labelCls = formLabelCls;
 
 /**
  * Badge colour presets. These are tailwind class strings — the same keys baked
@@ -136,6 +137,7 @@ export function RoleFormModal({ isOpen, onClose, role }: RoleFormModalProps) {
       }
     >
       <div className="flex flex-col gap-4">
+        <SectionBar title="Role details" />
         {isSystem && (
           <div className="flex items-start gap-2.5 p-3 bg-[var(--warning-soft)] border border-[var(--border)] rounded-lg">
             <IconShield size={16} className="text-[var(--warning)] mt-0.5 flex-shrink-0" />
@@ -220,8 +222,8 @@ export function RoleFormModal({ isOpen, onClose, role }: RoleFormModalProps) {
         </div>
 
         <div>
-          <div className="flex items-center justify-between mb-2">
-            <label className={labelCls + ' mb-0'}>Permissions</label>
+          <SectionBar title="Permissions" className="mb-2" />
+          <div className="flex items-center justify-end mb-2">
             <div className="flex gap-2">
               <button
                 type="button"
@@ -249,7 +251,7 @@ export function RoleFormModal({ isOpen, onClose, role }: RoleFormModalProps) {
                 className={`px-4 py-3 ${index > 0 ? 'border-t border-[var(--border)]' : ''} ${index % 2 ? 'bg-[var(--surface-2)]' : ''}`}
               >
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-[11px] font-bold uppercase tracking-widest text-subtle">{group.label}</span>
+                  <span className="section-bar-title">{group.label}</span>
                   <button
                     type="button"
                     disabled={isSystem}

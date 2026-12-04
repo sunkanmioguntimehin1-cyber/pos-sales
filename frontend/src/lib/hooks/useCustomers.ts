@@ -7,11 +7,21 @@ export type { Customer, CreateCustomerData } from '@/lib/api/customers';
 
 const CUSTOMERS = ['customers'] as const;
 
-export function useCustomers(filters?: { tier?: string; search?: string }) {
+export function useCustomers(filters?: { tier?: string; search?: string; page?: number; limit?: number }) {
   return useQuery({
     queryKey: ['customers', filters],
     queryFn: () => customersApi.getAll(filters),
     staleTime: 60 * 1000,
+  });
+}
+
+/** Paged variant: same filters, but data is { items, pagination } for pager UI. */
+export function useCustomersPaged(filters?: { tier?: string; search?: string; page?: number; limit?: number }) {
+  return useQuery({
+    queryKey: ['customers', 'paged', filters],
+    queryFn: () => customersApi.getAllPaged(filters),
+    staleTime: 60 * 1000,
+    placeholderData: (previous) => previous,
   });
 }
 

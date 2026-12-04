@@ -1,6 +1,7 @@
 import { Customer } from '../models/customer.model.js';
 import { Order } from '../models/order.model.js';
 import { respondWithError } from '../utils/respondWithError.js';
+import { parsePagination, paginationMeta } from '../utils/pagination.js';
 
 /**
  * Builds a `customerId -> [branchName]` map from the orders each customer has
@@ -39,7 +40,13 @@ async function getBranchesByCustomer(customerIds) {
 export async function getCustomers(req, res) {
   try {
     const { tier, search } = req.query;
-    
+
+    const pagination = parsePagination(req.query);
+    if (pagination.error) {
+      res.status(400).json({ error: pagination.error });
+      return;
+    }
+
     const filter = {};
     
     if (tier && tier !== 'all') {
@@ -54,7 +61,13 @@ export async function getCustomers(req, res) {
       ];
     }
 
-    const customers = await Customer.find(filter).sort({ totalSpent: -1 });
+    const [customers, total] = await Promise.all([
+      Customer.find(filter)
+        .sort({ totalSpent: -1 })
+        .skip(pagination.skip)
+        .limit(pagination.limit),
+      Customer.countDocuments(filter),
+    ]);
     const branchesByCustomer = await getBranchesByCustomer(customers.map((c) => c._id));
 
     const withBranches = customers.map((customer) => ({
@@ -62,7 +75,7 @@ export async function getCustomers(req, res) {
       branches: branchesByCustomer.get(String(customer._id)) || [],
     }));
 
-    res.json({ customers: withBranches });
+    res.json({ customers: withBranches, pagination: paginationMeta(pagination, total) });
   } catch (error) {
     respondWithError(res, error, { context: 'Get customers error', message: 'Failed to get customers' });
   }
@@ -122,7 +135,24 @@ export async function createCustomer(req, res) {
 export async function updateCustomer(req, res) {
   try {
     const { customerId } = req.params;
-    const updates = { ...req.body };
+
+    // Allowlist rather than spreading req.body (same pattern as products and
+    // branches): `tier`, `totalSpent`, `visitCount` and `lastVisit` are
+    // earned through orders, not settable by whoever edits the record, and
+    // immutable fields (_id, createdAt) stay immutable.
+    const MUTABLE_FIELDS = [
+      'name', 'email', 'phone', 'address', 'notes',
+      'weddingAnniversary', 'proposalAnniversary',
+    ];
+    const updates = {};
+    for (const field of MUTABLE_FIELDS) {
+      if (req.body[field] !== undefined) updates[field] = req.body[field];
+    }
+
+    if (Object.keys(updates).length === 0) {
+      res.status(400).json({ error: 'No updatable fields provided' });
+      return;
+    }
 
     if (updates.email !== undefined) {
       if (!String(updates.email).trim()) {
@@ -137,8 +167,8 @@ export async function updateCustomer(req, res) {
 
     const customer = await Customer.findByIdAndUpdate(
       { _id: customerId },
-      updates,
-      { new: true }
+      { $set: updates },
+      { new: true, runValidators: true }
     );
 
     if (!customer) {

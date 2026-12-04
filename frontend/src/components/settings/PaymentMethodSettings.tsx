@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { IconCheck } from '@/components/ui/Icons';
 import { useStore, useUpdateStore } from '@/lib/hooks';
 import type { PaymentMethodConfig } from '@/lib/api/store';
+import { SectionBar } from '@/components/shared/SectionBar';
 
 const DEFAULT_METHODS: PaymentMethodConfig = {
   cash: true,
@@ -122,6 +123,7 @@ export function PaymentMethodSettings() {
         <h3 className="text-[15px] font-bold text-[var(--text)]">Payment Methods</h3>
         <p className="text-[12px] text-subtle mt-0.5">Configure which payment methods are available at POS</p>
       </div>
+      <SectionBar title="Methods available at the till" />
 
       <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden">
         {/* Cash */}

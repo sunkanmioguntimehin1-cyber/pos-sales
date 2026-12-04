@@ -1,17 +1,20 @@
 # POS Backend
 
-Express + Mongoose REST API for the point-of-sale app.
+Express + Mongoose REST API for the point-of-sale app: **one shop, multiple
+branches** (a head office plus branch locations, each with its own stock).
+There is no multi-tenancy — one deployment and one database serve one
+business, and staff roles/permissions control access inside it.
 
 > This document describes the routes that **actually exist** in
-> `src/routes/`. There are no `/api/admin/*`, superadmin, or multi-tenant
-> endpoints — see [Not implemented](#not-implemented).
+> `src/routes/`. See [Not implemented](#not-implemented) for what does not.
 
 ## Requirements
 
 - Node.js 18+ (developed on 22.x)
-- A MongoDB Atlas connection string. For offline development only, a running
-  server with no `MONGODB_URI` will start a throwaway in-memory MongoDB instead
-  (see [Database](#database)).
+- A MongoDB Atlas connection string. For local development only, an
+  explicitly requested throwaway in-memory MongoDB is available via
+  `USE_MEMORY_DB=true` (see [Database](#database)). Without a configured
+  database the server refuses to start.
 
 ## Setup
 
@@ -26,8 +29,8 @@ cp .env.example .env
 | Variable          | Default             | Notes                                                                    |
 | ----------------- | ------------------- | ------------------------------------------------------------------------ |
 | `PORT`            | `5000`              | Local dev uses `5001` because macOS AirPlay Receiver holds `5000`.        |
-| `MONGODB_URI`     | _empty_             | Atlas connection string. If set, the server **refuses to start** on failure. |
-| `USE_MEMORY_DB`   | `false`             | Set `true` to force the in-memory database.                               |
+| `MONGODB_URI`     | _empty_             | Atlas connection string. **Required** unless `USE_MEMORY_DB=true`; if set but unreachable, the server refuses to start. |
+| `USE_MEMORY_DB`   | `false`             | Set `true` to explicitly use the throwaway in-memory database (local dev only). |
 | `FRONTEND_URL`    | _empty_             | Comma-separated list of allowed CORS origins.                             |
 | `JWT_SECRET`      | _empty_             | **Required for a real deployment.**                                      |
 | `ADMIN_EMAIL`     | `admin@example.com` | Email of the seeded admin. The seed is keyed on this, not on role.       |
@@ -38,8 +41,8 @@ cp .env.example .env
 ## Running
 
 ```bash
-npm run dev          # nodemon
-npm run dev:memory   # forces the in-memory MongoDB (MONGODB_URI=)
+npm run dev          # nodemon, against MONGODB_URI
+npm run dev:memory   # USE_MEMORY_DB=true: throwaway in-memory MongoDB
 npm start            # production
 ```
 
@@ -70,14 +73,10 @@ The seed is keyed on the **email**, not on `role: 'admin'`, and it only ever
 So `.env` is authoritative for a *fresh* database only. Once the account
 exists, treat it as a normal staff record managed through `/api/staff`.
 
-To re-run the seed from scratch, delete the staff record first:
-
-```bash
-TOKEN=$(curl -s -X POST localhost:5001/api/auth/login -H 'Content-Type: application/json' \
-  -d '{"email":"admin@example.com","password":"<current password>"}' | jq -r .token)
-curl -s localhost:5001/api/staff -H "Authorization: Bearer $TOKEN"   # find the id
-curl -s -X DELETE localhost:5001/api/staff/<id> -H "Authorization: Bearer $TOKEN"
-```
+To re-run the seed from scratch, delete the staff record directly in the
+database first. The API deliberately will not do it for you: you cannot
+delete your own account, and the last active user holding `roles:manage`
+cannot be deleted, deactivated or demoted through the API at all.
 
 ## Database
 
@@ -86,8 +85,10 @@ This project uses **MongoDB Atlas**. Set `MONGODB_URI` in `.env` and it is used.
 `src/config/db.js` picks the database in this order:
 
 1. `USE_MEMORY_DB=true` → start an ephemeral `mongodb-memory-server`, ignoring
-   `MONGODB_URI`.
-2. `MONGODB_URI` empty → start an ephemeral `mongodb-memory-server`.
+   `MONGODB_URI`. This is the *only* way to get the in-memory database.
+2. `MONGODB_URI` empty → **refuse to start** (exit 1 with an explanation).
+   A deployment that lost its `.env` must fail loudly, not boot onto a
+   throwaway database and lose a day of sales on restart.
 3. Otherwise → connect to `MONGODB_URI`. **If that fails the process exits with a
    non-zero status** and prints the driver error. It never falls back to the
    in-memory server, so you can't accidentally write to a throwaway database
@@ -98,8 +99,51 @@ IP is missing from the Atlas **Network Access** allowlist, or the password in
 the URI is wrong.
 
 The in-memory database is **wiped on every restart**, which includes product,
-category, staff, customer, order and branch data. It exists for offline
-development only — use `USE_MEMORY_DB=true` and expect to lose your data.
+category, staff, customer, order and branch data. It exists for local
+development only — use `npm run dev:memory` and expect to lose your data.
+
+## Backups
+
+There is no backup code in this repo; backups are an operations task against
+the real (Atlas) database. The in-memory dev database cannot be backed up —
+it is gone when the process exits.
+
+Recommended approach, in order of preference:
+
+1. **Atlas automated backups.** If your cluster tier supports them, enable
+   Cloud Backups in the Atlas console (cluster → Backup) and set a retention
+   policy that covers at least a few weeks. Check the Backup tab for your
+   tier — free/shared tiers may not include automated backups, in which case
+   use option 2.
+2. **Scheduled `mongodump`.** From a machine with the MongoDB Database Tools
+   installed and network access to the cluster, dump on a schedule (daily is
+   a sane floor for a shop) and keep the archives somewhere other than the
+   machine that produced them:
+
+   ```bash
+   # Example: daily dump at 02:15, one archive per day, kept 30 days.
+   # MONGODB_URI comes from the environment / a secrets store — do not
+   # hard-code credentials into the crontab.
+   15 2 * * *  mongodump --uri "$MONGODB_URI" --gzip \
+                 --archive="/backups/pos-$(date +\%F).archive.gz" \
+               && find /backups -name 'pos-*.archive.gz' -mtime +30 -delete
+   ```
+
+   Encrypt archives at rest and copy them offsite (object storage, another
+   machine); a backup on the same disk as the thing it protects is not a
+   backup.
+
+**Restore** with `mongorestore` against the target cluster, e.g.:
+
+```bash
+mongorestore --uri "$MONGODB_URI" --gzip --archive=/backups/pos-2026-12-04.archive.gz
+```
+
+Add `--drop` only when you deliberately want each collection replaced by the
+archive's copy — it deletes the current data first. Restore into a scratch
+database/cluster first whenever you can, verify the data looks right
+(products, orders, staff, stock), and only then point the app at it. Test a
+restore before you need one; an untested backup is a hope, not a backup.
 
 ## API conventions
 
@@ -113,7 +157,19 @@ development only — use `USE_MEMORY_DB=true` and expect to lose your data.
   Mongoose `ValidationError`/`CastError` to 400, duplicate keys to 409, and
   oversized bodies to 413.
 - Request bodies are limited to 6 MB.
-- Only `/api/auth/login` and `/api/health` are public.
+- Only `/api/auth/login` and `/api/health` are public. Everything else needs
+  a bearer token, and most routes additionally require a named permission
+  from the caller's role (permissions ride in the JWT; see
+  `src/constants/permissions.js` for the catalogue).
+- List endpoints for products, customers, staff and orders accept
+  `?page=&limit=` (page ≥ 1, limit 1–1000, defaults page 1 / limit 100;
+  invalid values are a 400) and answer with the usual array key plus
+  `pagination: { page, limit, total, pages }`.
+- Quantities everywhere (order lines, transfer lines, stock adjustments)
+  must be whole units; fractional, negative or zero-where-inappropriate
+  quantities are a 400. Numeric strings are coerced.
+- Every stock write writes a movement-log entry (`GET /api/products/movements`)
+  or does not happen.
 
 ## Endpoints
 
@@ -134,95 +190,152 @@ development only — use `USE_MEMORY_DB=true` and expect to lose your data.
 
 | Method | Path | Description |
 | ------ | ---- | ----------- |
-| GET    | `/`   | Single store document, auto-created if missing. |
-| PUT    | `/`   | Updates `name`, `description`, `logo`, and `settings` (`primaryColor`, `accentColor`, `theme`, `paymentMethods`). Fields are merged individually. |
+| GET    | `/`   | Single store document, auto-created if missing. Any signed-in user. |
+| PUT    | `/`   | `settings:manage` only — including POS terminal changes, which live in `settings.paymentMethods.pos.terminals`. Updates `name`, `description`, `logo`, and `settings` (`primaryColor`, `accentColor`, `theme`, `tax`, `discount`, `paymentMethods`). Fields are merged individually. |
 
 ### Staff — `/api/staff`
 
 | Method | Path              | Description |
 | ------ | ----------------- | ----------- |
-| GET    | `/`               | Filters: `role`, `status`, `search`. |
-| POST   | `/`               | `name`, `role` required; `email`, `phone`, `password`, `pin`, `status` optional. Password/PIN are bcrypt-hashed. |
-| POST   | `/verify-pin`     | `{ staffId, pin }` → `{ success, staff }` |
-| GET    | `/:staffId`       | Single staff member (password/PIN hashes stripped). |
-| PUT    | `/:staffId`       | Partial update; send `password`/`pin` to change credentials. |
-| DELETE | `/:staffId`       | |
+| GET    | `/`               | `staff:view` **or** `pos`. Filters: `role`, `status`, `search`, `branchId`, `page`, `limit`. Callers holding only `pos` (the POS attribution picker; cashiers have no `staff:view`) get name/role/`hasPin` with email/phone stripped. |
+| POST   | `/`               | `staff:manage`. `name`, `role` required; `email`, `phone`, `password`, `pin`, `status`, `branchId` optional. Password/PIN are bcrypt-hashed. The assigned role's permissions must be a subset of the caller's (role ceiling). |
+| POST   | `/verify-pin`     | `pos`. `{ staffId, pin }` → `{ success, staff }` |
+| PUT    | `/me/pin`, `/me/password` | Self-service credential changes for any signed-in user. |
+| GET    | `/:staffId`       | `staff:view`. Single staff member (password/PIN hashes stripped). |
+| PUT    | `/:staffId`       | `staff:manage`. Partial update; send `password`/`pin` to change credentials. Cannot edit a user whose role outranks yours, assign a role above your own permissions, deactivate yourself, or deactivate/demote the last active `roles:manage` holder. |
+| DELETE | `/:staffId`       | `staff:manage`. Same ceiling/self/last-admin guards as update. |
 
 ### Products & categories — `/api/products`
 
 | Method | Path                     | Description |
 | ------ | ------------------------ | ----------- |
-| GET    | `/categories`            | |
-| POST   | `/categories`            | `name` required. |
-| PUT    | `/categories/:categoryId`| |
-| DELETE | `/categories/:categoryId`| |
-| GET    | `/`                      | Filters: `category` (**an id**), `search`, `isActive`. |
-| POST   | `/`                      | `name`, `price` required. |
-| GET    | `/:productId`            | Single product, `categoryId` populated. |
-| PUT    | `/:productId`            | Partial update. |
-| DELETE | `/:productId`            | |
-| POST   | `/:productId/stock`      | `{ adjustment, type: 'set' \| 'adjust' }` — `set` treats `adjustment` as the absolute new count, `adjust` adds it (negative to remove). |
+| GET    | `/categories`            | `products:view`. |
+| POST   | `/categories`            | `products:manage`. `name` required. |
+| PUT    | `/categories/:categoryId`| `products:manage`. Allowlisted fields (`name`, `description`, `color`), validated. |
+| DELETE | `/categories/:categoryId`| `products:manage`. |
+| GET    | `/`                      | `products:view`. Filters: `category` (**an id**), `search`, `isActive`, `branchId` (re-scopes `stock` to that location), `page`, `limit`. The base64 `image` is **never** in the list (detail keeps it); `costPrice`/`overheadCost`/`operatingCost` only with `products:cost`. |
+| POST   | `/`                      | `products:manage`. `name`, `price` required; opening `stock` is booked into the head office and logged. Setting cost fields needs `products:cost`. |
+| GET    | `/export/inventory`      | `stock:manage`. XLSX export for `?branchId=` (bulk extraction, so not `stock:view`). |
+| GET    | `/movements`             | `stock:view`. The movement log: every recorded stock change, newest first. |
+| GET    | `/:productId`            | `products:view`. Single product incl. `image`, `categoryId` populated; cost fields only with `products:cost`. |
+| PUT    | `/:productId`            | `products:manage`. Partial update (allowlisted, validated). A `stock` value sets the head-office quantity and is movement-logged. |
+| DELETE | `/:productId`            | `products:manage`. Hard delete; remaining units are movement-logged per location first. |
+| GET    | `/:productId/stock`      | `stock:view`. Per-location stock breakdown. |
+| POST   | `/:productId/stock`      | `stock:manage`. `{ adjustment, type: 'set' \| 'adjust', branchId? }` — `set` treats `adjustment` as the absolute new count, `adjust` adds it (negative to remove). Integer quantities only; a named branch must exist. |
+| PUT    | `/:productId/stock/:branchId` | `stock:manage`. Set that location's minimum/target level. |
 
-`/categories` is registered before `/:productId` so it is not shadowed by the
-dynamic route.
+`/categories`, `/export/inventory` and `/movements` are registered before
+`/:productId` so they are not shadowed by the dynamic route.
 
 ### Orders — `/api/orders`
 
 | Method | Path                | Description |
 | ------ | ------------------- | ----------- |
-| GET    | `/`                 | Filters: `status`, `startDate`, `endDate` (ISO dates). |
-| POST   | `/`                 | See below. |
-| GET    | `/:orderId`         | Single order with `customerId`, `staffId`, `branchId` populated. |
-| PUT    | `/:orderId/status`  | `{ status }` — one of `pending`, `completed`, `cancelled`, `refunded`. |
+| GET    | `/`                 | `orders:view`. Filters: `status`, `branchId`, `customerId`, `startDate`, `endDate` (ISO dates), `page`, `limit`. |
+| POST   | `/`                 | `pos`. See below. |
+| GET    | `/:orderId`         | `orders:view`. Single order with `customerId`, `staffId`, `branchId` populated. |
+| PUT    | `/:orderId/status`  | `orders:manage`. `{ status }` — see the status machine below. |
 
 `POST /api/orders`:
 
-- `items[]` requires `productId`, `productName`, `quantity`, `unitPrice`, `totalPrice`.
+- `items[]` requires `productId`, `productName`, `quantity` (positive
+  integer), `unitPrice`, `totalPrice`.
 - `subtotal`, `tax`, `total` are required; `tax` defaults to `0`.
-- `staffId` is **required**. It falls back to the authenticated user's id when
-  omitted, so the POS screen can attribute a sale to the cashier who rang it up.
-- `customerId` and `branchId` are optional.
+- `staffId` falls back to the authenticated user's id when omitted, so the
+  POS screen can attribute a sale to the cashier who rang it up.
+- `customerId` and `branchId` are optional; stock is drawn from `branchId`
+  (default head office).
+- A `discount`/`discountRate` above zero, or tax waived/reduced below what
+  the store settings produce for the taxable lines (the till sends `tax: 0`
+  when tax is switched off; fallback rate 8.25%), requires the signed-in
+  user to hold `pos:discount` — otherwise 403 and nothing is written. PIN
+  attribution does not confer this; it is checked against the caller's token.
 - `status` is not accepted on create; it defaults to `completed`. Use
   `PUT /:orderId/status` to change it.
-- Every referenced product is loaded and its stock validated **before** anything
-  is written. Stock is only decremented once all items pass.
-- On success the customer's `totalSpent`, `visitCount` and `lastVisit` are updated.
+- Every referenced product is loaded and its per-location stock validated
+  **before** anything is written. Decrements are conditional atomic updates
+  (no oversell); any failure after the first decrement — customer update,
+  order save — compensates by crediting stock back and reversing the
+  customer credit. (No MongoDB transaction: the standalone in-memory dev
+  database has no replica set.)
+- On success the customer's `totalSpent`, `visitCount` and `lastVisit` are
+  updated, and the sale is written to the movement log. If that log write
+  fails after a verified retry, the sale stands and the 201 response carries
+  a `warnings` array instead of failing silently.
 - Order numbers are `ORD-YYYYMMDD-XXXXXX`; a duplicate key collision retries
   with a fresh number.
+
+Order status machine (`PUT /:orderId/status`):
+
+- Allowed: `pending → completed`, `pending → cancelled`,
+  `completed → refunded`, `completed → cancelled`. `cancelled`/`refunded`
+  are terminal, and re-applying the current status is a 409 — a double
+  refund/cancel is rejected, never double-restocked. The transition is
+  claimed with a conditional atomic update, so of two concurrent calls only
+  one wins and restocks.
+- Stock is deducted and the customer credited at creation, so `pending`
+  already holds the goods off the shelf: cancelling restocks and reverses
+  the customer totals, and `pending → refunded` is rejected in favour of
+  cancelling. Refund/cancel restock the location each line was drawn from
+  and log the return; if any line cannot be restored, the response is a 500
+  naming the failed lines for manual reconciliation.
 
 ### Branches — `/api/branches`
 
 | Method | Path          | Description |
 | ------ | ------------- | ----------- |
-| GET    | `/`           | |
-| POST   | `/`           | `name` required; `address`, `phone`, `status` (`active`/`inactive`), `isDefault`. |
-| GET    | `/:branchId`  | |
-| PUT    | `/:branchId`  | Partial update. |
-| DELETE | `/:branchId`  | |
+| GET    | `/`           | `branches:view`. Head office first; never empty. |
+| POST   | `/`           | `branches:manage`. `name` required; `address`, `phone`, `manager`, `status` (`active`/`inactive`) optional. Always creates an ordinary branch. |
+| GET    | `/:branchId`  | `branches:view`. |
+| PUT    | `/:branchId`  | `branches:manage`. Partial update (allowlisted, validated). A branch's `type` cannot change, and the head office cannot be deactivated. |
+| DELETE | `/:branchId`  | `branches:manage`. Refused for the head office, and while the branch still holds stock rows or assigned staff. |
 
-`isDefault` (which branch a sale belongs to) and `status` (active/inactive) are
-independent fields. The controller clears `isDefault` from other branches when
-one is set as default.
+Exactly one branch is the head office (`type: 'head_office'`, provisioned on
+boot); new stock is booked into it and moves to branches via transfers.
 
 ### Customers — `/api/customers`
 
 | Method | Path            | Description |
 | ------ | --------------- | ----------- |
-| GET    | `/`             | Filters: `tier` (`bronze`/`silver`/`gold`/`platinum`), `search`. |
-| POST   | `/`             | `name` required. `tier` is server-assigned (`bronze`) — it cannot be set on create. |
-| GET    | `/:customerId`  | |
-| PUT    | `/:customerId`  | Partial update. |
-| DELETE | `/:customerId`  | |
+| GET    | `/`             | `customers:view`. Filters: `tier` (`bronze`/`silver`/`gold`/`platinum`), `search`, `page`, `limit`. |
+| POST   | `/`             | `customers:manage`. `name` and `email` required. `tier` is server-assigned (`bronze`) — it cannot be set on create. |
+| GET    | `/:customerId`  | `customers:view`. |
+| PUT    | `/:customerId`  | `customers:manage`. Partial update, allowlisted and validated: `tier`, `totalSpent`, `visitCount` and `lastVisit` are earned through orders and cannot be set here. |
+| DELETE | `/:customerId`  | `customers:manage`. |
+
+### Transfers — `/api/transfers`
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| GET    | `/`  | `stock:view`. Filters: `branchId`, `startDate`, `endDate`, `limit`. |
+| POST   | `/`  | `stock:transfer`. `{ fromBranchId, toBranchId, items[] }` with positive-integer quantities (numeric strings coerced before duplicate lines are summed). Moves immediately, all-or-nothing with compensating reversal on failure, and writes both movement-log rows. |
+| GET    | `/:transferId` | `stock:view`. |
+
+### Roles — `/api/roles`
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| GET    | `/`, `/:roleId` | `staff:view`. Role list/detail with member counts. |
+| POST   | `/`  | `roles:manage`. The new role's permissions must be a subset of the caller's. |
+| PUT    | `/:roleId` | `roles:manage`. System roles' identity/permissions/location binding are locked. Granting permissions above your own, or stripping `roles:manage` from the last holders, is refused. |
+| DELETE | `/:roleId` | `roles:manage`. System roles and roles still assigned to staff cannot be deleted. |
+
+Seeded roles: Super Admin and System Admin (system roles, every permission),
+Admin (everything except `roles:manage`), Mid Admin, Manager (including
+`pos:discount`), and Cashier (`pos` without `pos:discount` or `staff:view`).
+On boot, an editable default role still holding its exact old default
+permission set is brought up to the current defaults; a customised role is
+left alone.
 
 ## Not implemented
 
-These are referenced elsewhere in the project but have no route, controller or
-model behind them. Do not expect them to work:
+Do not expect these to work; they have no route, controller or model behind
+them, or are deliberately out of scope for a single shop:
 
-- Superadmin / platform-admin endpoints
-- Multi-tenancy (no `storeId` scoping on any model — a single store per database)
-- Per-branch inventory (products have one `stock` number, not a per-branch split)
-- Product image upload (products have an `image` URL field, no storage backend)
+- Multi-tenancy / SaaS billing (one shop, multiple branches, per deployment)
+- Product image storage backend (images are inline base64 on the product;
+  the list endpoint excludes them, the detail endpoint returns them)
 - Email delivery (receipt "send" is frontend-only)
-- Order refunds/returns beyond setting `status` to `refunded`
-- Sales reports (the Reports screen is computed client-side from the orders list)
+- Server-side sales reports (the Reports screen is computed client-side from
+  the orders list — page through it with `?page=&limit=`)
+- Offline mode

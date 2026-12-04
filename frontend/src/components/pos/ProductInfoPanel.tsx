@@ -1,5 +1,6 @@
 'use client';
 import { IconStore, IconPackage } from '@/components/ui/Icons';
+import { SectionBar } from '@/components/shared/SectionBar';
 import { SidePanel } from '@/components/ui/SidePanel';
 import { Product } from './types';
 import { getProductCategoryName, useProductStock } from '@/lib/hooks';
@@ -70,7 +71,7 @@ export function ProductInfoPanel({ isOpen, onClose, product, onAddToCart }: Prod
         </div>
 
         <div>
-          <div className="text-[10px] font-bold uppercase tracking-widest text-subtle mb-3">Attributes</div>
+          <SectionBar title="Attributes" className="mb-3" />
           <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
             <div className="grid grid-cols-2 gap-3">
               <div className="flex items-center gap-2">

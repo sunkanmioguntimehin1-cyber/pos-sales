@@ -3,6 +3,7 @@ import { Stock } from '../models/stock.model.js';
 import { Product } from '../models/product.model.js';
 import { Branch } from '../models/branch.model.js';
 import { Staff } from '../models/staff.model.js';
+import { recordMovements } from './stockLog.service.js';
 
 /**
  * Thrown when a decrement would take a location below zero. Distinct from a
@@ -119,7 +120,13 @@ export async function syncProductStockTotal(productId) {
 
 /** Sets the absolute quantity held at one location. */
 export async function setLocationStock(productId, branchId, quantity, { minQuantity } = {}) {
-  const safeQuantity = Math.max(0, Number(quantity) || 0);
+  // Units are whole things. Callers validate user input and answer 400; this
+  // guard is the last line so no internal path can write a fractional or
+  // negative shelf quantity either.
+  if (!Number.isInteger(Number(quantity)) || Number(quantity) < 0) {
+    throw new Error(`Stock quantity must be a non-negative integer, got ${quantity}`);
+  }
+  const safeQuantity = Number(quantity);
 
   const set = { quantity: safeQuantity };
   const setOnInsert = {};
@@ -157,7 +164,10 @@ async function defaultTarget(productId) {
  * two concurrent sales each see enough stock and both succeed; this cannot.
  */
 export async function adjustLocationStock(productId, branchId, delta, { allowNegative = false } = {}) {
-  const change = Number(delta) || 0;
+  if (!Number.isInteger(Number(delta))) {
+    throw new Error(`Stock adjustment must be a whole number of units, got ${delta}`);
+  }
+  const change = Number(delta);
   if (change === 0) return getLocationStock(productId, branchId);
 
   const filter = { productId: toObjectId(productId), branchId: toObjectId(branchId) };
@@ -225,9 +235,11 @@ export async function adjustLocationStock(productId, branchId, delta, { allowNeg
  * real transaction.
  */
 export async function transferStock({ productId, fromBranchId, toBranchId, quantity }) {
-  const amount = Math.abs(Number(quantity) || 0);
-  if (amount === 0) {
-    throw new Error('Transfer quantity must be greater than zero');
+  // No Math.abs: a negative quantity is a caller bug to surface, not a
+  // direction to silently flip.
+  const amount = Number(quantity);
+  if (!Number.isInteger(amount) || amount <= 0) {
+    throw new Error('Transfer quantity must be a positive integer');
   }
 
   await adjustLocationStock(productId, fromBranchId, -amount);
@@ -252,6 +264,16 @@ export async function backfillHeadOfficeStock() {
   const products = await Product.find({}, { _id: 1, stock: 1, lowStockThreshold: 1 }).lean();
   if (products.length === 0) return 0;
 
+  // Work out which rows this boot will actually insert, so the movement log
+  // only records stock that genuinely appeared at the head office now — a
+  // restart that inserts nothing must log nothing.
+  const existingRows = await Stock.find(
+    { branchId: headOffice._id },
+    { productId: 1 }
+  ).lean();
+  const alreadyStocked = new Set(existingRows.map((row) => String(row.productId)));
+  const inserted = products.filter((product) => !alreadyStocked.has(String(product._id)));
+
   const result = await Stock.bulkWrite(
     products.map((product) => ({
       updateOne: {
@@ -267,6 +289,37 @@ export async function backfillHeadOfficeStock() {
     })),
     { ordered: false }
   );
+
+  // Backfilled units are a stock write like any other, so they enter the
+  // Movement Log. If the log write fails, remove the rows just inserted and
+  // fail the boot: unlogged stock that the next restart would treat as
+  // pre-existing (and never log) is worse than a loud, retryable failure.
+  const logEntries = inserted
+    .filter((product) => (product.stock || 0) > 0)
+    .map((product) => ({
+      productId: product._id,
+      branchId: headOffice._id,
+      type: 'receive',
+      quantity: product.stock,
+      source: 'adjust',
+      sourceId: product._id,
+      ref: 'Head office backfill',
+      note: 'Opening stock backfilled at head office',
+    }));
+
+  if (logEntries.length > 0) {
+    try {
+      await recordMovements(logEntries);
+    } catch (error) {
+      await Stock.deleteMany({
+        branchId: headOffice._id,
+        productId: { $in: inserted.map((product) => product._id) },
+      });
+      throw new Error(
+        `Head office stock backfill rolled back: movement log write failed (${error.message})`
+      );
+    }
+  }
 
   return result.upsertedCount ?? 0;
 }

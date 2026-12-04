@@ -7,7 +7,9 @@ import { EditStaffModal } from './EditStaffModal';
 import { ViewStaffPanel } from './ViewStaffPanel';
 import { DeleteStaffModal } from './DeleteStaffModal';
 import { SkeletonTable } from '@/components/ui/Skeleton';
-import { useStaff, useCreateStaff, useUpdateStaff, useDeleteStaff, useRoles, Staff } from '@/lib/hooks';
+import { useStaffPaged, useCreateStaff, useUpdateStaff, useDeleteStaff, useRoles, Staff } from '@/lib/hooks';
+import { SectionBar } from '@/components/shared/SectionBar';
+import { Pagination } from '@/components/shared/Pagination';
 import { useCan } from '@/lib/auth/can';
 
 const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
@@ -34,6 +36,8 @@ function roleBadge(member: Staff) {
   };
 }
 
+const EMPTY_STAFF: Staff[] = [];
+
 export function StaffScreen() {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('All');
@@ -47,11 +51,16 @@ export function StaffScreen() {
   const { has } = useCan();
   const canManage = has('staff:manage');
 
-  const { data: staff = [], isLoading } = useStaff({
+  const [page, setPage] = useState(1);
+  const { data: paged, isLoading, isFetching } = useStaffPaged({
     role: roleFilter !== 'All' ? roleFilter : undefined,
     status: statusFilter !== 'All' ? statusFilter : undefined,
     search: search || undefined,
+    page,
+    limit: 25,
   });
+  const staff = paged?.items ?? EMPTY_STAFF;
+  const pagination = paged?.pagination ?? { page, limit: 25, total: staff.length, pages: 1 };
   const { data: roles = [] } = useRoles();
 
   const createStaff = useCreateStaff();
@@ -113,17 +122,18 @@ export function StaffScreen() {
 
   return (
     <div className="flex flex-col gap-4">
+      <SectionBar title="Staff members" />
       <div className="grid grid-cols-4 gap-3">
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Total Staff</div>
-          <div className="text-[26px] font-extrabold text-[var(--primary)]">{isLoading ? '...' : staff.length}</div>
+          <div className="text-[26px] font-extrabold text-[var(--primary)]">{isLoading ? '...' : pagination.total}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
-          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Active</div>
+          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Active (this page)</div>
           <div className="text-[26px] font-extrabold text-[var(--success)]">{isLoading ? '...' : activeCount}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
-          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Inactive</div>
+          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Inactive (this page)</div>
           <div className="text-[26px] font-extrabold text-muted">{isLoading ? '...' : inactiveCount}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
@@ -142,16 +152,16 @@ export function StaffScreen() {
               className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all"
               placeholder="Search staff..."
               value={search}
-              onChange={e => setSearch(e.target.value)}
+              onChange={e => { setSearch(e.target.value); setPage(1); }}
             />
           </div>
-          <select className={selectCls} value={roleFilter} onChange={e => setRoleFilter(e.target.value)}>
+          <select className={selectCls} value={roleFilter} onChange={e => { setRoleFilter(e.target.value); setPage(1); }}>
             <option value="All">All Roles</option>
             {roles.map(role => (
               <option key={role.id} value={role.key}>{role.name}</option>
             ))}
           </select>
-          <select className={selectCls} value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+          <select className={selectCls} value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setPage(1); }}>
             <option value="All">All Status</option>
             <option value="active">Active</option>
             <option value="inactive">Inactive</option>
@@ -260,11 +270,13 @@ export function StaffScreen() {
           )}
         </div>
 
-        <div className="px-4 py-2.5 border-t border-[var(--border)] bg-[var(--surface-2)]">
-          <span className="text-xs text-subtle">
-            Showing {filteredStaff.length} of {staff.length} staff members
-          </span>
-        </div>
+        <Pagination
+          pagination={pagination}
+          showing={filteredStaff.length}
+          noun="staff members"
+          onPageChange={setPage}
+          isFetching={isFetching}
+        />
       </div>
 
       <AddStaffModal

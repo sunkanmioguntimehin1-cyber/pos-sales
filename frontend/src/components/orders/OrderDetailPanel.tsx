@@ -1,7 +1,11 @@
 'use client';
 import { SidePanel } from '@/components/ui/SidePanel';
 import { formatMoney } from '@/lib/utils/currency';
-import { Order, getOrderCustomerName, getOrderStaffName, getOrderBranchName } from '@/lib/hooks';
+import { Order, getOrderCustomerName, getOrderStaffName, getOrderBranchName, useStore } from '@/lib/hooks';
+import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
+import { IconPrinter } from '@/components/ui/Icons';
+import { printReceipt } from '@/lib/utils/printReceipt';
+import toast from 'react-hot-toast';
 
 const STATUS_BADGE_CLASS: Record<Order['status'], string> = {
   completed: 'badge-success',
@@ -15,7 +19,7 @@ const currency = (value: number) => formatMoney(value);
 function Field({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div>
-      <div className="text-[10px] font-bold uppercase tracking-widest text-subtle">{label}</div>
+      <div className={formLabelCls}>{label}</div>
       <div className="mt-0.5 text-[13px] font-medium">{value}</div>
     </div>
   );
@@ -27,9 +31,9 @@ function Collapsible({ title, children, defaultOpen = false }: { title: string; 
       className="card overflow-hidden [&_summary::-webkit-details-marker]:hidden"
       open={defaultOpen}
     >
-      <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-[13px] font-semibold transition-colors hover:bg-[var(--card-hover)]">
-        {title}
-        <span className="text-subtle">⌄</span>
+      <summary className="section-bar cursor-pointer list-none rounded-none border-0">
+        <span className="section-bar-title">{title}</span>
+        <span className="section-bar-chevron">⌄</span>
       </summary>
       <div className="border-t px-4 py-3.5" style={{ borderColor: 'var(--border)' }}>
         {children}
@@ -45,7 +49,30 @@ interface OrderDetailPanelProps {
 }
 
 export function OrderDetailPanel({ isOpen, onClose, order }: OrderDetailPanelProps) {
+  const { data: store } = useStore();
   if (!order) return null;
+
+  const handlePrint = () => {
+    const opened = printReceipt({
+      storeName: store?.name,
+      orderNumber: order.orderNumber,
+      customerName: getOrderCustomerName(order),
+      staffName: getOrderStaffName(order),
+      paymentMethod: order.paymentMethod,
+      lines: order.items.map((item) => ({
+        name: item.productName,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        totalPrice: item.totalPrice,
+      })),
+      subtotal: order.subtotal,
+      tax: order.tax,
+      discount: order.discount ?? 0,
+      discountRate: order.discountRate ?? 0,
+      total: order.total,
+    });
+    if (!opened) toast.error('Pop-up blocked — allow pop-ups to print the receipt');
+  };
 
   const paid = order.status === 'completed' ? order.total : 0;
   const balanceDue = order.status === 'pending' ? order.total : 0;
@@ -57,12 +84,18 @@ export function OrderDetailPanel({ isOpen, onClose, order }: OrderDetailPanelPro
       title={`Order #${order.orderNumber}`}
       width="560px"
       footer={
-        <button onClick={onClose} className="btn btn-secondary">
-          Close
-        </button>
+        <>
+          <button onClick={onClose} className="btn btn-secondary">
+            Close
+          </button>
+          <button onClick={handlePrint} className="btn btn-primary flex items-center gap-2">
+            <IconPrinter size={14} /> Print Receipt
+          </button>
+        </>
       }
     >
       <div className="flex flex-col gap-4">
+        <SectionBar title="Order summary" />
         {/* Header fields */}
         <div className="card p-4">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -87,9 +120,7 @@ export function OrderDetailPanel({ isOpen, onClose, order }: OrderDetailPanelPro
 
         {/* Line items */}
         <div className="card overflow-hidden">
-          <div className="border-b px-4 py-3" style={{ borderColor: 'var(--border)' }}>
-            <h3 className="text-[13px] font-semibold">Items</h3>
-          </div>
+          <SectionBar title="Items" className="rounded-none" />
           <div className="scroll-area overflow-x-auto">
             <table className="table">
               <thead>
@@ -115,7 +146,9 @@ export function OrderDetailPanel({ isOpen, onClose, order }: OrderDetailPanelPro
         </div>
 
         {/* Totals, journal style */}
-        <div className="card p-4">
+        <div className="card overflow-hidden">
+          <SectionBar title="Totals" className="rounded-none" />
+          <div className="p-4">
           <div className="ml-auto flex w-full max-w-[280px] flex-col gap-1.5">
             <div className="flex justify-between text-[13px] text-muted">
               <span>Subtotal</span>
@@ -125,6 +158,12 @@ export function OrderDetailPanel({ isOpen, onClose, order }: OrderDetailPanelPro
               <span>Tax</span>
               <span className="tabular-nums">{currency(order.tax)}</span>
             </div>
+            {!!order.discount && order.discount > 0 && (
+              <div className="flex justify-between text-[13px] text-[var(--warning)]">
+                <span>Discount{order.discountRate ? ` (${order.discountRate.toFixed(2)}%)` : ''}</span>
+                <span className="tabular-nums">-{currency(order.discount)}</span>
+              </div>
+            )}
             <div className="my-1 h-px" style={{ backgroundColor: 'var(--border)' }} />
             <div className="flex justify-between text-[16px] font-bold">
               <span>Total</span>
@@ -138,6 +177,7 @@ export function OrderDetailPanel({ isOpen, onClose, order }: OrderDetailPanelPro
               <span>Balance due</span>
               <span className="tabular-nums">{currency(balanceDue)}</span>
             </div>
+          </div>
           </div>
         </div>
 

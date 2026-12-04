@@ -1,9 +1,63 @@
 import bcrypt from 'bcryptjs';
 import { Staff } from '../models/staff.model.js';
 import { Branch } from '../models/branch.model.js';
+import { Role } from '../models/role.model.js';
 import { getHeadOfficeId } from '../services/stock.service.js';
 import { getRoleByKey, getRolesMap, getNonLocationBoundRoleKeys } from '../services/role.service.js';
 import { respondWithError } from '../utils/respondWithError.js';
+import { parsePagination, paginationMeta } from '../utils/pagination.js';
+
+/**
+ * The role ceiling: nobody can hand out, or take away, authority they do not
+ * themselves hold.
+ *
+ * The caller's permissions ride in their JWT (see auth.middleware), so the
+ * subset checks need no extra query. A caller holding every permission —
+ * super-admin / system admin — passes every subset check by construction,
+ * which is exactly the "unless super-admin-equivalent" exception.
+ */
+function callerPermissions(req) {
+  return req.user?.permissions || [];
+}
+
+function isSubset(child, parent) {
+  return child.every((permission) => parent.includes(permission));
+}
+
+/** Permissions a role key currently grants; a deleted role grants nothing. */
+async function permissionsOfRole(roleKey) {
+  const role = await getRoleByKey(roleKey);
+  return role?.permissions ?? [];
+}
+
+/**
+ * Whether removing this person from the admin pool would strand the store
+ * with nobody able to administer roles.
+ *
+ * "Admin-capable" means holding `roles:manage` (the system roles hold every
+ * permission, so they qualify). Only *active* holders count as able to
+ * administer the store. The target is excluded, so this answers "is there
+ * anyone else?".
+ */
+async function isLastRolesManager(staff) {
+  if (staff.status !== 'active') return false;
+  const targetPermissions = await permissionsOfRole(staff.role);
+  if (!targetPermissions.includes('roles:manage')) return false;
+
+  const managerRoles = await Role.find(
+    { permissions: 'roles:manage' },
+    { key: 1 }
+  ).lean();
+  const others = await Staff.countDocuments({
+    role: { $in: managerRoles.map((role) => role.key) },
+    status: 'active',
+    _id: { $ne: staff._id },
+  });
+  return others === 0;
+}
+
+const LAST_ADMIN_ERROR =
+  'This is the last active user who can manage roles — assign that permission to someone else first';
 
 /**
  * Strip the password/PIN hashes before sending a staff record to a client.
@@ -16,7 +70,7 @@ import { respondWithError } from '../utils/respondWithError.js';
  * `rolesMap` also attaches the display name and badge colour for the role key
  * stored on the record, so the whole staff list is labelled in one pass.
  */
-function toPublicStaff(s, rolesMap) {
+function toPublicStaff(s, rolesMap, { includeContact = true } = {}) {
   const branch = s.branchId && typeof s.branchId === 'object' && s.branchId.name
     ? s.branchId
     : null;
@@ -25,8 +79,12 @@ function toPublicStaff(s, rolesMap) {
   return {
     id: String(s._id),
     name: s.name,
-    email: s.email,
-    phone: s.phone,
+    // Contact details are stripped for POS-only callers (the attribution
+    // picker needs a name, role and hasPin — not everyone's email/phone).
+    // `hasPin` stays: it is a boolean the picker needs to block a sale by
+    // someone with no passcode, not a credential.
+    email: includeContact ? s.email : undefined,
+    phone: includeContact ? s.phone : undefined,
     role: s.role,
     roleName: role?.name ?? s.role,
     roleColor: role?.color ?? 'bg-[var(--input-bg)] text-muted',
@@ -66,12 +124,19 @@ async function resolveBranchId(requested) {
 async function resolveRoleKey(requested) {
   const role = await getRoleByKey(requested || 'cashier');
   if (!role) return { error: `Unknown role "${requested}"` };
-  return role.key;
+  // The whole role, not just the key: the ceiling check needs its permissions.
+  return role;
 }
 
 export async function getStaff(req, res) {
   try {
     const { role, status, search, branchId } = req.query;
+
+    const pagination = parsePagination(req.query);
+    if (pagination.error) {
+      res.status(400).json({ error: pagination.error });
+      return;
+    }
 
     const filter = {};
 
@@ -104,11 +169,26 @@ export async function getStaff(req, res) {
     }
 
     const rolesMap = await getRolesMap();
-    const staff = await Staff.find(filter)
-      .populate('branchId', 'name type')
-      .sort({ createdAt: -1 });
+    const [staff, total] = await Promise.all([
+      Staff.find(filter)
+        .populate('branchId', 'name type')
+        .sort({ createdAt: -1 })
+        .skip(pagination.skip)
+        .limit(pagination.limit),
+      Staff.countDocuments(filter),
+    ]);
 
-    res.json({ staff: staff.map((member) => toPublicStaff(member, rolesMap)) });
+    // The list is reachable with `staff:view` (Staff screen) or `pos` (POS
+    // attribution picker). A caller with only `pos` gets names/roles/hasPin
+    // for attribution, without contact details.
+    const permissions = callerPermissions(req);
+    const includeContact =
+      permissions.includes('staff:view') || permissions.includes('staff:manage');
+
+    res.json({
+      staff: staff.map((member) => toPublicStaff(member, rolesMap, { includeContact })),
+      pagination: paginationMeta(pagination, total),
+    });
   } catch (error) {
     respondWithError(res, error, { context: 'Get staff error', message: 'Failed to get staff' });
   }
@@ -155,6 +235,14 @@ export async function createStaff(req, res) {
       return;
     }
 
+    // Role ceiling: you cannot create an account more powerful than yourself.
+    if (!isSubset(resolvedRole.permissions ?? [], callerPermissions(req))) {
+      res.status(403).json({
+        error: 'You cannot assign a role with permissions you do not hold yourself',
+      });
+      return;
+    }
+
     if (email) {
       const existing = await Staff.findOne({ email: email.toLowerCase() });
       if (existing) {
@@ -169,7 +257,7 @@ export async function createStaff(req, res) {
       phone,
       passwordHash: password ? await bcrypt.hash(password, 10) : undefined,
       pinHash: pin ? await bcrypt.hash(pin, 10) : undefined,
-      role: resolvedRole,
+      role: resolvedRole.key,
       status: status || 'active',
       branchId: resolvedBranch,
     });
@@ -195,6 +283,25 @@ export async function updateStaff(req, res) {
       return;
     }
 
+    // Role ceiling: a user whose role grants anything you do not hold
+    // outranks you and is not yours to edit (a caller holding every
+    // permission passes this by construction).
+    const targetPermissions = await permissionsOfRole(staff.role);
+    if (!isSubset(targetPermissions, callerPermissions(req))) {
+      res.status(403).json({
+        error: 'You cannot edit a staff member whose role outranks yours',
+      });
+      return;
+    }
+
+    // Deactivating yourself is how a store locks itself out by accident;
+    // another admin can do it deliberately.
+    const isSelf = String(req.user?.userId) === String(staff._id);
+    if (isSelf && status === 'inactive' && staff.status !== 'inactive') {
+      res.status(403).json({ error: 'You cannot deactivate your own account' });
+      return;
+    }
+
     // Only re-resolve when a branch is actually named, so an update that omits
     // the field leaves an existing assignment alone.
     let resolvedBranch;
@@ -213,12 +320,32 @@ export async function updateStaff(req, res) {
         res.status(400).json({ error: resolvedRole.error });
         return;
       }
+      // Role ceiling on the way in, too: no promoting anyone (including
+      // yourself) above your own permissions.
+      if (!isSubset(resolvedRole.permissions ?? [], callerPermissions(req))) {
+        res.status(403).json({
+          error: 'You cannot assign a role with permissions you do not hold yourself',
+        });
+        return;
+      }
+    }
+
+    // Last-admin guard: deactivating or demoting the final roles manager
+    // would leave nobody able to administer roles.
+    const deactivating = status === 'inactive' && staff.status !== 'inactive';
+    const demoting =
+      resolvedRole !== undefined &&
+      targetPermissions.includes('roles:manage') &&
+      !(resolvedRole.permissions ?? []).includes('roles:manage');
+    if ((deactivating || demoting) && (await isLastRolesManager(staff))) {
+      res.status(409).json({ error: LAST_ADMIN_ERROR });
+      return;
     }
 
     if (name) staff.name = name;
     if (email !== undefined) staff.email = email?.toLowerCase();
     if (phone !== undefined) staff.phone = phone;
-    if (resolvedRole) staff.role = resolvedRole;
+    if (resolvedRole) staff.role = resolvedRole.key;
     if (status) staff.status = status;
     if (password) staff.passwordHash = await bcrypt.hash(password, 10);
     if (pin) staff.pinHash = await bcrypt.hash(pin, 10);
@@ -238,11 +365,33 @@ export async function deleteStaff(req, res) {
   try {
     const { staffId } = req.params;
 
-    const staff = await Staff.findByIdAndDelete({ _id: staffId });
+    const staff = await Staff.findById(staffId);
     if (!staff) {
       res.status(404).json({ error: 'Staff not found' });
       return;
     }
+
+    if (String(req.user?.userId) === String(staff._id)) {
+      res.status(403).json({ error: 'You cannot delete your own account' });
+      return;
+    }
+
+    // Role ceiling: deleting someone more powerful than you is still
+    // exercising authority over them.
+    const targetPermissions = await permissionsOfRole(staff.role);
+    if (!isSubset(targetPermissions, callerPermissions(req))) {
+      res.status(403).json({
+        error: 'You cannot delete a staff member whose role outranks yours',
+      });
+      return;
+    }
+
+    if (await isLastRolesManager(staff)) {
+      res.status(409).json({ error: LAST_ADMIN_ERROR });
+      return;
+    }
+
+    await Staff.findByIdAndDelete(staff._id);
 
     res.json({ message: 'Staff deleted successfully' });
   } catch (error) {

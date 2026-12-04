@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "nodemon src/server.js",
-    "dev:memory": "MONGODB_URI= nodemon src/server.js",
+    "dev:memory": "USE_MEMORY_DB=true nodemon src/server.js",
     "start": "node src/server.js"
   },
   "dependencies": {

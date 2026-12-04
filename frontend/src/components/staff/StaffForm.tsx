@@ -2,6 +2,7 @@
 import { Controller, UseFormReturn } from 'react-hook-form';
 import { useBranches, useRoles } from '@/lib/hooks';
 import { StaffFormData } from './types';
+import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
 
 interface StaffFormProps {
   control: UseFormReturn<StaffFormData>['control'];
@@ -11,7 +12,7 @@ interface StaffFormProps {
 
 const inputCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all";
 const inputErrorCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--danger)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--danger)] transition-all";
-const labelCls = "block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5";
+const labelCls = formLabelCls;
 const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
 
 export function StaffForm({ control, errors, isEdit }: StaffFormProps) {
@@ -21,7 +22,8 @@ export function StaffForm({ control, errors, isEdit }: StaffFormProps) {
   const { data: roles = [], isLoading: isLoadingRoles } = useRoles();
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
+      <SectionBar title="Personal details" />
       <div>
         <label className={labelCls}>Full Name *</label>
         <Controller
@@ -68,6 +70,7 @@ export function StaffForm({ control, errors, isEdit }: StaffFormProps) {
         />
       </div>
 
+      <SectionBar title="Role & location" />
       <div>
         <label className={labelCls}>Role *</label>
         <Controller
@@ -135,6 +138,7 @@ export function StaffForm({ control, errors, isEdit }: StaffFormProps) {
         />
       </div>
 
+      <SectionBar title="Sign-in & POS access" />
       <div>
         <label className={labelCls}>{isEdit ? 'New Password (leave blank to keep current)' : 'Password *'}</label>
         <Controller

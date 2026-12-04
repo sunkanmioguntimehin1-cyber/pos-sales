@@ -36,9 +36,9 @@ const initials = (name: string) =>
 
 function SectionHeader({ icon, label, count }: { icon: ReactNode; label: string; count?: string }) {
   return (
-    <div className="text-[10px] font-bold uppercase tracking-widest text-subtle mb-3 flex items-center justify-between">
-      <span className="flex items-center gap-1.5">
-        <span className="text-subtle flex items-center">{icon}</span>
+    <div className="section-bar mb-3">
+      <span className="section-bar-title">
+        <span className="flex items-center">{icon}</span>
         {label}
       </span>
       {count !== undefined && <span className="px-1.5 py-0.5 rounded-md bg-[var(--card)] border border-[var(--border)] text-[10px] font-bold tabular-nums">{count}</span>}
@@ -74,9 +74,9 @@ export function ViewBranchPanel({ isOpen, onClose, branch }: ViewBranchPanelProp
   const open = !!branch && isOpen;
   const branchId = open ? branch!.id : undefined;
 
-  const { data: staff = [] } = useStaff({ branchId, enabled: open && canViewStaff });
-  const { data: products = [] } = useProducts({ branchId, enabled: open && canViewStock });
-  const { data: orders = [] } = useOrders({ branchId, enabled: open && canViewOrders });
+  const { data: staff = [] } = useStaff({ branchId, enabled: open && canViewStaff, limit: 1000 });
+  const { data: products = [] } = useProducts({ branchId, enabled: open && canViewStock, limit: 1000 });
+  const { data: orders = [] } = useOrders({ branchId, enabled: open && canViewOrders, limit: 100 });
 
   if (!branch) return null;
 
@@ -127,7 +127,7 @@ export function ViewBranchPanel({ isOpen, onClose, branch }: ViewBranchPanelProp
         </div>
 
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
-          <div className="text-[10px] font-bold uppercase tracking-widest text-subtle mb-3">Contact Information</div>
+          <div className="section-bar mb-3"><span className="section-bar-title">Contact information</span></div>
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 rounded-lg bg-[var(--success-soft)] flex items-center justify-center text-[var(--success)]">
