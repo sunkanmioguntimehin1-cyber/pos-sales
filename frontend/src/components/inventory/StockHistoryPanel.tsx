@@ -42,9 +42,9 @@ const typeLabel = (t: string) => {
 };
 
 export function StockHistoryPanel({ product, logs }: StockHistoryPanelProps) {
-  const productLogs = logs.filter(
-    log => log.product.toLowerCase() === product.name.toLowerCase()
-  );
+  // Matched by product id: two products can share a name (and historically
+  // a SKU), and name-matching mixed their histories together.
+  const productLogs = logs.filter((log) => log.productId === product.id);
 
   return (
     <div className="flex flex-col gap-5">

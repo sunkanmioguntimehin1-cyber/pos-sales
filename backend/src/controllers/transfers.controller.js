@@ -83,9 +83,37 @@ export async function getTransfer(req, res) {
   }
 }
 
+/**
+ * Whether a stored transfer is the same request as the one being retried
+ * under its idempotency key. Same key + different payload is a client bug
+ * (or a forged replay) and must not silently return the wrong transfer.
+ */
+function sameTransferPayload(transfer, { fromBranchId, toBranchId, lines }) {
+  if (String(transfer.fromBranchId?._id ?? transfer.fromBranchId) !== String(fromBranchId)) return false;
+  if (String(transfer.toBranchId?._id ?? transfer.toBranchId) !== String(toBranchId)) return false;
+  const stored = new Map(
+    transfer.items.map((item) => [String(item.productId?._id ?? item.productId), item.quantity])
+  );
+  if (stored.size !== lines.length) return false;
+  return lines.every((line) => stored.get(String(line.productId)) === line.quantity);
+}
+
+async function populateTransfer(transfer) {
+  await transfer.populate([
+    { path: 'fromBranchId', select: 'name type' },
+    { path: 'toBranchId', select: 'name type' },
+    { path: 'staffId', select: 'name' },
+  ]);
+  return transfer;
+}
+
 export async function createTransfer(req, res) {
   try {
-    const { fromBranchId, toBranchId, items, staffId, notes } = req.body;
+    // NOTE: `staffId` in the body is deliberately ignored. Attribution comes
+    // from the authenticated token; a body-supplied staffId let any caller
+    // forge who "handled" a transfer. The same applies to the movement log.
+    const { fromBranchId, toBranchId, items, notes } = req.body;
+    const idempotencyKey = req.body.idempotencyKey || req.headers['idempotency-key'];
 
     if (!fromBranchId || !toBranchId) {
       res.status(400).json({ error: 'Both a source and a destination branch are required' });
@@ -102,9 +130,21 @@ export async function createTransfer(req, res) {
       return;
     }
 
+    if (
+      idempotencyKey !== undefined &&
+      (typeof idempotencyKey !== 'string' ||
+        idempotencyKey.trim().length < 8 ||
+        idempotencyKey.trim().length > 128 ||
+        !/^[A-Za-z0-9._-]+$/.test(idempotencyKey.trim()))
+    ) {
+      res.status(400).json({ error: 'idempotencyKey must be 8-128 characters (letters, digits, dot, underscore, hyphen)' });
+      return;
+    }
+    const cleanKey = idempotencyKey?.trim() || undefined;
+
     // Quantities are coerced to whole units here, before normalizeItems sums
     // duplicate lines — otherwise string quantities would concatenate
-    // ("2" + "3" = "23") instead of adding.
+    // ("2" + "3" = "23") instead of adding. Fractions are rejected.
     const coercedItems = [];
     for (const item of items) {
       const quantity = parsePositiveInteger(item?.quantity);
@@ -115,6 +155,26 @@ export async function createTransfer(req, res) {
         return;
       }
       coercedItems.push({ ...item, quantity });
+    }
+    const lines = normalizeItems(coercedItems);
+
+    // Idempotent replay: this exact submit was already recorded (double-tap,
+    // network retry, response lost). Return the original transfer WITHOUT
+    // moving stock again — even if it is still 'pending' from a crash,
+    // because the stock may already have moved and moving it twice is the
+    // failure this key exists to prevent.
+    if (cleanKey) {
+      const existing = await StockTransfer.findOne({ idempotencyKey: cleanKey });
+      if (existing) {
+        if (!sameTransferPayload(existing, { fromBranchId, toBranchId, lines })) {
+          res.status(409).json({
+            error: 'idempotencyKey was already used for a different transfer',
+          });
+          return;
+        }
+        res.status(200).json({ transfer: await populateTransfer(existing), idempotentReplay: true });
+        return;
+      }
     }
 
     const [fromBranch, toBranch] = await Promise.all([
@@ -135,17 +195,17 @@ export async function createTransfer(req, res) {
       return;
     }
 
-    const lines = normalizeItems(coercedItems);
-
     // VALIDATION PASS — no movements, so a rejected transfer leaves both
     // locations untouched. Availability is checked against the source
     // location, not the business-wide total.
+    const productNames = new Map();
     for (const line of lines) {
       const product = await Product.findById(line.productId).select('name').lean();
       if (!product) {
         res.status(400).json({ error: `Product ${line.productId} not found` });
         return;
       }
+      productNames.set(String(line.productId), product.name);
 
       const available = await getLocationStock(line.productId, fromBranchId);
       if (available < line.quantity) {
@@ -156,10 +216,53 @@ export async function createTransfer(req, res) {
       }
     }
 
-    // MOVE PASS — each line is independently compensated, and if any line
-    // fails the ones already moved are reversed so the transfer is all-or-
-    // nothing. This is not a database transaction (see transferStock for why),
-    // so a crash mid-transfer can still leave stock split across two places.
+    // RECORD FIRST — the transfer exists (as 'pending', never claiming
+    // success) before any stock moves. A crash after this point leaves a
+    // visible pending record to reconcile, and a retry with the same
+    // idempotency key returns it instead of moving stock a second time.
+    // The unique sparse index on idempotencyKey is the real guard: two
+    // concurrent submits with one key race here, and the loser gets the
+    // winner's transfer back.
+    let transfer;
+    try {
+      transfer = await StockTransfer.create({
+        fromBranchId,
+        toBranchId,
+        items: lines.map((line) => ({
+          productId: line.productId,
+          productName: productNames.get(String(line.productId)) || line.productName || 'Unknown product',
+          quantity: line.quantity,
+        })),
+        status: 'pending',
+        staffId: req.user?.userId,
+        notes,
+        ...(cleanKey ? { idempotencyKey: cleanKey } : {}),
+      });
+    } catch (error) {
+      if (error?.code === 11000 && cleanKey) {
+        const winner = await StockTransfer.findOne({ idempotencyKey: cleanKey });
+        if (winner) {
+          if (!sameTransferPayload(winner, { fromBranchId, toBranchId, lines })) {
+            res.status(409).json({
+              error: 'idempotencyKey was already used for a different transfer',
+            });
+            return;
+          }
+          res.status(200).json({ transfer: await populateTransfer(winner), idempotentReplay: true });
+          return;
+        }
+      }
+      throw error;
+    }
+
+    // MOVE + LOG PASS — each line is independently compensated, and if any
+    // line (or the movement log) fails, the ones already moved are reversed
+    // and the pending record is removed, so a failed transfer leaves stock
+    // untouched, no orphan record claiming success, and the same
+    // idempotency key free for a genuine retry. This is not a database
+    // transaction (see transferStock for why), so a crash mid-transfer can
+    // still leave stock split across two places — but the pending record
+    // above is the evidence needed to reconcile it.
     const moved = [];
     try {
       for (const line of lines) {
@@ -171,52 +274,6 @@ export async function createTransfer(req, res) {
         });
         moved.push(line);
       }
-    } catch (error) {
-      for (const line of moved) {
-        try {
-          await transferStock({
-            productId: line.productId,
-            fromBranchId: toBranchId,
-            toBranchId: fromBranchId,
-            quantity: line.quantity,
-          });
-        } catch (rollbackError) {
-          console.error(
-            `Failed to roll back ${line.quantity} x ${line.productId}: ${rollbackError.message}`
-          );
-        }
-      }
-
-      const message = error instanceof InsufficientStockError
-        ? error.message
-        : 'Transfer failed and was rolled back';
-      res.status(409).json({ error: message });
-      return;
-    }
-
-    const products = await Product.find({ _id: { $in: lines.map((line) => line.productId) } })
-      .select('name')
-      .lean();
-    const names = new Map(products.map((product) => [String(product._id), product.name]));
-
-    // The stock has moved; the transfer record and its movement rows are the
-    // evidence. If either write fails, reverse the movement (and remove a
-    // half-recorded transfer) rather than leaving units relocated with no
-    // ledger entry — the caller can retry the whole transfer.
-    let transfer;
-    try {
-      transfer = await StockTransfer.create({
-        fromBranchId,
-        toBranchId,
-        items: lines.map((line) => ({
-          productId: line.productId,
-          productName: names.get(String(line.productId)) || line.productName || 'Unknown product',
-          quantity: line.quantity,
-        })),
-        status: 'completed',
-        staffId: staffId || req.user?.userId,
-        notes,
-      });
 
       // A transfer touches two shelves, so the log gets one row per direction —
       // both share the transfer ref so the UI can pair "HQ → Accra Mall" queries.
@@ -252,11 +309,7 @@ export async function createTransfer(req, res) {
         ])
       );
     } catch (error) {
-      if (transfer) {
-        await StockTransfer.findByIdAndDelete(transfer._id).catch((deleteError) => {
-          console.error(`❌ Failed to remove half-recorded transfer ${transfer._id}:`, deleteError.message);
-        });
-      }
+      let rollbackFailed = false;
       for (const line of moved) {
         try {
           await transferStock({
@@ -266,21 +319,39 @@ export async function createTransfer(req, res) {
             quantity: line.quantity,
           });
         } catch (rollbackError) {
+          rollbackFailed = true;
           console.error(
             `❌ Failed to roll back transfer of ${line.quantity} x ${line.productId}: ${rollbackError.message}`
           );
         }
       }
-      throw error;
+
+      if (rollbackFailed) {
+        // Stock may be split with no clean way back: keep the record,
+        // marked 'failed', as the reconciliation evidence instead of
+        // deleting the only trace.
+        await StockTransfer.findByIdAndUpdate(transfer._id, { status: 'failed' }).catch(
+          (updateError) => console.error(
+            `❌ Failed to mark transfer ${transfer._id} as failed: ${updateError.message}`
+          )
+        );
+      } else {
+        await StockTransfer.findByIdAndDelete(transfer._id).catch((deleteError) => {
+          console.error(`❌ Failed to remove failed transfer ${transfer._id}:`, deleteError.message);
+        });
+      }
+
+      const message = error instanceof InsufficientStockError
+        ? error.message
+        : 'Transfer failed and was rolled back';
+      res.status(409).json({ error: message });
+      return;
     }
 
-    await transfer.populate([
-      { path: 'fromBranchId', select: 'name type' },
-      { path: 'toBranchId', select: 'name type' },
-      { path: 'staffId', select: 'name' },
-    ]);
+    transfer.status = 'completed';
+    await transfer.save();
 
-    res.status(201).json({ transfer });
+    res.status(201).json({ transfer: await populateTransfer(transfer) });
   } catch (error) {
     respondWithError(res, error, { context: 'Create transfer error', message: 'Failed to create transfer' });
   }

@@ -50,6 +50,7 @@ export function InventoryScreen() {
 
   const stockLogs: StockLog[] = useMemo(() => movements.map(m => ({
     id: m.id,
+    productId: m.productId,
     time: new Date(m.createdAt).toLocaleString(),
     type: m.type,
     product: m.productName,
@@ -102,16 +103,28 @@ export function InventoryScreen() {
   const outOfStockCount = inventory.filter(item => item.status === 'out').length;
 
   /**
-   * The form carries its own product dropdown keyed by product code, so the
-   * target has to be resolved from the submitted data — not from whichever row
-   * last opened the panel.
+   * The form carries its own product dropdown keyed by product ID (codes
+   * were not unique historically, so resolving by code could adjust the
+   * wrong product), so the target is resolved from the submitted id — not
+   * from whichever row last opened the panel.
+   *
+   * The panel closes only on success. On failure the error propagates to
+   * the form, which keeps its values; the API interceptor toasts the
+   * reason. Closing on settle (the old behaviour) hid failures behind a
+   * panel that looked like it had worked.
    */
-  const handleStockAdjustment = (data: StockAdjustmentFormData) => {
-    const target = inventory.find(item => item.productCode === data.productCode);
-    if (!target) return;
+  const handleStockAdjustment = async (data: StockAdjustmentFormData) => {
+    const target = inventory.find(item => item.id === data.productId);
+    if (!target) {
+      toast.error('Selected product is no longer in the list — reopen the panel and try again');
+      throw new Error('Adjustment target not found');
+    }
 
     const qty = parseInt(data.quantity, 10);
-    if (Number.isNaN(qty)) return;
+    if (Number.isNaN(qty)) {
+      toast.error('Quantity must be a whole number');
+      throw new Error('Invalid adjustment quantity');
+    }
 
     // The backend only distinguishes "set to an absolute value" from
     // "add a (possibly negative) delta", so removals must arrive negative.
@@ -132,25 +145,28 @@ export function InventoryScreen() {
         type = 'adjust';
     }
 
-    adjustStock.mutate(
-      { productId: target.id, adjustment, type, branchId: selectedBranch?.id },
-      { onSettled: () => setIsAdjustPanelOpen(false) }
-    );
-
-    // The form doubles as the place to set this location's reorder target for
-    // the product. It runs alongside the adjustment so a restock lands with the
-    // new threshold already in place.
+    // The form doubles as the place to set this location's reorder target
+    // for the product. The target is set FIRST: it is idempotent, so if
+    // the adjustment then fails and the user resubmits from the still-open
+    // panel, re-setting the target is harmless — whereas re-running a
+    // successful adjustment would move the stock twice.
     if (data.minQuantity && selectedBranch) {
-      setStockTarget.mutate({
+      await setStockTarget.mutateAsync({
         productId: target.id,
         branchId: selectedBranch.id,
         minQuantity: parseInt(data.minQuantity, 10),
       });
     }
+
+    await adjustStock.mutateAsync(
+      { productId: target.id, adjustment, type, branchId: selectedBranch?.id }
+    );
+
+    setIsAdjustPanelOpen(false);
   };
 
   /** "Add Inventory" creates a real product; fields with no schema column are not collected. */
-  const handleAddInventory = (item: {
+  const handleAddInventory = async (item: {
     productCode: string;
     name: string;
     price: number;
@@ -158,17 +174,17 @@ export function InventoryScreen() {
     onHand: number;
     reorder: number;
   }) => {
-    createProduct.mutate(
-      {
-        name: item.name,
-        sku: item.productCode,
-        price: item.price,
-        costPrice: item.costPrice,
-        stock: item.onHand,
-        lowStockThreshold: item.reorder,
-      },
-      { onSettled: () => setIsAddModalOpen(false) }
-    );
+    // Awaited by the modal, which closes only when this resolves — a
+    // duplicate SKU (409) now keeps the form open with the error toasted
+    // instead of closing as if the product had been created.
+    await createProduct.mutateAsync({
+      name: item.name,
+      sku: item.productCode,
+      price: item.price,
+      costPrice: item.costPrice,
+      stock: item.onHand,
+      lowStockThreshold: item.reorder,
+    });
   };
 
   const handleViewHistory = (item: InventoryItem) => {

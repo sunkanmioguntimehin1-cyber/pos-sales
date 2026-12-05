@@ -26,8 +26,13 @@ const productSchema = new Schema(
   { timestamps: true }
 );
 
-productSchema.index({ sku: 1 }, { sparse: true });
-productSchema.index({ barcode: 1 }, { sparse: true });
+// Unique where present: two products sharing a barcode/SKU make scanning
+// and code-based lookups ambiguous (the till sells whichever it finds
+// first). Sparse so products without a code — and the many with no SKU —
+// do not collide on a missing value. Controllers normalise '' to absent,
+// because an empty string is a value and would collide under sparse too.
+productSchema.index({ sku: 1 }, { unique: true, sparse: true });
+productSchema.index({ barcode: 1 }, { unique: true, sparse: true });
 productSchema.index({ categoryId: 1 });
 productSchema.index({ isActive: 1 });
 productSchema.index({ name: 'text', description: 'text' });
@@ -61,3 +66,24 @@ productSchema.virtual('minQuantity').get(function getMinQuantity() {
 applyIdVirtual(productSchema);
 
 export const Product = mongoose.model('Product', productSchema);
+
+// Index creation is asynchronous (Mongoose autoIndex on first use). If an
+// existing database already holds duplicate barcodes/SKUs, building the
+// unique indexes above fails — that must be loud but must NOT crash the
+// server on boot: the shop keeps trading, the create/update endpoints
+// still reject new duplicates with a friendly 409 (they pre-check), and
+// the operator deduplicates the old rows, after which a restart builds
+// the indexes. Without this handler the failure surfaces as an unhandled
+// rejection / uncaught 'index' error and can take the process down.
+Product.on('index', (error) => {
+  if (error) {
+    console.error(
+      '❌ Product index creation failed — duplicate barcode/SKU values probably ' +
+      'already exist. The server keeps running and new duplicates are rejected, ' +
+      `but uniqueness is NOT enforced by the database until duplicates are removed and the server restarted. (${error.message})`
+    );
+  }
+});
+Product.init().catch((error) => {
+  console.error(`❌ Product indexes not ready: ${error.message}`);
+});

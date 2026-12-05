@@ -14,6 +14,9 @@ async function withRoleDetails(user) {
     ...user,
     roleName: role?.name ?? user.role,
     permissions: role?.permissions ?? [],
+    // Whether the role is tied to the staff member's assigned branch. The
+    // POS combines this with `pos:any-branch` to lock the location switcher.
+    locationBound: role?.locationBound ?? true,
   };
 }
 
@@ -38,6 +41,14 @@ export async function login(req, res) {
       return;
     }
 
+    // Checked only after the password proves identity, so the response does
+    // not reveal account status to someone guessing passwords. An inactive
+    // account must not get a fresh 7-day token.
+    if (staffMember.status !== 'active') {
+      res.status(403).json({ error: 'Account is inactive — contact your manager' });
+      return;
+    }
+
     const role = await getRoleByKey(staffMember.role);
     const permissions = role?.permissions ?? [];
 
@@ -46,7 +57,10 @@ export async function login(req, res) {
       email: staffMember.email || '',
       name: staffMember.name,
       role: staffMember.role,
-      // Baked into the token so requirePermission is one check, no DB query.
+      // Snapshot for display/debugging only: authMiddleware re-reads status,
+      // role, branch and permissions from the database on every request, so
+      // deactivation or a permission change applies immediately, not when
+      // this 7-day token expires.
       permissions,
     });
 
@@ -59,6 +73,8 @@ export async function login(req, res) {
         role: staffMember.role,
         roleName: role?.name ?? staffMember.role,
         permissions,
+        branchId: staffMember.branchId ? String(staffMember.branchId) : null,
+        locationBound: role?.locationBound ?? true,
         hasPin: Boolean(staffMember.pinHash),
       },
     });
@@ -83,11 +99,19 @@ export async function getMe(req, res) {
       return;
     }
 
+    // authMiddleware already rejects inactive accounts; this keeps getMe
+    // correct even if it is ever mounted without that middleware.
+    if (staffMember.status !== 'active') {
+      res.status(403).json({ error: 'Account is inactive — contact your manager' });
+      return;
+    }
+
     const baseUser = {
       id: String(staffMember._id),
       email: staffMember.email,
       name: staffMember.name,
       role: staffMember.role,
+      branchId: staffMember.branchId ? String(staffMember.branchId) : null,
       hasPin: Boolean(staffMember.pinHash),
     };
     const user = await withRoleDetails(baseUser);

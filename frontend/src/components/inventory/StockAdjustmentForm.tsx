@@ -5,7 +5,7 @@ import { StockAdjustmentFormData, InventoryItem, ADJUSTMENT_TYPE_OPTIONS } from 
 import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
 
 interface StockAdjustmentFormProps {
-  onSubmit: (data: StockAdjustmentFormData) => void;
+  onSubmit: (data: StockAdjustmentFormData) => Promise<void> | void;
   inventory: InventoryItem[];
   /** Name of the location adjustments will be applied to. */
   locationName?: string;
@@ -26,7 +26,7 @@ export function StockAdjustmentForm({ onSubmit, inventory, locationName }: Stock
     formState: { errors },
   } = useForm<StockAdjustmentFormData>({
     defaultValues: {
-      productCode: '',
+      productId: '',
       type: '',
       quantity: '',
       note: '',
@@ -36,14 +36,14 @@ export function StockAdjustmentForm({ onSubmit, inventory, locationName }: Stock
 
   // The location's current target for the product in the dropdown, so the
   // field can show what the new minimum level would replace.
-  const selectedProductCode = watch('productCode');
-  const currentMinLevel = inventory.find((item) => item.productCode === selectedProductCode)?.reorder;
+  const selectedProductId = watch('productId');
+  const currentMinLevel = inventory.find((item) => item.id === selectedProductId)?.reorder;
 
   const validateForm = (data: StockAdjustmentFormData): boolean => {
     let hasErrors = false;
 
-    if (!data.productCode) {
-      setError('productCode', { type: 'manual', message: 'Please select a product' });
+    if (!data.productId) {
+      setError('productId', { type: 'manual', message: 'Please select a product' });
       hasErrors = true;
     }
     if (!data.type) {
@@ -71,7 +71,7 @@ export function StockAdjustmentForm({ onSubmit, inventory, locationName }: Stock
       minQuantity: data.minQuantity?.trim() ? data.minQuantity : undefined,
     });
     reset({
-      productCode: '',
+      productId: '',
       type: '',
       quantity: '',
       note: '',
@@ -93,22 +93,22 @@ export function StockAdjustmentForm({ onSubmit, inventory, locationName }: Stock
         <div>
           <label className={formLabelCls}>Product *</label>
           <Controller
-            name="productCode"
+            name="productId"
             control={control}
             render={({ field }) => (
               <>
                 <select
                   {...field}
-                  className={errors.productCode ? selectErrorCls : selectCls}
+                  className={errors.productId ? selectErrorCls : selectCls}
                 >
                   <option value="">Select product…</option>
                   {inventory.map(item => (
-                    <option key={item.productCode} value={item.productCode}>
+                    <option key={item.id} value={item.id}>
                       {item.name} ({item.productCode}) — {item.onHand} on hand
                     </option>
                   ))}
                 </select>
-                {errors.productCode && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.productCode.message}</span>}
+                {errors.productId && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.productId.message}</span>}
               </>
             )}
           />
@@ -216,7 +216,7 @@ function CriticalAlerts({ inventory }: { inventory: InventoryItem[] }) {
     <div className="mt-4 pt-4 border-t border-[var(--border)]">
       <SectionBar title="Critical alerts" className="mb-2.5" />
       {criticalItems.map(item => (
-        <div key={item.productCode} className="p-2.5 bg-[var(--danger-soft)] border border-[color-mix(in_srgb,var(--danger)_25%,transparent)] rounded-lg mb-1.5">
+        <div key={item.id} className="p-2.5 bg-[var(--danger-soft)] border border-[color-mix(in_srgb,var(--danger)_25%,transparent)] rounded-lg mb-1.5">
           <div className="text-xs font-semibold text-[var(--text)]">{item.name}</div>
           <div className="text-[11px] text-[var(--danger)] mt-0.5">{item.onHand === 0 ? 'Out of stock' : `${item.onHand} units left`}</div>
         </div>
