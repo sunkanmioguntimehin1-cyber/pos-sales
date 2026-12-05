@@ -112,9 +112,10 @@ export function ReceiptModal({ isOpen, onClose, customer, cart, total, tax, subt
                 <span className="font-mono text-[var(--text)]">{orderNumber}</span>
               </div>
             )}
-            <div className="flex justify-between text-[11px] text-muted">
-              <span>Payment</span>
-              <span className="text-[var(--text)]">{paymentMethod}</span>
+            <div className="flex justify-between gap-4 text-[11px] text-muted">
+              <span className="flex-shrink-0">Payment</span>
+              {/* Split labels are long ("Split: Cash … + Transfer (Bank) …") — let them wrap. */}
+              <span className="text-right break-words text-[var(--text)]">{paymentMethod}</span>
             </div>
             <div className="flex justify-between text-[11px] text-muted">
               <span>Cashier</span>

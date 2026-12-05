@@ -192,7 +192,7 @@ function StockTable({ items, onViewHistory, onPrint, onHandLabel, showTotal }: {
         <tbody>
           {items.map(item => (
             <tr 
-              key={item.productCode} 
+              key={item.id} 
               className={`hover:bg-[var(--input-bg)] transition-colors ${(item.status === 'critical' || item.status === 'out') ? 'bg-[color-mix(in_srgb,var(--danger)_4%,transparent)]' : ''}`}
             >
               <td className="px-3.5 py-3 border-b border-[var(--border)] font-semibold text-[var(--text)] text-[13px]">{item.name}</td>

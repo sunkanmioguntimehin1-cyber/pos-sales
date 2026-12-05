@@ -1,12 +1,12 @@
 'use client';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import {
   IconStore, IconSearch, IconPlus, IconTrash, IconRefresh,
   IconArrowDown, IconAlertTriangle,
 } from '@/components/ui/Icons';
 import { Modal } from '@/components/ui/Modal';
 import {
-  useBranches, useProducts, useTransfers, useCreateTransfer, useCreateBranch, useStaff, useActiveBranch,
+  useBranches, useProducts, useTransfers, useCreateTransfer, useCreateBranch, useActiveBranch,
   getTransferFromName, getTransferToName, getTransferStaffName,
 } from '@/lib/hooks';
 import { AddBranchModal } from '@/components/branches/AddBranchModal';
@@ -27,11 +27,17 @@ const fmtDate = (iso: string) =>
     month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
   });
 
+function newIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID();
+  }
+  return `transfer-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 export function TransfersScreen() {
   const { data: branches = [] } = useBranches();
   const { activeBranch } = useActiveBranch();
   const { data: transfers = [], isLoading, refetch, isFetching } = useTransfers();
-  const { data: staffList = [] } = useStaff({ status: 'active', limit: 1000 });
   const createTransfer = useCreateTransfer();
   const { has } = useCan();
   const canTransfer = has('stock:transfer');
@@ -44,7 +50,10 @@ export function TransfersScreen() {
 
   const [fromBranchId, setFromBranchId] = useState('');
   const [toBranchId, setToBranchId] = useState('');
-  const [staffId, setStaffId] = useState('');
+  // One idempotency key per submit attempt: minted when the modal opens,
+  // kept across a failed submit so the retry is recognised as the same
+  // transfer, and regenerated after success so the next transfer is new.
+  const idempotencyKeyRef = useRef<string>('');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([{ productId: '', quantity: 1 }]);
 
@@ -57,7 +66,7 @@ export function TransfersScreen() {
   const openModal = () => {
     setFromBranchId(activeBranch?.id ?? '');
     setToBranchId('');
-    setStaffId('');
+    idempotencyKeyRef.current = newIdempotencyKey();
     setNotes('');
     setLines([{ productId: '', quantity: 1 }]);
     setIsModalOpen(true);
@@ -110,9 +119,11 @@ export function TransfersScreen() {
         fromBranchId,
         toBranchId,
         items,
-        staffId: staffId || undefined,
         notes: notes.trim() || undefined,
+        idempotencyKey: idempotencyKeyRef.current || newIdempotencyKey(),
       });
+      // Success consumes the key; the next submit is a new transfer.
+      idempotencyKeyRef.current = newIdempotencyKey();
       setIsModalOpen(false);
     } catch {
       // The interceptor surfaces the reason (e.g. insufficient stock); the
@@ -195,20 +206,21 @@ export function TransfersScreen() {
               <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-widest text-subtle">When</th>
               <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-widest text-subtle">Movement</th>
               <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-widest text-subtle">Items</th>
+              <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-widest text-subtle">Status</th>
               <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-widest text-subtle">By</th>
             </tr>
           </thead>
           <tbody>
             {isLoading && (
               <tr>
-                <td colSpan={4} className="px-4 py-10 text-center text-subtle text-xs">
+                <td colSpan={5} className="px-4 py-10 text-center text-subtle text-xs">
                   Loading transfers…
                 </td>
               </tr>
             )}
             {!isLoading && filtered.length === 0 && (
               <tr>
-                <td colSpan={4} className="px-4 py-10 text-center text-subtle text-xs">
+                <td colSpan={5} className="px-4 py-10 text-center text-subtle text-xs">
                   {search ? 'No transfers match that search.' : 'No stock has been moved between locations yet.'}
                 </td>
               </tr>
@@ -238,6 +250,19 @@ export function TransfersScreen() {
                       </span>
                     ))}
                   </div>
+                </td>
+                <td className="px-4 py-3 whitespace-nowrap">
+                  <span
+                    className={`badge ${
+                      transfer.status === 'completed'
+                        ? 'badge-success'
+                        : transfer.status === 'failed' || transfer.status === 'cancelled'
+                          ? 'badge-danger'
+                          : 'badge-warning'
+                    }`}
+                  >
+                    {transfer.status}
+                  </span>
                 </td>
                 <td className="px-4 py-3 text-[12px] text-subtle whitespace-nowrap">
                   {getTransferStaffName(transfer) ?? '—'}
@@ -386,16 +411,9 @@ export function TransfersScreen() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <span className={label}>Handled by</span>
-              <select
-                className={field}
-                value={staffId}
-                onChange={(e) => setStaffId(e.target.value)}
-              >
-                <option value="">Not recorded</option>
-                {staffList.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </select>
+              <div className="flex h-9 items-center text-[12px] text-subtle">
+                Recorded as the signed-in user
+              </div>
             </div>
             <div>
               <span className={label}>Notes</span>

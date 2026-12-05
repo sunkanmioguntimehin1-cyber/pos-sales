@@ -24,6 +24,8 @@ export interface StockLog {
   id: string;
   time: string;
   type: StockLogType;
+  /** Product id — history is matched on this, never on the (non-unique) name. */
+  productId: string;
   product: string;
   /** Signed: positive units entered the location, negative left it. */
   qty: number;
@@ -39,7 +41,12 @@ export interface StockLog {
 export type StockAdjustmentType = 'receive' | 'damage' | 'correction' | 'transfer';
 
 export interface StockAdjustmentFormData {
-  productCode: string;
+  /**
+   * Product id, not SKU/barcode: codes were not unique historically, so
+   * resolving by code could adjust the wrong product. The code is still
+   * shown in the dropdown label for humans.
+   */
+  productId: string;
   type: StockAdjustmentType | '';
   quantity: string;
   note: string;
