@@ -23,6 +23,17 @@ function invalidPermissions(permissions) {
   return (permissions || []).filter((permission) => !ALL_PERMISSIONS.includes(permission));
 }
 
+/**
+ * The role ceiling, applied to role definitions as well as assignments:
+ * a `roles:manage` holder who does not hold every permission must not be
+ * able to mint a more powerful role — or edit their own role upwards — and
+ * then step into it. Callers holding every permission pass by construction.
+ */
+function exceedsCallerCeiling(req, permissions) {
+  const granted = req.user?.permissions || [];
+  return (permissions || []).some((permission) => !granted.includes(permission));
+}
+
 export async function getRoles(req, res) {
   try {
     const roles = await Role.find().sort({ isSystem: -1, name: 1 }).lean();
@@ -73,6 +84,13 @@ export async function createRole(req, res) {
       return;
     }
 
+    if (exceedsCallerCeiling(req, permissions)) {
+      res.status(403).json({
+        error: 'You cannot create a role with permissions you do not hold yourself',
+      });
+      return;
+    }
+
     const normalizedKey = key.trim().toLowerCase();
     const existing = await Role.findOne({ key: normalizedKey });
     if (existing) {
@@ -118,6 +136,39 @@ export async function updateRole(req, res) {
     if (bad.length > 0) {
       res.status(400).json({ error: `Unknown permission${bad.length === 1 ? '' : 's'}: ${bad.join(', ')}` });
       return;
+    }
+
+    if (permissions !== undefined && exceedsCallerCeiling(req, permissions)) {
+      res.status(403).json({
+        error: 'You cannot grant a role permissions you do not hold yourself',
+      });
+      return;
+    }
+
+    // Last-admin guard, role-definition edition: stripping `roles:manage`
+    // from a role must not strand the store with nobody holding it. (System
+    // roles are immutable above, so this only bites custom roles.)
+    if (
+      permissions !== undefined &&
+      role.permissions.includes('roles:manage') &&
+      !permissions.includes('roles:manage')
+    ) {
+      const otherManagerRoles = await Role.find(
+        { permissions: 'roles:manage', _id: { $ne: role._id } },
+        { key: 1 }
+      ).lean();
+      const otherHolders = await Staff.countDocuments({
+        role: { $in: otherManagerRoles.map((other) => other.key) },
+        status: 'active',
+      });
+      if (otherHolders === 0) {
+        res.status(409).json({
+          error:
+            'This role holds the last active users who can manage roles — ' +
+            'assign that permission to someone else first',
+        });
+        return;
+      }
     }
 
     if (key !== undefined) {

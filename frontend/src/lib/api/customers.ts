@@ -1,4 +1,5 @@
 import api from './axios';
+import { appendPagination, toPagedResult, type PaginationMeta, type PaginationParams, type PagedResult } from './pagination';
 
 export interface Customer {
   id: string;
@@ -28,14 +29,25 @@ export interface CreateCustomerData {
   notes?: string;
 }
 
+export type CustomerListParams = { tier?: string; search?: string } & PaginationParams;
+
+function customersQuery(params?: CustomerListParams): string {
+  const searchParams = new URLSearchParams();
+  if (params?.tier) searchParams.set('tier', params.tier);
+  if (params?.search) searchParams.set('search', params.search);
+  appendPagination(searchParams, params);
+  const query = searchParams.toString();
+  return `/api/customers${query ? `?${query}` : ''}`;
+}
+
 export const customersApi = {
-  getAll: (params?: { tier?: string; search?: string }) => {
-    const searchParams = new URLSearchParams();
-    if (params?.tier) searchParams.set('tier', params.tier);
-    if (params?.search) searchParams.set('search', params.search);
-    const query = searchParams.toString();
-    return api.get<{ customers: Customer[] }>(`/api/customers${query ? `?${query}` : ''}`).then(res => res.data.customers);
-  },
+  getAll: (params?: CustomerListParams) =>
+    api.get<{ customers: Customer[]; pagination?: PaginationMeta }>(customersQuery(params)).then(res => res.data.customers),
+
+  /** Same list, with the pagination metadata the pager UI needs. */
+  getAllPaged: (params?: CustomerListParams): Promise<PagedResult<Customer>> =>
+    api.get<{ customers: Customer[]; pagination?: PaginationMeta }>(customersQuery(params))
+      .then(res => toPagedResult(res.data.customers, res.data.pagination, params)),
   
   getById: (customerId: string) => 
     api.get<{ customer: Customer }>(`/api/customers/${customerId}`).then(res => res.data.customer),

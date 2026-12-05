@@ -37,8 +37,8 @@ export function ThemeSwitcher() {
 
   return (
     <div
-      className="flex items-center gap-0.5 rounded-xl p-1"
-      style={{ backgroundColor: 'var(--input-bg)' }}
+      className="flex items-center gap-0.5 rounded-lg p-0.5"
+      style={{ backgroundColor: 'var(--surface-2)' }}
       role="radiogroup"
       aria-label="Color theme"
     >
@@ -52,11 +52,11 @@ export function ThemeSwitcher() {
             aria-label={`${t.label} theme`}
             title={`${t.label} theme`}
             onClick={() => setTheme(t.id)}
-            className="flex h-7 items-center gap-1.5 rounded-lg px-2 text-[11.5px] font-semibold transition-all duration-150"
+            className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[11.5px] font-semibold transition-colors duration-150"
             style={{
               backgroundColor: active ? 'var(--card)' : 'transparent',
               color: active ? 'var(--primary)' : 'var(--text-subtle)',
-              boxShadow: active ? 'var(--shadow-sm)' : 'none',
+              boxShadow: active ? 'var(--shadow-xs)' : 'none',
             }}
           >
             {t.icon}

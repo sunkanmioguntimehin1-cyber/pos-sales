@@ -4,6 +4,7 @@ import { Control, FieldErrors, Controller, useWatch } from 'react-hook-form';
 import { IconX, IconUpload } from '@/components/ui/Icons';
 import { Barcode } from '@/components/ui/Barcode';
 import { useCategories, useStore } from '@/lib/hooks';
+import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
 
 /**
  * Mirrors the product schema. "Low/out of stock" is derived from `stock` vs
@@ -51,7 +52,7 @@ export const emptyFormData: ProductFormData = {
 
 const inputCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all";
 const inputErrorCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--danger)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--danger)] transition-all";
-const labelCls = "block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5";
+const labelCls = formLabelCls;
 const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
 
 interface ProductFormProps {
@@ -137,6 +138,7 @@ export function ProductForm({ control, errors, imagePreview, setImagePreview, is
 
   return (
     <>
+      <SectionBar title="Product details" className="mb-4" />
       <div className="mb-4">
         <label className={labelCls}>Product Image</label>
         <Controller
@@ -321,6 +323,7 @@ export function ProductForm({ control, errors, imagePreview, setImagePreview, is
         </div>
       </div>
 
+      <SectionBar title="Pricing & tax" className="mb-4" />
       <div className={canViewCost ? "grid grid-cols-2 gap-3 mb-4" : "mb-4"}>
         <div>
           <label className={labelCls}>Selling Price *</label>
@@ -467,6 +470,7 @@ export function ProductForm({ control, errors, imagePreview, setImagePreview, is
         </div>
       )}
 
+      <SectionBar title="Stock & status" className="mb-4" />
       <div className="grid grid-cols-2 gap-3 mb-4">
         <div>
           <label className={labelCls}>Opening Stock (Head Office) *</label>

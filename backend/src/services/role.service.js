@@ -74,7 +74,7 @@ export const DEFAULT_ROLES = [
     name: 'Manager',
     description: 'Runs the store day to day',
     permissions: [
-      'pos',
+      'pos', 'pos:discount',
       'products:view', 'products:manage', 'products:cost',
       'stock:view', 'stock:manage', 'stock:transfer',
       'orders:view', 'orders:manage',
@@ -91,6 +91,10 @@ export const DEFAULT_ROLES = [
     key: 'cashier',
     name: 'Cashier',
     description: 'Processes sales at the till',
+    // No `staff:view`: the POS attribution picker reaches the staff list via
+    // `pos` instead, and that response strips email/phone for callers who
+    // hold neither `staff:view` nor `staff:manage` (see staff.controller).
+    // No `pos:discount` either: discounts and tax waivers are manager-level.
     permissions: [
       'pos',
       'products:view',
@@ -98,7 +102,6 @@ export const DEFAULT_ROLES = [
       'orders:view',
       'customers:view',
       'branches:view',
-      'staff:view',
     ],
     locationBound: true,
     isSystem: false,
@@ -153,7 +156,51 @@ export async function ensureRoles() {
   // still carries the old default, so a store that renamed it keeps their name.
   await Role.updateOne({ key: 'admin', name: 'Admin' }, { $set: { name: 'System Admin' } });
 
+  await migrateUntouchedDefaultRoles();
+
   return created;
+}
+
+function samePermissionSet(a, b) {
+  return a.length === b.length && a.every((permission) => b.includes(permission));
+}
+
+/**
+ * Brings editable default roles seeded by older versions up to the current
+ * defaults — but only while they still hold the *exact* old default set.
+ *
+ * `$setOnInsert` seeding alone would leave an existing installation's
+ * cashiers holding `staff:view` forever and its managers unable to apply a
+ * discount (`pos:discount` did not exist when their role was seeded). A role
+ * an admin has customised — any difference from the old default — is left
+ * completely alone; granting or revoking a permission there is their call,
+ * made on the Roles screen.
+ */
+async function migrateUntouchedDefaultRoles() {
+  const byKey = new Map(DEFAULT_ROLES.map((role) => [role.key, role]));
+
+  const upgrades = [
+    // Cashier loses staff:view (attribution now goes through `pos`).
+    { key: 'cashier', from: [...byKey.get('cashier').permissions, 'staff:view'] },
+    // Manager gains pos:discount.
+    { key: 'manager', from: byKey.get('manager').permissions.filter((p) => p !== 'pos:discount') },
+    // Administrator is "everything except roles:manage", which now includes
+    // pos:discount; the old stored set is that minus the new permission.
+    {
+      key: 'administrator',
+      from: ALL_PERMISSIONS.filter((p) => p !== 'roles:manage' && p !== 'pos:discount'),
+    },
+  ];
+
+  for (const { key, from } of upgrades) {
+    const existing = await Role.findOne({ key }).select('permissions').lean();
+    if (!existing || !samePermissionSet(existing.permissions, from)) continue;
+    await Role.updateOne(
+      { key },
+      { $set: { permissions: byKey.get(key).permissions } }
+    );
+    console.log(`Updated untouched default role "${key}" to current default permissions`);
+  }
 }
 
 export async function getRoleByKey(key) {

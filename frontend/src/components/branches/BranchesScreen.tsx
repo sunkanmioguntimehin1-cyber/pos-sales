@@ -9,6 +9,7 @@ import { DeleteBranchModal } from './DeleteBranchModal';
 import { SkeletonTable } from '@/components/ui/Skeleton';
 import { useBranches, useCreateBranch, useUpdateBranch, useDeleteBranch, Branch } from '@/lib/hooks';
 import { useCan } from '@/lib/auth/can';
+import { SectionBar } from '@/components/shared/SectionBar';
 
 const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
 
@@ -71,6 +72,7 @@ export function BranchesScreen() {
 
   return (
     <div className="flex flex-col gap-4">
+      <SectionBar title="Locations" />
       <div className="grid grid-cols-3 gap-3">
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Total Locations</div>

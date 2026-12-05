@@ -1,5 +1,6 @@
 'use client';
 import { IconArrowDown, IconArrowUp, IconHistory } from '@/components/ui/Icons';
+import { SectionBar } from '@/components/shared/SectionBar';
 import { InventoryItem, StockLog } from './types';
 
 interface StockHistoryPanelProps {
@@ -48,7 +49,7 @@ export function StockHistoryPanel({ product, logs }: StockHistoryPanelProps) {
   return (
     <div className="flex flex-col gap-5">
       <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
-        <div className="text-[10px] font-bold uppercase tracking-widest text-subtle mb-3">Current Stock</div>
+        <SectionBar title="Current Stock" className="mb-3" />
         <div className="grid grid-cols-3 gap-3">
           <div className="text-center p-3 bg-[var(--card)] rounded-lg border border-[var(--border)]">
             <div className="text-[10px] text-subtle mb-1">On Hand</div>
@@ -104,7 +105,7 @@ export function StockHistoryPanel({ product, logs }: StockHistoryPanelProps) {
       </div>
 
       <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
-        <div className="text-[10px] font-bold uppercase tracking-widest text-subtle mb-3">Product Info</div>
+        <SectionBar title="Product Info" className="mb-3" />
         <div className="grid grid-cols-2 gap-3 text-[12px]">
           <div>
             <div className="text-subtle">Code</div>

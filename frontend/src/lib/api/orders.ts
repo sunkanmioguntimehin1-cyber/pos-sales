@@ -1,4 +1,5 @@
 import api from './axios';
+import { appendPagination, toPagedResult, type PaginationMeta, type PaginationParams, type PagedResult } from './pagination';
 
 export interface OrderItem {
   productId: string;
@@ -82,17 +83,30 @@ export function getOrderBranchName(order: Pick<Order, 'branchId'>): string | und
   return nameOf(order.branchId);
 }
 
+export type OrderListParams = {
+  status?: string; branchId?: string; customerId?: string; startDate?: string; endDate?: string;
+} & PaginationParams;
+
+function ordersQuery(params?: OrderListParams): string {
+  const searchParams = new URLSearchParams();
+  if (params?.status) searchParams.set('status', params.status);
+  if (params?.branchId) searchParams.set('branchId', params.branchId);
+  if (params?.customerId) searchParams.set('customerId', params.customerId);
+  if (params?.startDate) searchParams.set('startDate', params.startDate);
+  if (params?.endDate) searchParams.set('endDate', params.endDate);
+  appendPagination(searchParams, params);
+  const query = searchParams.toString();
+  return `/api/orders${query ? `?${query}` : ''}`;
+}
+
 export const ordersApi = {
-  getAll: (params?: { status?: string; branchId?: string; customerId?: string; startDate?: string; endDate?: string }) => {
-    const searchParams = new URLSearchParams();
-    if (params?.status) searchParams.set('status', params.status);
-    if (params?.branchId) searchParams.set('branchId', params.branchId);
-    if (params?.customerId) searchParams.set('customerId', params.customerId);
-    if (params?.startDate) searchParams.set('startDate', params.startDate);
-    if (params?.endDate) searchParams.set('endDate', params.endDate);
-    const query = searchParams.toString();
-    return api.get<{ orders: Order[] }>(`/api/orders${query ? `?${query}` : ''}`).then(res => res.data.orders);
-  },
+  getAll: (params?: OrderListParams) =>
+    api.get<{ orders: Order[]; pagination?: PaginationMeta }>(ordersQuery(params)).then(res => res.data.orders),
+
+  /** Same list, with the pagination metadata the pager UI needs. */
+  getAllPaged: (params?: OrderListParams): Promise<PagedResult<Order>> =>
+    api.get<{ orders: Order[]; pagination?: PaginationMeta }>(ordersQuery(params))
+      .then(res => toPagedResult(res.data.orders, res.data.pagination, params)),
   
   getById: (orderId: string) => 
     api.get<{ order: Order }>(`/api/orders/${orderId}`).then(res => res.data.order),

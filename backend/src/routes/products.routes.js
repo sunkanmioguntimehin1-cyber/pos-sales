@@ -20,7 +20,10 @@ router.delete('/categories/:categoryId', requirePermission('products:manage'), d
 
 router.get('/', requirePermission('products:view'), getProducts);
 router.post('/', requirePermission('products:manage'), createProduct);
-router.get('/export/inventory', requirePermission('stock:view'), exportInventoryXlsx);
+// Bulk export of the whole inventory is a stock-management act, not a
+// viewing one: `stock:view` is held by cashiers for the inventory screens,
+// while `stock:manage` is held by the people responsible for the stock.
+router.get('/export/inventory', requirePermission('stock:manage'), exportInventoryXlsx);
 // `/movements` is the Movement Log feed and must be matched before the
 // `/:productId/...` patterns below, or "movements" would be cast to an id.
 router.get('/movements', requirePermission('stock:view'), getMovements);

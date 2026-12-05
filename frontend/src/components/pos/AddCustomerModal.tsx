@@ -4,6 +4,7 @@ import { useForm } from 'react-hook-form';
 import toast from 'react-hot-toast';
 import { Modal } from '@/components/ui/Modal';
 import { IconUser } from '@/components/ui/Icons';
+import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
 
 interface AddCustomerModalProps {
   isOpen: boolean;
@@ -96,9 +97,10 @@ export function AddCustomerModal({ isOpen, onClose, onAdd }: AddCustomerModalPro
         </div>
       </div>
 
-      <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-3">
+      <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4">
+        <SectionBar title="Customer details" />
         <div>
-          <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">
+          <label className={formLabelCls}>
             Full Name *
           </label>
           <input
@@ -113,7 +115,7 @@ export function AddCustomerModal({ isOpen, onClose, onAdd }: AddCustomerModalPro
         </div>
 
         <div>
-          <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">
+          <label className={formLabelCls}>
             Phone Number *
           </label>
           <input
@@ -122,13 +124,13 @@ export function AddCustomerModal({ isOpen, onClose, onAdd }: AddCustomerModalPro
             className={`w-full h-9 px-3 bg-[var(--surface-2)] border rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none transition-all ${
               errors.phone ? 'border-[var(--danger)] focus:border-[var(--danger)]' : 'border-[var(--border-strong)] focus:border-[var(--primary)]'
             }`}
-            placeholder="+31 6 1234 5678"
+            placeholder="0803 000 0000"
           />
           {errors.phone && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.phone.message}</span>}
         </div>
 
         <div>
-          <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">
+          <label className={formLabelCls}>
             Email Address *
           </label>
           <input
@@ -145,9 +147,10 @@ export function AddCustomerModal({ isOpen, onClose, onAdd }: AddCustomerModalPro
           {errors.email && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.email.message}</span>}
         </div>
 
+        <SectionBar title="Important dates & notes" />
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">
+            <label className={formLabelCls}>
               Wedding Anniversary
             </label>
             <input
@@ -157,7 +160,7 @@ export function AddCustomerModal({ isOpen, onClose, onAdd }: AddCustomerModalPro
             />
           </div>
           <div>
-            <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">
+            <label className={formLabelCls}>
               Proposal Anniversary
             </label>
             <input
@@ -169,7 +172,7 @@ export function AddCustomerModal({ isOpen, onClose, onAdd }: AddCustomerModalPro
         </div>
 
         <div>
-          <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">
+          <label className={formLabelCls}>
             Address
           </label>
           <input
@@ -181,7 +184,7 @@ export function AddCustomerModal({ isOpen, onClose, onAdd }: AddCustomerModalPro
         </div>
 
         <div>
-          <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">
+          <label className={formLabelCls}>
             Notes
           </label>
           <textarea

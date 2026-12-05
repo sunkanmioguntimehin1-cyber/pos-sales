@@ -22,8 +22,31 @@ function toObjectId(value) {
  *   fromBranchId?: string, toBranchId?: string, ref?: string, note?: string, staffId?: string
  * }>} entries
  */
+/**
+ * Collapses entries that describe the same movement (same source document,
+ * product, location and type) into one summed entry. An order listing a
+ * product twice is one shelf movement of the total, and one ledger row keeps
+ * the Movement Log — and the retry check in recordMovementsReliably, which
+ * counts rows per source document — unambiguous.
+ */
+function aggregateEntries(entries) {
+  const byKey = new Map();
+  for (const entry of entries) {
+    const key = [entry.source, entry.sourceId, entry.productId, entry.branchId, entry.type].join('|');
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.quantity += entry.quantity;
+    } else {
+      byKey.set(key, { ...entry });
+    }
+  }
+  return [...byKey.values()].filter((entry) => entry.quantity !== 0);
+}
+
 export async function recordMovements(entries) {
-  const scoped = entries.filter((entry) => entry?.productId && entry?.branchId && entry.quantity !== 0);
+  const scoped = aggregateEntries(
+    entries.filter((entry) => entry?.productId && entry?.branchId && entry.quantity !== 0)
+  );
   if (scoped.length === 0) return 0;
 
   const [products, staffByRole] = await Promise.all([
@@ -62,6 +85,52 @@ export async function recordMovements(entries) {
   );
 
   return result.length;
+}
+
+/**
+ * recordMovements with one verified retry, for paths where the stock has
+ * already moved and the ledger row is the only evidence of why.
+ *
+ * A failed insert is ambiguous: the write may have landed before the error
+ * surfaced, so blindly retrying could double-log the movement. Instead, on
+ * failure this counts the rows already stored for the source document:
+ * all present means the first attempt landed; none present means a retry is
+ * safe; some present is a partial write that must be reconciled by hand, so
+ * it throws rather than guessing. Callers decide how to surface a throw —
+ * the sale itself is never silently un-logged.
+ *
+ * All entries must share one source/sourceId/type, and that triple must
+ * identify a single originating movement (one order's sale rows, the same
+ * order's restock rows, one transfer) — the row count is only meaningful
+ * then. Do not use this for `adjust`/`create` entries, whose sourceId is a
+ * product that accumulates entries over its lifetime.
+ */
+export async function recordMovementsReliably(entries) {
+  const scoped = aggregateEntries(
+    entries.filter((entry) => entry?.productId && entry?.branchId && entry.quantity !== 0)
+  );
+  if (scoped.length === 0) return 0;
+
+  try {
+    return await recordMovements(scoped);
+  } catch (firstError) {
+    const { source, sourceId, type } = scoped[0];
+    const alreadyLogged = await StockLog.countDocuments({
+      source,
+      sourceId: toObjectId(sourceId),
+      type,
+    });
+
+    if (alreadyLogged >= scoped.length) return alreadyLogged;
+    if (alreadyLogged > 0) {
+      throw new Error(
+        `Stock movement log partially written for ${source} ${sourceId}: ` +
+        `${alreadyLogged} of ${scoped.length} entries stored (${firstError.message})`
+      );
+    }
+    // Nothing landed, so one retry cannot duplicate anything.
+    return recordMovements(scoped);
+  }
 }
 
 function movementsFilter({ productId, branchId, type, startDate, endDate } = {}) {

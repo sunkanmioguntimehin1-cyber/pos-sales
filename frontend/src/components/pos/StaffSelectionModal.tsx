@@ -131,7 +131,8 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList }: St
                   </div>
                   <div className="flex-1 text-left">
                     <div className="text-[13px] font-semibold text-[var(--text)]">{staff.name}</div>
-                    <div className="text-[11px] text-subtle">{staff.email}</div>
+                    {/* Email is stripped for pos-only callers; fall back to role. */}
+                    <div className="text-[11px] text-subtle">{staff.email || staff.roleName || staff.role}</div>
                   </div>
                   <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${staff.roleColor ?? roleColors[staff.role] ?? 'bg-[var(--primary-soft)] text-[var(--primary)]'}`}>
                     {staff.roleName ?? roleLabels[staff.role] ?? staff.role}

@@ -22,7 +22,11 @@ export function patchLists<T>(
   prefix: readonly unknown[],
   updater: (current: T[]) => T[],
 ) {
-  queryClient.setQueriesData<T[]>({ queryKey: prefix }, (current) => updater(current ?? []));
+  queryClient.setQueriesData<T[]>({ queryKey: prefix }, (current) =>
+    // Paged list queries share the prefix but cache { items, pagination };
+    // leave those untouched — the mutation's invalidation refetches them.
+    current !== undefined && !Array.isArray(current) ? current : updater(current ?? []),
+  );
 }
 
 export function restoreLists<T>(
