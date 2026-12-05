@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLogin } from "@/lib/hooks";
 import { useAuthStore } from "@/store/authStore";
@@ -26,7 +27,6 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState("");
-  const [showForgotHelp, setShowForgotHelp] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -161,26 +161,14 @@ export default function LoginPage() {
             <div>
               <div className="flex items-center justify-between">
                 <label htmlFor="password" className="form-label">Password</label>
-                <button
-                  type="button"
-                  onClick={() => setShowForgotHelp((v) => !v)}
-                  aria-expanded={showForgotHelp}
+                <Link
+                  href="/forgot-password"
                   className="mb-1.5 text-[11.5px] font-semibold"
                   style={{ color: "var(--primary)" }}
                 >
                   Forgot password?
-                </button>
+                </Link>
               </div>
-              {showForgotHelp && (
-                <div
-                  className="mb-2 rounded-xl border px-4 py-3 text-[12.5px] text-muted"
-                  style={{ backgroundColor: "var(--input-bg)", borderColor: "var(--border)" }}
-                >
-                  There is no email reset for this system. Ask your store admin
-                  to reset your password from Staff management, then sign in
-                  with the new password.
-                </div>
-              )}
               <div className="relative">
                 <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-subtle">
                   <IconLock size={15} />
