@@ -4,12 +4,88 @@ import { Category } from '../models/category.model.js';
 import { Stock } from '../models/stock.model.js';
 import { Branch } from '../models/branch.model.js';
 import { respondWithError } from '../utils/respondWithError.js';
-import { generateBarcode } from '../utils/barcode.js';
+import { generateBarcode, isEan13 } from '../utils/barcode.js';
 import { parsePagination, paginationMeta } from '../utils/pagination.js';
 import { parseInteger, parseNonNegativeInteger } from '../utils/quantity.js';
 
 /** Cost fields are visible/editable only with `products:cost`. */
 const COST_FIELDS = ['costPrice', 'overheadCost', 'operatingCost'];
+
+/**
+ * Normalises a supplied SKU/barcode: trims, and treats blank as absent.
+ * Absent matters — the unique indexes on these fields are sparse, so a
+ * missing value never collides, but an empty string is a value and every
+ * product saved with '' would collide with the next.
+ */
+function normalizeCode(value) {
+  if (value === undefined || value === null) return undefined;
+  const trimmed = String(value).trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
+/**
+ * Barcode format rule for a supplied (not generated) barcode:
+ *  - 4–64 characters of letters, digits, dot, underscore or hyphen — this
+ *    deliberately accepts internal codes (e.g. "PRD-AB12", Code 39 style)
+ *    and does not force EAN on a shop that labels its own shelves;
+ *  - BUT a value that looks like an EAN-13 (exactly 13 digits) must carry
+ *    a valid EAN-13 check digit, because a 13-digit number with a bad
+ *    checksum is almost certainly a mistyped/scanned-wrong real barcode,
+ *    and accepting it would make the product unscannable at the till.
+ * Returns an error string, or null when acceptable/absent.
+ */
+function barcodeFormatError(barcode) {
+  if (barcode === undefined) return null;
+  if (barcode.length < 4 || barcode.length > 64 || !/^[A-Za-z0-9._-]+$/.test(barcode)) {
+    return 'Barcode must be 4-64 characters using only letters, digits, dot, underscore or hyphen';
+  }
+  if (/^\d{13}$/.test(barcode) && !isEan13(barcode)) {
+    return 'Barcode looks like an EAN-13 but its check digit is invalid';
+  }
+  return null;
+}
+
+/** SKU format: same charset family as barcodes, internal codes welcome. */
+function skuFormatError(sku) {
+  if (sku === undefined) return null;
+  if (sku.length > 64 || !/^[A-Za-z0-9._\/-]+$/.test(sku)) {
+    return 'SKU must be at most 64 characters using only letters, digits, dot, underscore, slash or hyphen';
+  }
+  return null;
+}
+
+/**
+ * Friendly duplicate check for barcode/SKU, run before the write so the
+ * caller gets a clear 409 naming the clash instead of a raw duplicate-key
+ * 500. The unique sparse indexes remain the real enforcement (this check
+ * cannot see a concurrent insert); catchDuplicateCodeError below maps
+ * that race to the same 409.
+ */
+async function findCodeClash({ sku, barcode }, excludeProductId) {
+  const clauses = [];
+  if (sku !== undefined) clauses.push({ sku });
+  if (barcode !== undefined) clauses.push({ barcode });
+  if (clauses.length === 0) return null;
+
+  const clash = await Product.findOne({
+    $or: clauses,
+    ...(excludeProductId ? { _id: { $ne: excludeProductId } } : {}),
+  }).select('name sku barcode').lean();
+  if (!clash) return null;
+
+  const field = barcode !== undefined && clash.barcode === barcode ? 'barcode' : 'sku';
+  const value = field === 'barcode' ? barcode : sku;
+  return `A product with ${field} "${value}" already exists (${clash.name})`;
+}
+
+/** Maps a Mongo duplicate-key error on sku/barcode to a friendly message. */
+function duplicateCodeMessage(error) {
+  if (error?.code !== 11000) return null;
+  const field = Object.keys(error.keyPattern || error.keyValue || {})[0];
+  if (field !== 'sku' && field !== 'barcode') return null;
+  const value = error.keyValue?.[field];
+  return `A product with ${field}${value ? ` "${value}"` : ''} already exists`;
+}
 
 function canSeeCost(req) {
   return (req.user?.permissions || []).includes('products:cost');
@@ -29,7 +105,7 @@ function presentProduct(product, req) {
   return presented;
 }
 import {
-  getHeadOfficeId, getProductStockLevels, setLocationStock, adjustLocationStock, getLocationStock, InsufficientStockError,
+  getHeadOfficeId, getProductStockLevels, setLocationStock, adjustLocationStock, getLocationStock, InsufficientStockError, reconcileProductStock,
 } from '../services/stock.service.js';
 import { recordMovements, getMovements as getStockMovements } from '../services/stockLog.service.js';
 
@@ -160,15 +236,28 @@ export async function createProduct(req, res) {
       return;
     }
 
+    const cleanSku = normalizeCode(sku);
+    const suppliedBarcode = normalizeCode(barcode);
+    const formatError = skuFormatError(cleanSku) || barcodeFormatError(suppliedBarcode);
+    if (formatError) {
+      res.status(400).json({ error: formatError });
+      return;
+    }
+    const clash = await findCodeClash({ sku: cleanSku, barcode: suppliedBarcode });
+    if (clash) {
+      res.status(409).json({ error: clash });
+      return;
+    }
+
     const headOfficeId = await getHeadOfficeId();
 
     const product = new Product({
       name,
-      sku,
+      sku: cleanSku,
       // Every product gets a scannable barcode. The form generates one
       // client-side; anything created elsewhere (inventory, API) falls back
       // to a server-generated EAN-13 here.
-      barcode: barcode || generateBarcode(),
+      barcode: suppliedBarcode || generateBarcode(),
       description,
       size,
       colour,
@@ -189,22 +278,42 @@ export async function createProduct(req, res) {
       ...(taxable === undefined ? {} : { taxable: Boolean(taxable) }),
     });
 
-    await product.save();
+    // Save, mapping a duplicate-key race (the pre-check cannot see a
+    // concurrent insert) to the same friendly 409. A server-generated
+    // barcode that happens to collide is simply regenerated — the caller
+    // never chose it, so they should never see that failure.
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await product.save();
+        break;
+      } catch (error) {
+        const duplicate = duplicateCodeMessage(error);
+        if (duplicate && !suppliedBarcode && error.keyPattern?.barcode && attempt < 5) {
+          product.barcode = generateBarcode();
+          continue;
+        }
+        if (duplicate) {
+          res.status(409).json({ error: duplicate });
+          return;
+        }
+        throw error;
+      }
+    }
 
-    // New stock is always booked into the head office. Writing it here rather
-    // than on the product document is what lets a later transfer move the same
-    // units to a branch without inventing stock. The HQ row inherits the
-    // product threshold as its minimum target.
-    await setLocationStock(product._id, headOfficeId, openingStock, {
-      minQuantity: lowStockThreshold || 10,
-    });
-
-    // The opening quantity is a movement like any other: it enters the log so
-    // the Movement Log shows where a brand-new product's stock came from. If
-    // the log write fails, the product and its stock row are removed again —
-    // stock that exists without a ledger entry is exactly what the log is
-    // meant to prevent, and the caller can simply retry the create.
     try {
+      // New stock is always booked into the head office. Writing it here rather
+      // than on the product document is what lets a later transfer move the same
+      // units to a branch without inventing stock. The HQ row inherits the
+      // product threshold as its minimum target.
+      await setLocationStock(product._id, headOfficeId, openingStock, {
+        minQuantity: lowStockThreshold || 10,
+      });
+
+      // The opening quantity is a movement like any other: it enters the log so
+      // the Movement Log shows where a brand-new product's stock came from. If
+      // the log write fails, the product and its stock row are removed again —
+      // stock that exists without a ledger entry is exactly what the log is
+      // meant to prevent, and the caller can simply retry the create.
       await recordMovements([{
         productId: product._id,
         branchId: headOfficeId,
@@ -277,12 +386,56 @@ export async function updateProduct(req, res) {
       return;
     }
 
-    if (Object.keys(updates).length > 0) {
-      await Product.findByIdAndUpdate(
-        { _id: productId },
-        { $set: updates },
-        { runValidators: true }
-      );
+    // SKU/barcode: normalise (blank clears the code), validate format, and
+    // reject a code another product already holds with a friendly 409.
+    // Clearing uses $unset, not $set:'' — an empty string would collide
+    // under the sparse unique index with every other cleared product.
+    const clearedFields = [];
+    for (const field of ['sku', 'barcode']) {
+      if (updates[field] !== undefined) {
+        const clean = normalizeCode(updates[field]);
+        if (clean === undefined) {
+          delete updates[field];
+          clearedFields.push(field);
+        } else {
+          updates[field] = clean;
+        }
+      }
+    }
+    const formatError = skuFormatError(updates.sku) || barcodeFormatError(updates.barcode);
+    if (formatError) {
+      res.status(400).json({ error: formatError });
+      return;
+    }
+    const clash = await findCodeClash(
+      { sku: updates.sku, barcode: updates.barcode },
+      productId
+    );
+    if (clash) {
+      res.status(409).json({ error: clash });
+      return;
+    }
+
+    if (Object.keys(updates).length > 0 || clearedFields.length > 0) {
+      try {
+        await Product.findByIdAndUpdate(
+          { _id: productId },
+          {
+            ...(Object.keys(updates).length > 0 ? { $set: updates } : {}),
+            ...(clearedFields.length > 0
+              ? { $unset: Object.fromEntries(clearedFields.map((field) => [field, 1])) }
+              : {}),
+          },
+          { runValidators: true }
+        );
+      } catch (error) {
+        const duplicate = duplicateCodeMessage(error);
+        if (duplicate) {
+          res.status(409).json({ error: duplicate });
+          return;
+        }
+        throw error;
+      }
     }
 
     if (stockWasProvided) {
@@ -549,6 +702,11 @@ export async function setProductStockTarget(req, res) {
       { $set: { minQuantity: safe }, $setOnInsert: { quantity: 0 } },
       { upsert: true, new: true }
     );
+
+    // A target-only write moves no units, but it is still a stock-row write
+    // outside the stock service, so reconcile the denormalised total from
+    // the branch rows to keep Product.stock honest.
+    await reconcileProductStock(productId);
 
     res.json(toStockBreakdown(await getProductStockLevels(productId)));
   } catch (error) {

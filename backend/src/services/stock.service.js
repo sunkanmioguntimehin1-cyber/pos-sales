@@ -26,6 +26,33 @@ function toObjectId(value) {
 }
 
 /**
+ * Refuses a stock write for a product or branch that does not exist.
+ *
+ * Stock rows are keyed by bare ObjectIds with no foreign-key enforcement,
+ * so an upsert for a deleted/typo'd product or a phantom branch would
+ * happily create an orphan row: units booked somewhere no screen can reach,
+ * inflating nothing visible yet corrupting every later total. Controllers
+ * validate first and answer 404; this guard is the last line so no internal
+ * path (product edit, transfer, order compensation) can write phantom
+ * stock either. Two indexed existence checks per write — negligible for
+ * one shop, and only on writes.
+ */
+export async function assertProductAndBranchExist(productId, branchId) {
+  if (!mongoose.isValidObjectId(productId)) {
+    throw new Error(`Invalid product id: ${productId}`);
+  }
+  if (!mongoose.isValidObjectId(branchId)) {
+    throw new Error(`Invalid branch id: ${branchId}`);
+  }
+  const [product, branch] = await Promise.all([
+    Product.exists({ _id: toObjectId(productId) }),
+    Branch.exists({ _id: toObjectId(branchId) }),
+  ]);
+  if (!product) throw new Error(`Product ${productId} not found — refusing to write orphan stock`);
+  if (!branch) throw new Error(`Branch ${branchId} not found — refusing to book stock to a phantom branch`);
+}
+
+/**
  * Guarantees the app has exactly one head office and returns it.
  *
  * Idempotent and self-healing, because three different things depend on it
@@ -118,6 +145,17 @@ export async function syncProductStockTotal(productId) {
   return total;
 }
 
+/**
+ * Reconciliation entry point: recompute the denormalised Product.stock from
+ * the per-branch rows (the source of truth). Every stock write in this
+ * service already calls syncProductStockTotal, so drift can only arrive via
+ * writes that bypass the service or predate it; the boot backfill runs this
+ * for every product to repair exactly that.
+ */
+export async function reconcileProductStock(productId) {
+  return syncProductStockTotal(productId);
+}
+
 /** Sets the absolute quantity held at one location. */
 export async function setLocationStock(productId, branchId, quantity, { minQuantity } = {}) {
   // Units are whole things. Callers validate user input and answer 400; this
@@ -127,6 +165,8 @@ export async function setLocationStock(productId, branchId, quantity, { minQuant
     throw new Error(`Stock quantity must be a non-negative integer, got ${quantity}`);
   }
   const safeQuantity = Number(quantity);
+
+  await assertProductAndBranchExist(productId, branchId);
 
   const set = { quantity: safeQuantity };
   const setOnInsert = {};
@@ -170,6 +210,8 @@ export async function adjustLocationStock(productId, branchId, delta, { allowNeg
   const change = Number(delta);
   if (change === 0) return getLocationStock(productId, branchId);
 
+  await assertProductAndBranchExist(productId, branchId);
+
   const filter = { productId: toObjectId(productId), branchId: toObjectId(branchId) };
   const existing = await Stock.findOne(filter).select('quantity').lean();
 
@@ -179,11 +221,25 @@ export async function adjustLocationStock(productId, branchId, delta, { allowNeg
     }
     // The whole row is new (first time a transfer touches this shelf here), so
     // it also inherits the product's default minimum target.
-    await Stock.create({
-      ...filter,
-      quantity: Math.max(0, change),
-      minQuantity: await defaultTarget(productId),
-    });
+    try {
+      await Stock.create({
+        ...filter,
+        quantity: Math.max(0, change),
+        minQuantity: await defaultTarget(productId),
+      });
+    } catch (error) {
+      // A concurrent write created the row first (unique product+branch
+      // index). Fall through to an atomic increment on that row instead of
+      // failing a legitimate stock movement.
+      if (error?.code !== 11000) throw error;
+      const updated = await Stock.findOneAndUpdate(
+        filter,
+        { $inc: { quantity: Math.max(0, change) } },
+        { new: true }
+      );
+      await syncProductStockTotal(productId);
+      return updated.quantity;
+    }
     return syncProductStockTotal(productId);
   }
 
@@ -254,33 +310,49 @@ export async function transferStock({ productId, fromBranchId, toBranchId, quant
 }
 
 /**
- * Seeds a head-office stock row for every product that has none.
+ * Seeds a head-office stock row for every product that has none, and
+ * reconciles every product's denormalised total.
  *
- * Runs on every boot. Uses $setOnInsert so a restart is a no-op and can never
- * clobber a quantity that has since been sold, transferred or adjusted.
+ * Runs on every boot. The legacy Product.stock figure is only trusted as
+ * opening head-office stock when the product has NO per-branch rows at
+ * all. If branch rows already exist they are the source of truth: seeding
+ * HQ with the legacy total on top of them would double-count the same
+ * units (40 at a branch + 40 "backfilled" at HQ = 80 from nowhere), so in
+ * that case the HQ row is created at zero. Either way Product.stock is
+ * then recomputed from the branch rows, repairing any drift left by
+ * writes that bypassed this service.
  */
 export async function backfillHeadOfficeStock() {
   const headOffice = await ensureHeadOffice();
   const products = await Product.find({}, { _id: 1, stock: 1, lowStockThreshold: 1 }).lean();
   if (products.length === 0) return 0;
 
-  // Work out which rows this boot will actually insert, so the movement log
-  // only records stock that genuinely appeared at the head office now — a
-  // restart that inserts nothing must log nothing.
-  const existingRows = await Stock.find(
-    { branchId: headOffice._id },
-    { productId: 1 }
-  ).lean();
-  const alreadyStocked = new Set(existingRows.map((row) => String(row.productId)));
-  const inserted = products.filter((product) => !alreadyStocked.has(String(product._id)));
+  // Which products already hold stock rows, and where. A product with rows
+  // anywhere must not be re-seeded from its legacy total.
+  const allRows = await Stock.find({}, { productId: 1, branchId: 1 }).lean();
+  const productsWithRows = new Set(allRows.map((row) => String(row.productId)));
+  const alreadyAtHeadOffice = new Set(
+    allRows
+      .filter((row) => String(row.branchId) === String(headOffice._id))
+      .map((row) => String(row.productId))
+  );
+  const inserted = products.filter((product) => !alreadyAtHeadOffice.has(String(product._id)));
+  // Only these genuinely gain units at head office now: no rows anywhere,
+  // so the legacy total is their opening stock. The rest get an empty HQ
+  // row so every product is represented at head office.
+  const seededFromLegacy = inserted.filter(
+    (product) => !productsWithRows.has(String(product._id))
+  );
 
-  const result = await Stock.bulkWrite(
-    products.map((product) => ({
+  const result = inserted.length === 0
+    ? { upsertedCount: 0 }
+    : await Stock.bulkWrite(
+    inserted.map((product) => ({
       updateOne: {
         filter: { productId: product._id, branchId: headOffice._id },
         update: {
           $setOnInsert: {
-            quantity: product.stock || 0,
+            quantity: productsWithRows.has(String(product._id)) ? 0 : (product.stock || 0),
             minQuantity: product.lowStockThreshold || 0,
           },
         },
@@ -288,13 +360,13 @@ export async function backfillHeadOfficeStock() {
       },
     })),
     { ordered: false }
-  );
+    );
 
   // Backfilled units are a stock write like any other, so they enter the
   // Movement Log. If the log write fails, remove the rows just inserted and
   // fail the boot: unlogged stock that the next restart would treat as
   // pre-existing (and never log) is worse than a loud, retryable failure.
-  const logEntries = inserted
+  const logEntries = seededFromLegacy
     .filter((product) => (product.stock || 0) > 0)
     .map((product) => ({
       productId: product._id,
@@ -319,6 +391,31 @@ export async function backfillHeadOfficeStock() {
         `Head office stock backfill rolled back: movement log write failed (${error.message})`
       );
     }
+  }
+
+  // Reconcile the denormalised total for every product from its branch
+  // rows. One aggregate for the whole catalogue, then only write the
+  // products whose stored total actually drifted.
+  const totals = await Stock.aggregate([
+    { $group: { _id: '$productId', total: { $sum: '$quantity' } } },
+  ]);
+  const totalByProduct = new Map(totals.map((row) => [String(row._id), row.total]));
+  const drifted = products.filter(
+    (product) => (product.stock || 0) !== (totalByProduct.get(String(product._id)) ?? 0)
+  );
+  if (drifted.length > 0) {
+    await Product.bulkWrite(
+      drifted.map((product) => ({
+        updateOne: {
+          filter: { _id: product._id },
+          update: { $set: { stock: totalByProduct.get(String(product._id)) ?? 0 } },
+        },
+      })),
+      { ordered: false }
+    );
+    console.log(
+      `Reconciled Product.stock from per-branch rows for ${drifted.length} product(s)`
+    );
   }
 
   return result.upsertedCount ?? 0;

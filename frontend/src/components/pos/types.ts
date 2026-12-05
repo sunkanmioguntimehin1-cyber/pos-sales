@@ -11,25 +11,44 @@ export interface CartItem extends Product {
 export type BranchStock = ProductStockLevel;
 
 export type PaymentMethod = 'cash' | 'transfer' | 'pos';
-export type BankType = 'gtb' | 'firstbank';
-export type POSMachineType = string;
 
+/**
+ * Banks and POS terminals are configured by the shop in
+ * Settings → Payment Methods — there are no hardcoded/default banks.
+ * Read them from `store.settings.paymentMethods` with these helpers
+ * (re-exported here for the POS screen's convenience):
+ *
+ * - `getEnabledBanks(paymentMethods)` / `getEnabledTerminals(paymentMethods)`
+ *   — what the till may offer right now (configured + enabled + method on).
+ * - `getConfiguredBanks` / `getConfiguredTerminals` — everything configured,
+ *   including disabled entries.
+ * - `normalizePaymentMethods(paymentMethods)` — the whole config in the
+ *   current shape, tolerant of legacy/partial data.
+ */
+export type { TransferBank, PosTerminalConfig, PaymentMethodConfig } from '@/lib/api/store';
+export {
+  getConfiguredBanks,
+  getEnabledBanks,
+  getConfiguredTerminals,
+  getEnabledTerminals,
+  normalizePaymentMethods,
+} from '@/lib/api/store';
+
+/**
+ * One leg of a split payment. For a transfer, `bankId`/`bankName` identify
+ * the configured bank account the customer paid into; for a POS payment,
+ * `terminalId` is the configured terminal's `id` and `terminalName` its
+ * display name. Names are snapshotted so a receipt still reads correctly
+ * after the bank/terminal is renamed or removed in Settings.
+ */
 export interface SplitPayment {
   id: string;
   method: PaymentMethod;
-  bank?: BankType;
-  posMachine?: POSMachineType;
+  bankId?: string;
+  bankName?: string;
+  terminalId?: string;
+  terminalName?: string;
   amount: number;
 }
-
-export const BANKS: { id: BankType; name: string }[] = [
-  { id: 'gtb', name: 'GTBank' },
-  { id: 'firstbank', name: 'FirstBank' },
-];
-
-export const POS_MACHINES: { id: POSMachineType; name: string }[] = [
-  { id: 'gtb_pos', name: 'GTBank POS' },
-  { id: 'firstbank_pos', name: 'FirstBank POS' },
-];
 
 export const CATEGORIES = ['All', 'Electronics', 'Cases', 'Accessories', 'Cables'];

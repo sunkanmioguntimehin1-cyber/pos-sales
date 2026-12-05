@@ -36,6 +36,18 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList }: St
     setError('');
   };
 
+  // The passcode field must always start empty: clear any previous entry
+  // (and selection) whenever the modal opens or closes, so a PIN typed for
+  // one sale/staff member can never linger into the next. There is no
+  // default/prefilled PIN anywhere — `pin` only ever holds typed digits.
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
+  if (prevIsOpen !== isOpen) {
+    setPrevIsOpen(isOpen);
+    setSelectedStaff(null);
+    setPin('');
+    setError('');
+  }
+
   const handleSelectStaff = (staff: Staff) => {
     setSelectedStaff(staff);
     setPin('');
@@ -145,16 +157,34 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList }: St
 
         {selectedStaff && !noPasscode && (
           <div className="flex flex-col gap-2">
-            <label className="text-[10px] font-bold uppercase tracking-widest text-subtle flex items-center gap-1.5">
+            <label
+              htmlFor="staff-pin-entry"
+              className="text-[10px] font-bold uppercase tracking-widest text-subtle flex items-center gap-1.5"
+            >
               <IconLock size={12} /> Enter {selectedStaff.name.split(' ')[0]}&apos;s passcode
             </label>
+            {/*
+              Starts and stays empty until typed — the placeholder is words,
+              not dots, so it never looks prefilled. autoComplete="one-time-code"
+              (browsers largely ignore "off" on password fields) plus a
+              non-credential name/id tells browsers and password managers this
+              is a transient staff PIN, not a saved account password to fill in.
+            */}
             <input
+              id="staff-pin-entry"
+              name="staff-pin-entry"
               type="password"
               inputMode="numeric"
-              autoComplete="off"
+              autoComplete="one-time-code"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              data-1p-ignore="true"
+              data-lpignore="true"
               value={pin}
               maxLength={6}
-              placeholder="••••"
+              placeholder="Enter passcode"
+              autoFocus
               onChange={(e) => {
                 setPin(e.target.value.replace(/\D/g, '').slice(0, 6));
                 if (error) setError('');
@@ -162,7 +192,9 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList }: St
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && canConfirm) handleConfirm();
               }}
-              className="h-11 px-3 text-center text-[20px] tracking-[0.5em] bg-[var(--input-bg)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] focus:border-[var(--primary)] focus:outline-none transition-colors"
+              className={`h-11 px-3 text-center bg-[var(--input-bg)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] placeholder:text-subtle placeholder:tracking-normal placeholder:text-[13px] focus:border-[var(--primary)] focus:outline-none transition-colors ${
+                pin ? 'text-[20px] tracking-[0.5em]' : 'text-[13px] tracking-normal'
+              }`}
             />
             {error && (
               <div className="text-[12px] text-[var(--danger)] font-medium">{error}</div>

@@ -1,12 +1,38 @@
 import mongoose, { Schema } from 'mongoose';
 import { applyIdVirtual } from './plugins/applyIdVirtual.js';
 
+/**
+ * A bank account the shop accepts transfers into. Configured by the shop in
+ * Settings → Payment Methods — there are no default banks. `id` is a
+ * client-generated stable identifier used to reference the account on sales.
+ */
+const transferBankSchema = new Schema(
+  {
+    id: { type: String, required: true, trim: true, maxlength: 100 },
+    bankName: { type: String, required: true, trim: true, maxlength: 80 },
+    accountName: { type: String, trim: true, default: '', maxlength: 120 },
+    accountNumber: { type: String, trim: true, default: '', maxlength: 40 },
+    enabled: { type: Boolean, default: true },
+  },
+  { _id: false }
+);
+
+/**
+ * A POS machine the shop accepts card payments on. Configured by the shop in
+ * Settings → Payment Methods — there are no default terminals.
+ *
+ * `type` is the legacy pre-configurable shape ('gtb' | 'firstbank' | 'other').
+ * It is kept, optional and without a default, only so existing documents can
+ * still be read and migrated to `provider` on read; new writes never set it.
+ */
 const posTerminalSchema = new Schema(
   {
-    id: { type: String, required: true, trim: true },
-    name: { type: String, required: true, trim: true },
+    id: { type: String, required: true, trim: true, maxlength: 100 },
+    name: { type: String, required: true, trim: true, maxlength: 80 },
+    provider: { type: String, trim: true, default: '', maxlength: 80 },
+    terminalId: { type: String, trim: true, default: '', maxlength: 64 },
     enabled: { type: Boolean, default: true },
-    type: { type: String, enum: ['gtb', 'firstbank', 'other'], default: 'other' },
+    type: { type: String, enum: ['gtb', 'firstbank', 'other'] },
   },
   { _id: false }
 );
@@ -34,24 +60,29 @@ const storeSchema = new Schema(
       discount: {
         rate: { type: Number, default: 0, min: 0, max: 100 },
       },
+      /**
+       * Payment methods available at the till. The shop adds its own banks
+       * and POS terminals; a fresh store starts with none configured.
+       *
+       * `transfer.gtb` / `transfer.firstbank` (and the matching `pos.*`
+       * flags) are the legacy hardcoded-bank shape. They are kept optional
+       * with NO default purely so existing documents can be read and
+       * migrated on read (see store.controller.js); saving the new shape
+       * clears them so deleted banks never resurrect.
+       */
       paymentMethods: {
         cash: { type: Boolean, default: true },
         transfer: {
           enabled: { type: Boolean, default: true },
-          gtb: { type: Boolean, default: true },
-          firstbank: { type: Boolean, default: true },
+          banks: { type: [transferBankSchema], default: () => [] },
+          gtb: { type: Boolean },
+          firstbank: { type: Boolean },
         },
         pos: {
           enabled: { type: Boolean, default: true },
+          terminals: { type: [posTerminalSchema], default: () => [] },
           gtb: { type: Boolean },
           firstbank: { type: Boolean },
-          terminals: {
-            type: [posTerminalSchema],
-            default: () => [
-              { id: 'gtb_pos', name: 'GTBank POS', enabled: true, type: 'gtb' },
-              { id: 'firstbank_pos', name: 'FirstBank POS', enabled: true, type: 'firstbank' },
-            ],
-          },
         },
       },
     },

@@ -25,7 +25,7 @@ export interface StockTransfer {
   fromBranchId: string | PopulatedBranchRef;
   toBranchId: string | PopulatedBranchRef;
   items: TransferItem[];
-  status: 'completed' | 'cancelled';
+  status: 'pending' | 'completed' | 'cancelled' | 'failed';
   staffId?: string | PopulatedStaffRef | null;
   notes?: string;
   createdAt: string;
@@ -35,8 +35,15 @@ export interface CreateTransferData {
   fromBranchId: string;
   toBranchId: string;
   items: { productId: string; productName?: string; quantity: number }[];
-  staffId?: string;
   notes?: string;
+  /**
+   * Client-generated UUID, one per submit attempt. The server records it
+   * with the transfer; a repeat submit with the same key (double-tap,
+   * network retry) returns the original transfer instead of moving the
+   * stock again. Attribution is taken from the signed-in user server-side,
+   * so there is deliberately no staffId here to forge.
+   */
+  idempotencyKey?: string;
 }
 
 function nameOf(value: string | { name: string } | null | undefined): string | undefined {

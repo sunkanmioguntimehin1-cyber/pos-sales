@@ -10,7 +10,7 @@ const ADMINISTRATOR_PERMISSIONS = ALL_PERMISSIONS.filter((permission) => permiss
  * cost, overhead and operating costs stay hidden in the UI.
  */
 const MID_ADMIN_PERMISSIONS = [
-  'pos',
+  'pos', 'pos:any-branch',
   'products:view', 'products:manage',
   'stock:view', 'stock:manage', 'stock:transfer',
   'orders:view', 'orders:manage',
@@ -74,7 +74,7 @@ export const DEFAULT_ROLES = [
     name: 'Manager',
     description: 'Runs the store day to day',
     permissions: [
-      'pos', 'pos:discount',
+      'pos', 'pos:discount', 'pos:any-branch',
       'products:view', 'products:manage', 'products:cost',
       'stock:view', 'stock:manage', 'stock:transfer',
       'orders:view', 'orders:manage',
@@ -189,6 +189,38 @@ async function migrateUntouchedDefaultRoles() {
     {
       key: 'administrator',
       from: ALL_PERMISSIONS.filter((p) => p !== 'roles:manage' && p !== 'pos:discount'),
+    },
+    // pos:any-branch (sell from any branch, not just the assigned one):
+    // untouched manager / mid-admin / administrator defaults gain it so
+    // existing installs keep managers covering any till, while cashiers —
+    // who never held it — become locked to their assigned branch. A
+    // customised role (any difference from the old default) is left alone
+    // and needs the permission granted manually on the Roles screen.
+    {
+      key: 'manager',
+      from: byKey.get('manager').permissions.filter((p) => p !== 'pos:any-branch'),
+    },
+    {
+      key: 'mid-admin',
+      from: byKey.get('mid-admin').permissions.filter((p) => p !== 'pos:any-branch'),
+    },
+    {
+      key: 'administrator',
+      from: ALL_PERMISSIONS.filter((p) => p !== 'roles:manage' && p !== 'pos:any-branch'),
+    },
+    // Pre-pos:discount administrator that also predates pos:any-branch.
+    {
+      key: 'administrator',
+      from: ALL_PERMISSIONS.filter(
+        (p) => p !== 'roles:manage' && p !== 'pos:discount' && p !== 'pos:any-branch'
+      ),
+    },
+    // Pre-pos:discount manager that also predates pos:any-branch.
+    {
+      key: 'manager',
+      from: byKey.get('manager').permissions.filter(
+        (p) => p !== 'pos:discount' && p !== 'pos:any-branch'
+      ),
     },
   ];
 

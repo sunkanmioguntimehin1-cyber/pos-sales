@@ -219,6 +219,28 @@ export async function createOrder(req, res) {
       return;
     }
 
+    // Location lock: without `pos:any-branch` a seller may only sell from
+    // the branch on their staff record. `req.user.branchId` is read fresh
+    // from the database by authMiddleware, so reassigning someone takes
+    // effect on their next sale. Staff with no assigned branch (a record
+    // the boot backfill has not filed yet) are treated as head-office
+    // staff — the same place the backfill would put them — never as
+    // "works everywhere". PIN attribution (`staffId`) cannot widen this:
+    // it is client-supplied with no server-side proof, exactly like the
+    // discount gate above. Managers/admins hold `pos:any-branch` and can
+    // cover any till, head office included.
+    if (!callerPermissions.includes('pos:any-branch')) {
+      const assignedBranchId = req.user.branchId || String(await getHeadOfficeId());
+      if (String(sourceBranchId) !== assignedBranchId) {
+        res.status(403).json({
+          error:
+            `You are assigned to a different branch and cannot sell from ${sourceBranch.name}. ` +
+            'Ask a manager to reassign you or grant the pos:any-branch permission.',
+        });
+        return;
+      }
+    }
+
     // VALIDATION PASS — no writes, so a rejected order never leaves partially
     // deducted stock behind. Availability is read per location rather than off
     // Product.stock, which is the business-wide total. Duplicate lines for one
