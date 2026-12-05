@@ -1,10 +1,11 @@
 'use client';
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import {
   IconSearch, IconScan, IconTrash, IconPlus, IconMinus,
   IconPrinter, IconCheck, IconX, IconInfo, IconUser, IconChevronDown,
   IconXCircle, IconCreditCard, IconPOS, IconReceipt, IconLock,
+  IconDollar, IconRefresh, IconHistory, IconStore,
 } from '@/components/ui/Icons';
 import { ProductInfoPanel } from './ProductInfoPanel';
 import { LocationSwitcher } from './LocationSwitcher';
@@ -22,7 +23,7 @@ import {
   getProductCategoryId, getProductCategoryName,
 } from '@/lib/hooks';
 import { useCan } from '@/lib/auth/can';
-import { SectionBar } from '@/components/shared/SectionBar';
+import { useAuthStore } from '@/store/authStore';
 import { printReceipt } from '@/lib/utils/printReceipt';
 import { formatMoney } from '@/lib/utils/currency';
 
@@ -39,18 +40,76 @@ interface SplitLine extends Omit<SplitPayment, 'amount'> {
   amount: string;
 }
 
+/**
+ * A parked (held) sale. Held sales live only on this till (localStorage):
+ * the shop can park a customer's cart, serve the next person, then recall
+ * it. Only product ids + quantities are stored — prices and stock are
+ * re-read from the live catalogue on recall, so a held sale can never
+ * resurrect a stale price or sell stock that has since gone.
+ */
+interface HeldSale {
+  id: string;
+  createdAt: number;
+  branchId: string | null;
+  branchName: string | null;
+  customer: { id: string; name: string; tier: Customer['tier']; phone?: string } | null;
+  items: { productId: string; name: string; qty: number }[];
+  taxEnabled: boolean;
+  discountEnabled: boolean;
+}
+
+const HELD_SALES_KEY = 'pos-held-sales-v1';
+
+function loadHeldSales(): HeldSale[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(HELD_SALES_KEY);
+    const parsed = raw ? (JSON.parse(raw) as HeldSale[]) : [];
+    return Array.isArray(parsed) ? parsed.filter((h) => h && Array.isArray(h.items)) : [];
+  } catch {
+    return [];
+  }
+}
+
 const tierBadge: Record<string, string> = {
-  platinum: 'bg-[var(--primary-soft)] text-[var(--primary)]',
-  gold: 'bg-[var(--warning-soft)] text-[var(--warning)]',
+  platinum: 'bg-[var(--reg-indigo-soft,var(--primary-soft))] text-[var(--reg-indigo,var(--primary))]',
+  gold: 'bg-[var(--reg-amber-soft,var(--warning-soft))] text-[var(--reg-amber,var(--warning))]',
   silver: 'bg-[var(--input-bg)] text-muted',
-  bronze: 'bg-[var(--warning-soft)] text-[var(--warning)]',
+  bronze: 'bg-[var(--reg-amber-soft,var(--warning-soft))] text-[var(--reg-amber,var(--warning))]',
 };
 
-const methodMeta: Record<PaymentMethod, { label: string; icon: string }> = {
-  cash: { label: 'Cash', icon: '💵' },
-  transfer: { label: 'Transfer', icon: '🏦' },
-  pos: { label: 'POS Machine', icon: '💳' },
+const methodMeta: Record<PaymentMethod, { label: string; Icon: typeof IconDollar }> = {
+  cash: { label: 'Cash', Icon: IconDollar },
+  transfer: { label: 'Transfer', Icon: IconRefresh },
+  pos: { label: 'POS Machine', Icon: IconCreditCard },
 };
+
+/** Pastel tile palette for products without an image (initials, never emoji). */
+const TILE_PALETTE: { bg: string; fg: string }[] = [
+  { bg: 'rgba(16,185,129,0.16)', fg: '#059669' },
+  { bg: 'rgba(99,102,241,0.16)', fg: '#6366f1' },
+  { bg: 'rgba(245,158,11,0.18)', fg: '#d97706' },
+  { bg: 'rgba(14,165,233,0.16)', fg: '#0284c7' },
+  { bg: 'rgba(236,72,153,0.14)', fg: '#db2777' },
+  { bg: 'rgba(20,184,166,0.16)', fg: '#0d9488' },
+  { bg: 'rgba(168,85,247,0.15)', fg: '#9333ea' },
+  { bg: 'rgba(249,115,22,0.16)', fg: '#ea580c' },
+];
+
+function tileFor(seed: string) {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  return TILE_PALETTE[hash % TILE_PALETTE.length];
+}
+
+function initials(name: string) {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]!.toUpperCase())
+    .join('') || '?';
+}
 
 /** Money is sent with at most 2 decimals to avoid float noise in the schema. */
 const round2 = (value: number) => Math.round(value * 100) / 100;
@@ -188,6 +247,7 @@ export function POSTerminalScreen() {
   // the selected location, so a product that was never sent to a branch shows
   // as out of stock there instead of leaking the head office's count.
   const { activeBranch } = useActiveBranch();
+  const user = useAuthStore((s) => s.user);
   // The till needs the whole catalogue/customer/staff list for search and
   // barcode scanning, so ask well past the API's default page of 100.
   const { data: products = [], isLoading: isLoadingProducts } = useProducts({
@@ -269,6 +329,18 @@ export function POSTerminalScreen() {
   const [isCustomerDropdownOpen, setIsCustomerDropdownOpen] = useState(false);
   const [customerSearch, setCustomerSearch] = useState('');
   const [isAddCustomerOpen, setIsAddCustomerOpen] = useState(false);
+  const [isMobileCartOpen, setIsMobileCartOpen] = useState(false);
+  const [heldSales, setHeldSales] = useState<HeldSale[]>(loadHeldSales);
+  const [isHeldOpen, setIsHeldOpen] = useState(false);
+
+  // Persist held sales on this till only; a refresh must not lose a parked cart.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(HELD_SALES_KEY, JSON.stringify(heldSales));
+    } catch {
+      // Storage full/blocked: held sales still work for this session.
+    }
+  }, [heldSales]);
 
   // Single transfer/POS selection — ids of configured banks/terminals only.
   const [selectedBankId, setSelectedBankId] = useState<string | null>(null);
@@ -395,6 +467,19 @@ export function POSTerminalScreen() {
     : payView === 'pos' ? selectedTerminal !== null
     : payView === 'split' ? split.valid
     : false;
+
+  const checkoutOpen = payView === 'cash' || payView === 'transfer' || payView === 'pos' || payView === 'split';
+
+  /** Charge opens checkout on the first usable method; tabs switch from there. */
+  const openCheckout = () => {
+    if (cart.length === 0) return;
+    if (availableMethods === 0) {
+      toast.error('No payment method is usable — configure one in Settings → Payment Methods');
+      return;
+    }
+    setIsMobileCartOpen(false);
+    setPayView(cashEnabled ? 'cash' : transferEnabled ? 'transfer' : 'pos');
+  };
 
   const processPayment = () => {
     if (cart.length === 0) {
@@ -591,510 +676,740 @@ export function POSTerminalScreen() {
     updateSplitLine(line.id, { amount: (remainingKobo / 100).toFixed(2) });
   };
 
-  // Step indicator: 1 Items → 2 Payment → 3 Staff PIN → 4 Receipt.
-  const currentStep =
-    payView === 'success' ? 4
-    : isStaffModalOpen ? 3
-    : payView === 'methods' ? 1
-    : 2;
-  const steps = ['Items', 'Payment', 'Staff PIN', 'Receipt'];
+  /** Park the open cart so the next customer can be served. */
+  const holdSale = () => {
+    if (cart.length === 0) return;
+    const held: HeldSale = {
+      id: `held-${Date.now()}`,
+      createdAt: Date.now(),
+      branchId: activeBranch?.id ?? null,
+      branchName: activeBranch?.name ?? null,
+      customer: selectedCustomer
+        ? { id: selectedCustomer.id, name: selectedCustomer.name, tier: selectedCustomer.tier, phone: selectedCustomer.phone }
+        : null,
+      items: cart.map((item) => ({ productId: item.id, name: item.name, qty: item.qty })),
+      taxEnabled,
+      discountEnabled,
+    };
+    setHeldSales((prev) => [held, ...prev]);
+    clearCart();
+    setIsMobileCartOpen(false);
+    toast.success('Sale held — recall it from Held sales');
+  };
 
-  const amountDueHeader = (
-    <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl px-4 py-3 flex items-end justify-between">
-      <div>
-        <div className="text-[10px] text-subtle font-bold uppercase tracking-widest">Amount due</div>
-        <div className="text-[11px] text-subtle mt-0.5">
-          {totalItems} item{totalItems !== 1 ? 's' : ''}{selectedCustomer ? ` · ${selectedCustomer.name}` : ''}
-        </div>
-      </div>
-      <div className="text-[30px] leading-none font-extrabold text-[var(--text)] tabular-nums">{formatMoney(total)}</div>
-    </div>
-  );
+  /**
+   * Recall a held sale into an empty cart. Items are re-resolved against
+   * the live catalogue at this branch: anything since sold out is dropped
+   * and quantities are capped at stock on hand, with the cashier told.
+   */
+  const recallHeld = (held: HeldSale) => {
+    if (cart.length > 0) {
+      toast.error('Clear or hold the current cart before recalling a held sale');
+      return;
+    }
+    if (held.branchId && activeBranch && held.branchId !== activeBranch.id) {
+      toast.error(`That sale was held at ${held.branchName ?? 'another branch'} — switch location to recall it`);
+      return;
+    }
+    const restored: CartItem[] = [];
+    const problems: string[] = [];
+    for (const line of held.items) {
+      const product = products.find((p) => p.id === line.productId && p.isActive !== false);
+      if (!product || product.stock <= 0) {
+        problems.push(`${line.name} (out of stock)`);
+        continue;
+      }
+      if (line.qty > product.stock) problems.push(`${line.name} (only ${product.stock} left)`);
+      restored.push({ ...product, qty: Math.min(line.qty, product.stock) });
+    }
+    if (restored.length === 0) {
+      toast.error('Nothing in that held sale is in stock at this location');
+      return;
+    }
+    setCart(restored);
+    setTaxEnabled(held.taxEnabled);
+    setDiscountEnabled(held.discountEnabled);
+    if (held.customer) {
+      const live = customers.find((c) => c.id === held.customer!.id);
+      setSelectedCustomer(live ?? (held.customer as unknown as Customer));
+    } else {
+      setSelectedCustomer(null);
+    }
+    setHeldSales((prev) => prev.filter((h) => h.id !== held.id));
+    setIsHeldOpen(false);
+    if (problems.length > 0) toast.error(`Recalled with changes: ${problems.join(', ')}`);
+    else toast.success('Held sale recalled');
+  };
 
-  const completeButton = (label = 'Complete Sale') => (
+  const deleteHeld = (id: string) => setHeldSales((prev) => prev.filter((h) => h.id !== id));
+
+  const heldTotal = (held: HeldSale) =>
+    held.items.reduce((sum, line) => {
+      const product = products.find((p) => p.id === line.productId);
+      return sum + (product ? product.price * line.qty : 0);
+    }, 0);
+
+  const completeButton = (
     <button
       disabled={!canComplete}
       onClick={processPayment}
-      className="w-full h-12 flex items-center justify-center gap-2 bg-[var(--success)] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-sm transition-all flex-shrink-0"
+      className="reg-charge w-full h-14 px-5 flex items-center justify-between gap-3 disabled:opacity-40 disabled:cursor-not-allowed font-extrabold text-[16px] flex-shrink-0"
     >
-      <IconLock size={14} /> {label} — confirm with staff PIN
+      <span className="flex items-center gap-2"><IconLock size={16} /> Complete Sale</span>
+      <span className="tabular-nums">{formatMoney(total)}</span>
     </button>
   );
 
+  const paymentWarnings = (['cash', 'transfer', 'pos'] as PaymentMethod[])
+    .map((method) => methodBlockReason(method))
+    .filter((reason): reason is string => !!reason && !isLoadingStore);
+
   return (
-    <div className="flex gap-4 h-[calc(100vh-96px)] min-h-0">
-      {/* ── Catalog ── */}
-      <div className="flex-1 flex flex-col gap-3 min-w-0">
-        <div className="flex gap-2.5 items-start">
-          <div className="relative flex-1">
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-subtle pointer-events-none">
-              <IconSearch size={16} />
-            </span>
-            <input
-              className="w-full h-12 pl-10 pr-9 bg-[var(--card)] border border-[var(--border-strong)] rounded-xl text-[var(--text)] text-[14px] placeholder:text-subtle outline-none focus:border-[var(--primary)] focus:shadow-[var(--ring)] transition-all"
-              placeholder="Search products by name, SKU or barcode…"
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-            />
-            {search && (
-              <button
-                onClick={() => setSearch('')}
-                aria-label="Clear search"
-                className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md flex items-center justify-center text-subtle hover:text-[var(--text)]"
-              >
-                <IconX size={13} />
-              </button>
-            )}
+    <div className="pos-register flex flex-col gap-3 lg:h-[calc(100dvh-104px)]">
+      {/* ── Register header: real branch, cashier and tax — nothing invented ── */}
+      <header className="reg-card flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3 flex-shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="w-11 h-11 rounded-2xl flex items-center justify-center flex-shrink-0 bg-[var(--reg-emerald,var(--success))] text-[var(--reg-on-emerald,#fff)]">
+            <IconPOS size={22} />
+          </span>
+          <div className="min-w-0">
+            <div className="text-[17px] leading-tight font-extrabold text-[var(--text)] truncate">
+              {store?.name ?? 'Point of Sale'}
+            </div>
+            <div className="text-[12px] text-muted truncate">
+              Cashier: {user?.name ?? 'Signed-in staff'}
+              {user?.roleName ?? user?.role ? ` · ${(user?.roleName ?? user?.role ?? '').replace('_', ' ')}` : ''}
+            </div>
           </div>
-          <div className="relative flex-shrink-0" style={{ width: 210 }}>
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-subtle pointer-events-none">
-              <IconScan size={16} />
-            </span>
-            <input
-              ref={scanRef}
-              className={`w-full h-12 pl-10 pr-3 bg-[var(--card)] border rounded-xl text-[var(--text)] text-[14px] placeholder:text-subtle outline-none focus:shadow-[var(--ring)] transition-all ${scanError ? 'border-[var(--danger)] focus:border-[var(--danger)]' : 'border-[var(--border-strong)] focus:border-[var(--primary)]'}`}
-              placeholder="Scan barcode + Enter"
-              value={scanValue}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={e => { setScanValue(e.target.value); setScanError(null); }}
-              onKeyDown={e => { if (e.key === 'Enter') handleScan(); }}
-            />
-            {scanError && (
-              <div className="absolute top-full mt-1 left-0 right-0 text-[11px] font-medium text-[var(--danger)]">{scanError}</div>
+        </div>
+
+        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-bold bg-[var(--reg-emerald-soft,var(--success-soft))] text-[var(--reg-emerald-text,var(--success))]">
+          <span className="w-2 h-2 rounded-full bg-[var(--reg-emerald,var(--success))]" aria-hidden="true" />
+          {activeBranch ? `${activeBranch.name} · Open` : 'Register open'}
+        </span>
+
+        <div className="flex items-center gap-2 ml-auto flex-wrap">
+          <span className="px-3 py-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)] text-[12px] font-bold text-muted tabular-nums" title="Tax rate from Settings">
+            Tax {taxRate.toFixed(2)}%{taxIncluded ? ' incl.' : ''}
+          </span>
+          <span className="px-3 py-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)] text-[12px] font-bold text-muted" title="Store currency">
+            ₦ NGN
+          </span>
+          <button
+            onClick={() => setIsHeldOpen(true)}
+            className="relative h-10 px-3.5 flex items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--card)] text-[13px] font-bold text-[var(--text)] hover:border-[var(--reg-emerald,var(--success))] transition-all"
+          >
+            <IconHistory size={16} /> Held
+            {heldSales.length > 0 && (
+              <span className="min-w-[20px] h-5 px-1 rounded-full bg-[var(--reg-emerald,var(--success))] text-[var(--reg-on-emerald,#fff)] text-[11px] font-extrabold flex items-center justify-center">
+                {heldSales.length}
+              </span>
             )}
-          </div>
-          <div className="pt-1">
+          </button>
+          <div className="w-[210px] max-w-full">
             <LocationSwitcher locked={cart.length > 0} />
           </div>
         </div>
         {cart.length > 0 && (
-          <div className="-mt-1 text-[11px] text-subtle">
-            Location is locked while a sale is open — clear the cart to switch branch.
+          <div className="w-full text-[11px] text-subtle -mt-1">
+            Location is locked while a sale is open — clear or hold the cart to switch branch.
           </div>
         )}
+      </header>
 
-        <div className="flex gap-1.5 overflow-x-auto pb-0.5 flex-shrink-0">
-          {[{ id: ALL_CATEGORIES, name: 'All products' }, ...categories].map(cat => (
-            <button
-              key={cat.id}
-              onClick={() => setActiveCat(cat.id)}
-              className={`px-4 py-2.5 rounded-full border text-[13px] font-semibold transition-all whitespace-nowrap ${
-                activeCat === cat.id
-                  ? 'bg-[var(--primary)] border-[var(--primary)] text-white'
-                  : 'bg-[var(--card)] border-[var(--border)] text-muted hover:border-[var(--border-strong)] hover:text-[var(--text)]'
-              }`}
-            >
-              {cat.name}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex-1 overflow-y-auto grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2.5 content-start pr-0.5 pb-1">
-          {isLoadingProducts && <div className="col-span-full text-center py-10 text-subtle text-xs">Loading products…</div>}
-          {filtered.map(p => {
-            const inCart = cart.find(c => c.id === p.id);
-            const outOfStock = p.stock <= 0;
-            const lowStock = !outOfStock && p.stock <= (p.lowStockThreshold ?? 10);
-            const atLimit = !!inCart && inCart.qty >= p.stock;
-            return (
-              <div
-                key={p.id}
-                className={`relative bg-[var(--card)] border rounded-2xl p-3.5 text-left shadow-[var(--shadow-xs)] transition-all ${
-                  outOfStock
-                    ? 'border-[var(--border)] opacity-60'
-                    : 'border-[var(--border)] hover:border-[var(--primary)] hover:-translate-y-px'
-                } ${inCart ? 'border-[color-mix(in_srgb,var(--primary)_45%,transparent)]' : ''}`}
-              >
+      <div className="flex-1 min-h-0 flex gap-4 items-stretch">
+        {/* ── Catalogue ── */}
+        <section className="flex-1 min-w-0 flex flex-col gap-3" aria-label="Product catalogue">
+          <div className="flex gap-2.5 items-start flex-wrap sm:flex-nowrap">
+            <div className="relative flex-1 min-w-[220px]">
+              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-subtle pointer-events-none">
+                <IconSearch size={19} />
+              </span>
+              <input
+                className="reg-input w-full h-14 pl-12 pr-10 rounded-2xl text-[15px]"
+                placeholder="Search product name, SKU, or barcode…"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+              />
+              {search && (
                 <button
-                  onClick={() => addItem(p)}
-                  disabled={outOfStock}
-                  title={outOfStock ? `${p.name} is out of stock at this location` : `Add ${p.name} to cart`}
-                  className="w-full text-left disabled:cursor-not-allowed"
+                  onClick={() => setSearch('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-subtle hover:text-[var(--text)]"
                 >
+                  <IconX size={15} />
+                </button>
+              )}
+            </div>
+            <div className="relative flex-shrink-0 w-full sm:w-[280px]">
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-subtle pointer-events-none">
+                    <IconScan size={18} />
+                  </span>
+                  <input
+                    ref={scanRef}
+                    className={`reg-input w-full h-14 pl-11 pr-3 rounded-2xl text-[14px] ${scanError ? '!border-[var(--danger)]' : ''}`}
+                    placeholder="Scan barcode + Enter"
+                    value={scanValue}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={e => { setScanValue(e.target.value); setScanError(null); }}
+                    onKeyDown={e => { if (e.key === 'Enter') handleScan(); }}
+                  />
+                </div>
+                <button
+                  onClick={handleScan}
+                  title="Scan / look up barcode"
+                  aria-label="Scan barcode"
+                  className="h-14 w-14 flex-shrink-0 rounded-2xl flex items-center justify-center text-white bg-[var(--reg-indigo,#6366f1)] hover:opacity-90 active:scale-95 transition-all"
+                >
+                  <IconScan size={22} />
+                </button>
+              </div>
+              {scanError && (
+                <div className="absolute top-full mt-1 left-0 right-0 text-[11px] font-semibold text-[var(--danger)]">{scanError}</div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex gap-2 overflow-x-auto pb-1 flex-shrink-0 reg-scroll" role="tablist" aria-label="Categories">
+            {[{ id: ALL_CATEGORIES, name: 'All products' }, ...categories].map(cat => (
+              <button
+                key={cat.id}
+                role="tab"
+                aria-selected={activeCat === cat.id}
+                onClick={() => setActiveCat(cat.id)}
+                className={`reg-category px-4 h-11 text-[13.5px] font-bold whitespace-nowrap ${activeCat === cat.id ? 'reg-category-active' : ''}`}
+              >
+                {cat.name}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1 overflow-y-auto reg-scroll grid grid-cols-[repeat(auto-fill,minmax(185px,1fr))] gap-3 content-start pr-1 pb-24 lg:pb-2 min-h-[320px]">
+            {isLoadingProducts && <div className="col-span-full text-center py-14 text-subtle text-sm">Loading products…</div>}
+            {filtered.map(p => {
+              const inCart = cart.find(c => c.id === p.id);
+              const outOfStock = p.stock <= 0;
+              const lowStock = !outOfStock && p.stock <= (p.lowStockThreshold ?? 10);
+              const atLimit = !!inCart && inCart.qty >= p.stock;
+              const tile = tileFor(p.id);
+              return (
+                <div key={p.id} className="relative group">
                   {inCart && (
-                    <div className="absolute top-2 right-2 min-w-[22px] h-[22px] px-1 rounded-full bg-[var(--primary)] text-white text-[11px] font-extrabold flex items-center justify-center z-10">
+                    <div className="absolute -top-2 -right-2 z-20 min-w-[26px] h-[26px] px-1.5 rounded-full bg-[var(--reg-emerald,var(--success))] text-[var(--reg-on-emerald,#fff)] text-[12px] font-extrabold flex items-center justify-center shadow-md" aria-label={`${inCart.qty} in cart`}>
                       {inCart.qty}
                     </div>
                   )}
-                  {p.image ? (
-                    <div className="h-16 mb-2 rounded-lg overflow-hidden flex items-center justify-center bg-[var(--input-bg)]">
-                      <img src={p.image} alt={p.name} className="h-full w-full object-cover" />
-                    </div>
-                  ) : (
-                    <div className="h-16 mb-2 rounded-lg bg-[var(--input-bg)] flex items-center justify-center text-[28px] leading-none">📦</div>
-                  )}
-                  <div className="text-[13px] font-bold text-[var(--text)] mb-0.5 leading-snug line-clamp-2 min-h-[34px]">{p.name}</div>
-                  <div className="font-mono text-[10px] text-subtle mb-1.5 truncate">{p.sku || getProductCategoryName(p)}</div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[16px] font-extrabold text-[var(--primary)] tabular-nums">{formatMoney(p.price)}</span>
-                    <span
-                      className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${
-                        outOfStock
-                          ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
-                          : lowStock
-                            ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
-                            : 'bg-[var(--success-soft)] text-[var(--success)]'
-                      }`}
-                    >
-                      {outOfStock ? 'Out of stock' : lowStock ? `Low — ${p.stock} left` : `${p.stock} in stock`}
+                  <button
+                    onClick={() => addItem(p)}
+                    disabled={outOfStock}
+                    title={outOfStock ? `${p.name} is out of stock at this location` : `Add ${p.name} to cart`}
+                    className={`reg-card group w-full h-full text-left p-4 flex flex-col gap-2.5 transition-all ${
+                      outOfStock
+                        ? 'opacity-55 cursor-not-allowed'
+                        : 'hover:border-[var(--reg-emerald,var(--success))] hover:shadow-[var(--shadow-md)] hover:-translate-y-px active:scale-[0.99] cursor-pointer'
+                    } ${inCart ? '!border-[var(--reg-emerald,var(--success))]' : ''}`}
+                  >
+                    <span className="flex items-start justify-between gap-2 w-full">
+                      {p.image ? (
+                        <span className="h-12 w-12 rounded-[14px] overflow-hidden flex-shrink-0 bg-[var(--input-bg)]">
+                          <img src={p.image} alt="" className="h-full w-full object-cover" />
+                        </span>
+                      ) : (
+                        <span
+                          className="h-12 w-12 rounded-[14px] flex-shrink-0 flex items-center justify-center text-[16px] font-extrabold"
+                          style={{ backgroundColor: tile.bg, color: tile.fg }}
+                          aria-hidden="true"
+                        >
+                          {initials(p.name)}
+                        </span>
+                      )}
+                      <span className={`reg-pill ${outOfStock ? 'reg-stock-out' : lowStock ? 'reg-stock-low' : 'reg-stock-ok'}`}>
+                        {outOfStock ? 'OUT OF STOCK' : lowStock ? `LOW (${p.stock})` : `${p.stock} LEFT`}
+                      </span>
                     </span>
-                  </div>
-                  {atLimit && !outOfStock && (
-                    <div className="mt-1.5 text-[10px] font-semibold text-[var(--warning)]">All {p.stock} in cart</div>
-                  )}
-                </button>
+                    <span className="w-full">
+                      <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-subtle truncate">
+                        {p.sku || getProductCategoryName(p)}
+                      </span>
+                      <span className="block text-[15.5px] leading-snug font-semibold text-[var(--text)] line-clamp-2 min-h-[42px] mt-0.5">
+                        {p.name}
+                      </span>
+                    </span>
+                    <span className="w-full h-px bg-[var(--border)]" />
+                    <span className="w-full flex items-center justify-between gap-2 mt-auto">
+                      <span className="text-[17px] font-extrabold text-[var(--reg-emerald-text,var(--success))] tabular-nums">
+                        {formatMoney(p.price)}
+                      </span>
+                      <span className={`reg-plus ${outOfStock ? 'opacity-40' : ''}`} aria-hidden="true">
+                        <IconPlus size={18} />
+                      </span>
+                    </span>
+                    {atLimit && !outOfStock && (
+                      <span className="text-[10.5px] font-bold text-[var(--reg-amber,var(--warning))]">All {p.stock} in cart</span>
+                    )}
+                  </button>
+                  <button
+                    onClick={(e) => { e.stopPropagation(); handleProductInfo(p); }}
+                    className="absolute bottom-3 left-3 z-10 w-7 h-7 rounded-lg bg-[var(--card)]/90 border border-[var(--border)] text-subtle hover:text-[var(--reg-emerald-text,var(--success))] flex items-center justify-center transition-all opacity-0 group-hover:opacity-100 focus:opacity-100 max-lg:opacity-70"
+                    title="View product info"
+                    aria-label={`View info for ${p.name}`}
+                  >
+                    <IconInfo size={13} />
+                  </button>
+                </div>
+              );
+            })}
+            {!isLoadingProducts && !filtered.length && (
+              <div className="col-span-full reg-card text-center py-14 px-6">
+                <div className="mx-auto w-14 h-14 rounded-full bg-[var(--reg-emerald-soft,var(--success-soft))] text-[var(--reg-emerald-text,var(--success))] flex items-center justify-center mb-3">
+                  <IconSearch size={24} />
+                </div>
+                <div className="text-[15px] font-bold text-[var(--text)]">No products match</div>
+                <div className="text-[13px] text-muted mt-1">Try a different search or category.</div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* ── Cart panel (desktop column; slide-over sheet on small screens) ── */}
+        {isMobileCartOpen && (
+          <button
+            aria-label="Close cart"
+            onClick={() => setIsMobileCartOpen(false)}
+            className="fixed inset-0 z-40 bg-[var(--overlay)] lg:hidden"
+          />
+        )}
+        <aside
+          aria-label="Current order"
+          className={`reg-card flex-col overflow-hidden flex-shrink-0 w-[430px] max-w-[94vw] ${
+            isMobileCartOpen
+              ? 'flex fixed inset-y-0 right-0 z-50 rounded-none'
+              : 'hidden lg:flex'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 px-5 pt-4 pb-3 flex-shrink-0">
+            <h2 className="text-[19px] font-extrabold text-[var(--text)]">Current Order</h2>
+            <span className="min-w-[24px] h-6 px-1.5 rounded-full bg-[var(--reg-emerald,var(--success))] text-[var(--reg-on-emerald,#fff)] text-[12px] font-extrabold flex items-center justify-center">
+              {totalItems}
+            </span>
+            {activeBranch && <span className="text-[12px] text-subtle truncate">{activeBranch.name}</span>}
+            <div className="ml-auto flex gap-1.5">
+              {cart.length > 0 && payView === 'methods' && (
                 <button
-                  onClick={(e) => { e.stopPropagation(); handleProductInfo(p); }}
-                  className="absolute top-2 left-2 w-7 h-7 rounded-md bg-[var(--card)]/90 border border-[var(--border-strong)] text-muted hover:text-[var(--primary)] hover:border-[color-mix(in_srgb,var(--primary)_35%,transparent)] flex items-center justify-center transition-all"
-                  title="View product info"
-                  aria-label={`View info for ${p.name}`}
+                  onClick={clearCart}
+                  aria-label="Clear cart"
+                  title="Clear cart"
+                  className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--danger)] bg-[var(--danger-soft)] hover:opacity-80 transition-all"
                 >
-                  <IconInfo size={13} />
+                  <IconTrash size={17} />
+                </button>
+              )}
+              <button
+                onClick={() => setIsMobileCartOpen(false)}
+                aria-label="Close cart"
+                className="w-10 h-10 rounded-xl flex items-center justify-center text-muted border border-[var(--border)] lg:hidden"
+              >
+                <IconX size={17} />
+              </button>
+            </div>
+          </div>
+
+          {/* Customer selector card */}
+          <div className="px-4 pb-3 flex-shrink-0">
+            {selectedCustomer ? (
+              <div className="flex items-center gap-3 p-3 rounded-2xl border border-[var(--reg-emerald,var(--success))] bg-[var(--reg-emerald-soft,var(--success-soft))]">
+                <span className="w-10 h-10 rounded-xl bg-[var(--reg-emerald,var(--success))] text-[var(--reg-on-emerald,#fff)] flex items-center justify-center text-[13px] font-extrabold flex-shrink-0">
+                  {initials(selectedCustomer.name)}
+                </span>
+                <span className="flex-1 min-w-0">
+                  <span className="block text-[14.5px] font-bold text-[var(--text)] truncate">{selectedCustomer.name}</span>
+                  <span className={`inline-flex px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold uppercase tracking-wider ${tierBadge[selectedCustomer.tier] ?? tierBadge.bronze}`}>
+                    {selectedCustomer.tier} member
+                  </span>
+                </span>
+                <button
+                  onClick={() => setSelectedCustomer(null)}
+                  aria-label="Remove customer from sale"
+                  className="w-9 h-9 rounded-lg flex items-center justify-center text-subtle hover:text-[var(--danger)] transition-all"
+                >
+                  <IconXCircle size={18} />
                 </button>
               </div>
-            );
-          })}
-          {!isLoadingProducts && !filtered.length && (
-            <div className="col-span-full text-center py-12 text-subtle">
-              <div className="text-[32px] mb-2">🔎</div>
-              <div className="text-[13px] font-semibold text-muted">No products match</div>
-              <div className="text-xs mt-1">Try a different search or category.</div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* ── Cart / payment panel ── */}
-      <div className="w-[410px] flex flex-col bg-[var(--card)] border border-[var(--border)] rounded-2xl overflow-hidden flex-shrink-0">
-        <div className="section-bar flex-shrink-0 rounded-none border-x-0 border-t-0">
-          <div>
-            <div className="section-bar-title">Current Sale</div>
-            <div className="text-[10px] text-subtle mt-px">
-              {totalItems} item{totalItems !== 1 ? 's' : ''} in cart
-              {activeBranch ? ` · ${activeBranch.name}` : ''}
-            </div>
-          </div>
-          <div className="flex gap-1.5">
-            {payView !== 'methods' && payView !== 'success' && (
-              <button onClick={goBack} className="h-8 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-md text-[12px] font-semibold transition-all">
-                ← Back
-              </button>
-            )}
-            {cart.length > 0 && payView === 'methods' && (
-              <button onClick={clearCart} className="h-8 px-3 flex items-center gap-1 bg-[var(--danger-soft)] border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] text-[var(--danger)] hover:bg-[var(--danger)] hover:text-white rounded-md text-[12px] font-semibold transition-all">
-                <IconTrash size={12} /> Clear
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Step-by-step flow: Items → Payment → Staff PIN → Receipt */}
-        <ol className="flex items-center gap-1 px-3.5 py-2.5 border-b border-[var(--border)] bg-[var(--surface-2)] flex-shrink-0" aria-label="Sale progress">
-          {steps.map((label, i) => {
-            const step = i + 1;
-            const state = step < currentStep ? 'done' : step === currentStep ? 'current' : 'todo';
-            return (
-              <li key={label} className="flex items-center gap-1 flex-1 last:flex-none">
-                <span
-                  className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-extrabold flex-shrink-0 ${
-                    state === 'done'
-                      ? 'bg-[var(--success)] text-white'
-                      : state === 'current'
-                        ? 'bg-[var(--primary)] text-white'
-                        : 'bg-[var(--input-bg)] text-subtle border border-[var(--border-strong)]'
-                  }`}
+            ) : (
+              <div className="relative">
+                <button
+                  onClick={() => setIsCustomerDropdownOpen(!isCustomerDropdownOpen)}
+                  className="w-full h-[52px] px-3.5 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] flex items-center gap-3 hover:border-[var(--reg-emerald,var(--success))] transition-all text-left"
                 >
-                  {state === 'done' ? <IconCheck size={11} /> : step}
-                </span>
-                <span className={`text-[11px] font-semibold whitespace-nowrap ${state === 'todo' ? 'text-subtle' : 'text-[var(--text)]'}`}>
-                  {label}
-                </span>
-                {step < steps.length && <span className="flex-1 h-px bg-[var(--border-strong)] mx-1" />}
-              </li>
-            );
-          })}
-        </ol>
+                  <span className="w-9 h-9 rounded-xl bg-[var(--reg-emerald-soft,var(--success-soft))] text-[var(--reg-emerald-text,var(--success))] flex items-center justify-center flex-shrink-0">
+                    <IconUser size={17} />
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-[14px] font-bold text-[var(--text)]">Walk-in customer</span>
+                    <span className="block text-[11.5px] text-subtle">Tap to attach a customer (optional)</span>
+                  </span>
+                  <IconChevronDown size={16} />
+                </button>
+                {isCustomerDropdownOpen && (
+                  <div className="absolute top-full left-0 right-0 mt-2 reg-card shadow-[var(--shadow-lg)] z-50 overflow-hidden">
+                    <div className="p-2.5 border-b border-[var(--border)]">
+                      <input
+                        className="reg-input w-full h-11 px-3.5 rounded-xl text-[14px]"
+                        placeholder="Search by name or phone…"
+                        value={customerSearch}
+                        onChange={e => setCustomerSearch(e.target.value)}
+                        autoFocus
+                      />
+                    </div>
+                    <div className="max-h-64 overflow-y-auto reg-scroll">
+                      <button
+                        onClick={() => { setIsAddCustomerOpen(true); setIsCustomerDropdownOpen(false); }}
+                        className="w-full px-3.5 py-3 flex items-center gap-3 hover:bg-[var(--reg-emerald-soft,var(--success-soft))] transition-colors text-left border-b border-[var(--border)]"
+                      >
+                        <span className="w-8 h-8 rounded-full bg-[var(--reg-emerald-soft,var(--success-soft))] text-[var(--reg-emerald-text,var(--success))] flex items-center justify-center">
+                          <IconPlus size={15} />
+                        </span>
+                        <span className="text-[14px] font-bold text-[var(--reg-emerald-text,var(--success))]">Add new customer</span>
+                      </button>
+                      {filteredCustomers.length === 0 ? (
+                        <div className="px-3 py-5 text-center text-[13px] text-subtle">No customers found</div>
+                      ) : (
+                        filteredCustomers.map(customer => (
+                          <button
+                            key={customer.id}
+                            onClick={() => handleSelectCustomer(customer)}
+                            className="w-full px-3.5 py-3 flex items-center gap-3 hover:bg-[var(--input-bg)] transition-colors text-left"
+                          >
+                            <span className="w-8 h-8 rounded-full bg-[var(--reg-emerald,var(--success))] text-[var(--reg-on-emerald,#fff)] flex items-center justify-center text-[11px] font-extrabold flex-shrink-0">
+                              {initials(customer.name)}
+                            </span>
+                            <span className="flex-1 min-w-0">
+                              <span className="block text-[14px] font-semibold text-[var(--text)] truncate">{customer.name}</span>
+                              <span className="block text-[11.5px] text-subtle truncate">{customer.phone}</span>
+                            </span>
+                            <span className={`inline-flex px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold uppercase tracking-wider flex-shrink-0 ${tierBadge[customer.tier] ?? tierBadge.bronze}`}>
+                              {customer.tier}
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
-        {/* Customer selection */}
-        <div className="px-3.5 py-2.5 border-b border-[var(--border)] flex-shrink-0">
-          {selectedCustomer ? (
-            <div className="flex items-center gap-2.5 p-2.5 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-xl">
-              <div className="w-8 h-8 rounded-full bg-[var(--primary)] flex items-center justify-center text-[11px] font-extrabold text-white flex-shrink-0">
-                {selectedCustomer.name.split(' ').map(n => n[0]).join('')}
+          {payView === 'success' ? (
+            <div className="flex-1 flex flex-col items-center justify-center gap-3.5 p-6 text-center overflow-y-auto reg-scroll">
+              <div className="w-[72px] h-[72px] rounded-full bg-[var(--reg-emerald-soft,var(--success-soft))] border-2 border-[var(--reg-emerald,var(--success))] flex items-center justify-center text-[var(--reg-emerald-text,var(--success))]">
+                <IconCheck size={34} />
               </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-[13px] font-semibold text-[var(--text)] truncate">{selectedCustomer.name}</div>
-                <span className={`inline-flex px-1.5 py-0.5 rounded text-[9px] font-bold ${tierBadge[selectedCustomer.tier] ?? tierBadge.bronze}`}>
-                  ★ {selectedCustomer.tier} member
-                </span>
+              <div className="text-[22px] font-extrabold text-[var(--reg-emerald-text,var(--success))]">Payment Successful!</div>
+              <div className="text-[36px] leading-none font-extrabold text-[var(--text)] tabular-nums">{formatMoney(total)}</div>
+              {completedSaleData?.paymentMethod && (
+                <div className="text-[13px] text-muted max-w-full break-words">{completedSaleData.paymentMethod}</div>
+              )}
+              {completedSaleData?.orderNumber && (
+                <div className="text-[12px] text-subtle">
+                  Order <span className="font-mono text-muted">{completedSaleData.orderNumber}</span>
+                </div>
+              )}
+              {selectedCustomer && (
+                <div className="text-[13px] text-muted">
+                  Purchase recorded for <span className="text-[var(--text)] font-semibold">{selectedCustomer.name}</span>
+                </div>
+              )}
+              <div className="flex gap-2 flex-wrap justify-center">
+                <button
+                  onClick={() => {
+                    const opened = printReceipt({
+                      storeName: store?.name,
+                      orderNumber: completedSaleData?.orderNumber,
+                      customerName: selectedCustomer?.name,
+                      staffName: completedSaleData?.staffName,
+                      paymentMethod: completedSaleData?.paymentMethod,
+                      lines: cart.map((item) => ({
+                        name: item.name,
+                        quantity: item.qty,
+                        unitPrice: item.price,
+                        totalPrice: item.price * item.qty,
+                      })),
+                      subtotal,
+                      tax,
+                      taxRate,
+                      taxIncluded,
+                      discount: discountAmount,
+                      discountRate: discountEnabled && canDiscount ? discountRate : 0,
+                      total,
+                    });
+                    if (!opened) toast.error('Pop-up blocked — allow pop-ups to print the receipt');
+                  }}
+                  className="h-12 px-4 flex items-center gap-2 rounded-[14px] border border-[var(--border-strong)] bg-[var(--card)] text-[14px] font-bold text-[var(--text)] hover:border-[var(--reg-emerald,var(--success))] transition-all"
+                >
+                  <IconPrinter size={16} /> Print Receipt
+                </button>
+                <button onClick={handleReceiptClose} className="reg-charge h-12 px-5 font-extrabold text-[14px]">
+                  New Sale
+                </button>
               </div>
-              <button
-                onClick={() => setSelectedCustomer(null)}
-                aria-label="Remove customer from sale"
-                className="w-7 h-7 rounded-md flex items-center justify-center text-subtle hover:text-[var(--danger)] transition-all"
-              >
-                <IconXCircle size={16} />
-              </button>
             </div>
           ) : (
-            <div className="relative">
-              <button
-                onClick={() => setIsCustomerDropdownOpen(!isCustomerDropdownOpen)}
-                className="w-full h-10 px-3 bg-[var(--input-bg)] border border-[var(--border)] rounded-xl text-[13px] text-muted flex items-center justify-between hover:border-[var(--border-strong)] transition-all"
-              >
-                <span className="flex items-center gap-2">
-                  <IconUser size={14} />
-                  Add customer to sale <span className="text-subtle">(optional)</span>
-                </span>
-                <IconChevronDown size={14} />
-              </button>
-              {isCustomerDropdownOpen && (
-                <div className="absolute top-full left-0 right-0 mt-1.5 bg-[var(--card)] border border-[var(--border-strong)] rounded-xl shadow-xl z-50 overflow-hidden">
-                  <div className="p-2 border-b border-[var(--border)]">
-                    <input
-                      className="w-full h-9 px-3 bg-[var(--input-bg)] border border-[var(--border)] rounded-lg text-[13px] text-[var(--text)] placeholder:text-subtle outline-none focus:border-[var(--primary)]"
-                      placeholder="Search by name or phone…"
-                      value={customerSearch}
-                      onChange={e => setCustomerSearch(e.target.value)}
-                      autoFocus
-                    />
-                  </div>
-                  <div className="max-h-56 overflow-y-auto">
-                    <button
-                      onClick={() => { setIsAddCustomerOpen(true); setIsCustomerDropdownOpen(false); }}
-                      className="w-full px-3 py-2.5 flex items-center gap-2.5 hover:bg-[var(--success-soft)] transition-colors text-left border-b border-[var(--border)]"
-                    >
-                      <div className="w-7 h-7 rounded-full bg-[var(--success-soft)] flex items-center justify-center text-[var(--success)]">
-                        <IconPlus size={13} />
-                      </div>
-                      <div className="text-[13px] font-semibold text-[var(--success)]">Add new customer</div>
-                    </button>
-                    {filteredCustomers.length === 0 ? (
-                      <div className="px-3 py-4 text-center text-[12px] text-subtle">No customers found</div>
-                    ) : (
-                      filteredCustomers.map(customer => (
-                        <button
-                          key={customer.id}
-                          onClick={() => handleSelectCustomer(customer)}
-                          className="w-full px-3 py-2.5 flex items-center gap-2.5 hover:bg-[var(--input-bg)] transition-colors text-left"
-                        >
-                          <div className="w-7 h-7 rounded-full bg-[var(--primary)] flex items-center justify-center text-[10px] font-extrabold text-white flex-shrink-0">
-                            {customer.name.split(' ').map(n => n[0]).join('')}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="text-[13px] font-semibold text-[var(--text)] truncate">{customer.name}</div>
-                            <div className="text-[11px] text-subtle truncate">{customer.phone}</div>
-                          </div>
-                          <span className={`inline-flex px-1.5 py-0.5 rounded text-[9px] font-bold flex-shrink-0 ${tierBadge[customer.tier] ?? tierBadge.bronze}`}>
-                            ★ {customer.tier}
-                          </span>
-                        </button>
-                      ))
+            <>
+              {/* Cart lines */}
+              <div className="flex-1 overflow-y-auto reg-scroll px-4 flex flex-col gap-2 min-h-0">
+                {cart.length === 0 && (
+                  <div className="flex-1 flex flex-col items-center justify-center gap-2.5 py-12 text-center">
+                    <div className="w-16 h-16 rounded-full bg-[var(--reg-emerald-soft,var(--success-soft))] text-[var(--reg-emerald-text,var(--success))] flex items-center justify-center">
+                      <IconReceipt size={28} />
+                    </div>
+                    <div className="text-[16px] font-extrabold text-[var(--text)]">Cart is empty</div>
+                    <div className="text-[13px] text-muted max-w-[260px]">
+                      Tap a product, search the catalogue, or scan a barcode to start a sale.
+                    </div>
+                    {heldSales.length > 0 && (
+                      <button
+                        onClick={() => setIsHeldOpen(true)}
+                        className="mt-1 h-11 px-4 rounded-xl border border-[var(--border-strong)] text-[13px] font-bold text-[var(--text)] hover:border-[var(--reg-emerald,var(--success))] transition-all"
+                      >
+                        Recall a held sale ({heldSales.length})
+                      </button>
                     )}
                   </div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* SUCCESS */}
-        {payView === 'success' && (
-          <div className="flex-1 flex flex-col items-center justify-center gap-3.5 p-6 text-center">
-            <div className="w-16 h-16 rounded-full bg-[var(--success-soft)] border-2 border-[var(--success)] flex items-center justify-center text-[var(--success)]">
-              <IconCheck size={30} />
-            </div>
-            <div className="text-xl font-extrabold text-[var(--success)]">Payment Successful!</div>
-            <div className="text-[32px] leading-none font-extrabold text-[var(--text)] tabular-nums">{formatMoney(total)}</div>
-            {completedSaleData?.paymentMethod && (
-              <div className="text-[12px] text-muted max-w-full break-words">{completedSaleData.paymentMethod}</div>
-            )}
-            {completedSaleData?.orderNumber && (
-              <div className="text-[11px] text-subtle">
-                Order <span className="font-mono text-muted">{completedSaleData.orderNumber}</span>
-              </div>
-            )}
-            {selectedCustomer && (
-              <div className="text-[12px] text-muted">
-                Purchase recorded for <span className="text-[var(--text)] font-semibold">{selectedCustomer.name}</span>
-              </div>
-            )}
-            <div className="flex gap-2">
-              <button
-                onClick={() => {
-                  const opened = printReceipt({
-                    storeName: store?.name,
-                    orderNumber: completedSaleData?.orderNumber,
-                    customerName: selectedCustomer?.name,
-                    staffName: completedSaleData?.staffName,
-                    paymentMethod: completedSaleData?.paymentMethod,
-                    lines: cart.map((item) => ({
-                      name: item.name,
-                      quantity: item.qty,
-                      unitPrice: item.price,
-                      totalPrice: item.price * item.qty,
-                    })),
-                    subtotal,
-                    tax,
-                    taxRate,
-                    taxIncluded,
-                    discount: discountAmount,
-                    discountRate: discountEnabled && canDiscount ? discountRate : 0,
-                    total,
-                  });
-                  if (!opened) toast.error('Pop-up blocked — allow pop-ups to print the receipt');
-                }}
-                className="btn btn-secondary flex items-center gap-2"
-              >
-                <IconPrinter size={14} /> Print Receipt
-              </button>
-              <button onClick={handleReceiptClose} className="btn btn-primary">
-                New Sale
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* CART + TOTALS + PAYMENT METHODS */}
-        {payView === 'methods' && (
-          <>
-            <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-2 min-h-0">
-              {cart.length === 0 && (
-                <div className="flex-1 flex flex-col items-center justify-center gap-2 text-subtle py-10 text-center">
-                  <div className="text-[40px]">🛒</div>
-                  <div className="text-[14px] font-semibold text-muted">Cart is empty</div>
-                  <div className="text-xs">Tap a product, search, or scan a barcode to start.</div>
-                </div>
-              )}
-              {cart.map(item => (
-                <div key={item.id} className="flex items-center gap-2.5 p-2.5 bg-[var(--surface-2)] border border-[var(--border)] rounded-xl">
-                  {item.image ? (
-                    <div className="h-11 w-11 flex-shrink-0 rounded-lg overflow-hidden bg-[var(--input-bg)]">
-                      <img src={item.image} alt={item.name} className="h-full w-full object-cover" />
+                )}
+                {cart.map(item => {
+                  const tile = tileFor(item.id);
+                  return (
+                    <div key={item.id} className="flex items-center gap-3 p-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)]">
+                      {item.image ? (
+                        <div className="h-12 w-12 flex-shrink-0 rounded-[14px] overflow-hidden bg-[var(--input-bg)]">
+                          <img src={item.image} alt="" className="h-full w-full object-cover" />
+                        </div>
+                      ) : (
+                        <div
+                          className="h-12 w-12 flex-shrink-0 rounded-[14px] flex items-center justify-center text-[15px] font-extrabold"
+                          style={{ backgroundColor: tile.bg, color: tile.fg }}
+                          aria-hidden="true"
+                        >
+                          {initials(item.name)}
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[14.5px] font-bold text-[var(--text)] truncate">{item.name}</div>
+                        <div className="text-[11.5px] text-subtle tabular-nums">
+                          {formatMoney(item.price)} each{item.sku ? ` · ${item.sku}` : ''}
+                        </div>
+                        <div className="reg-stepper mt-2 w-fit">
+                          <button onClick={() => updateQty(item.id, -1)} aria-label={`Decrease quantity of ${item.name}`}>
+                            <IconMinus size={13} />
+                          </button>
+                          <span className="min-w-[30px] text-center text-[15px] font-extrabold text-[var(--text)] tabular-nums">{item.qty}</span>
+                          <button onClick={() => updateQty(item.id, 1)} aria-label={`Increase quantity of ${item.name}`}>
+                            <IconPlus size={13} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex flex-col items-end gap-2 flex-shrink-0">
+                        <div className="text-[15.5px] font-extrabold text-[var(--text)] tabular-nums">{formatMoney(item.price * item.qty)}</div>
+                        <button
+                          onClick={() => removeItem(item.id)}
+                          aria-label={`Remove ${item.name} from cart`}
+                          className="w-9 h-9 rounded-lg flex items-center justify-center text-subtle hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-all"
+                        >
+                          <IconTrash size={15} />
+                        </button>
+                      </div>
                     </div>
-                  ) : (
-                    <div className="h-11 w-11 flex-shrink-0 rounded-lg bg-[var(--input-bg)] flex items-center justify-center text-[20px]">📦</div>
+                  );
+                })}
+              </div>
+
+              {/* Action row: Hold / Discount / Clear — all real */}
+              <div className="grid grid-cols-3 gap-2 px-4 pt-3 flex-shrink-0">
+                <button
+                  disabled={cart.length === 0}
+                  onClick={holdSale}
+                  title="Park this sale and serve the next customer"
+                  className="h-11 rounded-xl border border-[var(--border-strong)] bg-[var(--card)] text-[13px] font-bold text-[var(--text)] hover:border-[var(--reg-emerald,var(--success))] disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                >
+                  Hold
+                </button>
+                <button
+                  disabled={cart.length === 0 || discountRate <= 0 || !canDiscount}
+                  onClick={() => setDiscountEnabled(v => !v)}
+                  aria-pressed={discountEnabled && canDiscount}
+                  title={
+                    discountRate <= 0
+                      ? 'No store discount is set in Settings'
+                      : !canDiscount
+                        ? 'Manager approval required to apply a discount'
+                        : discountEnabled ? 'Remove the discount from this sale' : 'Apply the discount to this sale'
+                  }
+                  className={`h-11 rounded-xl border text-[13px] font-bold disabled:opacity-40 disabled:cursor-not-allowed transition-all ${
+                    discountEnabled && canDiscount
+                      ? 'border-[var(--reg-amber,var(--warning))] bg-[var(--reg-amber-soft,var(--warning-soft))] text-[var(--reg-amber,var(--warning))]'
+                      : 'border-[var(--border-strong)] bg-[var(--card)] text-[var(--text)] hover:border-[var(--reg-amber,var(--warning))]'
+                  }`}
+                >
+                  Discount{discountRate > 0 ? ` ${discountRate.toFixed(0)}%` : ''}
+                </button>
+                <button
+                  disabled={cart.length === 0}
+                  onClick={clearCart}
+                  className="h-11 rounded-xl border border-[var(--border-strong)] bg-[var(--card)] text-[13px] font-bold text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                >
+                  Clear
+                </button>
+              </div>
+
+              {/* Totals + Charge, anchored at the bottom of the cart column */}
+              <div className="p-4 pt-3 flex-shrink-0">
+                <div className="flex flex-col gap-1.5 mb-3.5">
+                  <div className="flex justify-between text-[13.5px] text-muted">
+                    <span>Subtotal</span><span className="tabular-nums font-semibold">{formatMoney(subtotal)}</span>
+                  </div>
+                  {discountEnabled && canDiscount && discountAmount > 0 && (
+                    <div className="flex justify-between text-[13.5px] text-[var(--reg-amber,var(--warning))]">
+                      <span>Discount ({discountRate.toFixed(2)}%)</span>
+                      <span className="tabular-nums font-semibold">-{formatMoney(discountAmount)}</span>
+                    </div>
                   )}
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[13px] font-bold text-[var(--text)] truncate">{item.name}</div>
-                    <div className="text-[11px] text-subtle mt-px tabular-nums">
-                      {formatMoney(item.price)} each{item.sku ? ` · ${item.sku}` : ''}
-                    </div>
-                    <div className="flex items-center gap-1.5 mt-1.5">
-                      <button
-                        onClick={() => updateQty(item.id, -1)}
-                        aria-label={`Decrease quantity of ${item.name}`}
-                        className="w-8 h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--card)] text-muted hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] flex items-center justify-center transition-all active:scale-90"
-                      >
-                        <IconMinus size={12} />
-                      </button>
-                      <span className="text-[14px] font-extrabold text-[var(--text)] min-w-[24px] text-center tabular-nums">{item.qty}</span>
-                      <button
-                        onClick={() => updateQty(item.id, 1)}
-                        aria-label={`Increase quantity of ${item.name}`}
-                        className="w-8 h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--card)] text-muted hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] flex items-center justify-center transition-all active:scale-90"
-                      >
-                        <IconPlus size={12} />
-                      </button>
-                      <button
-                        onClick={() => handleProductInfo(item)}
-                        aria-label={`View info for ${item.name}`}
-                        className="w-8 h-8 rounded-lg flex items-center justify-center text-subtle hover:text-[var(--primary)] transition-all"
-                      >
-                        <IconInfo size={14} />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="flex flex-col items-end gap-1.5 flex-shrink-0">
-                    <div className="text-[14px] font-extrabold text-[var(--text)] tabular-nums">{formatMoney(item.price * item.qty)}</div>
-                    <button
-                      onClick={() => removeItem(item.id)}
-                      aria-label={`Remove ${item.name} from cart`}
-                      className="h-7 px-2 rounded-md flex items-center gap-1 text-[11px] font-semibold text-subtle hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-all"
-                    >
-                      <IconTrash size={11} /> Remove
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Sticky totals + payment choice — always visible while the cart scrolls */}
-            <div className="p-3.5 border-t border-[var(--border)] bg-[var(--surface-2)] flex-shrink-0">
-              <div className="flex flex-col gap-1.5 mb-3">
-                <div className="flex justify-between text-[13px] text-muted">
-                  <span>Subtotal</span><span className="tabular-nums">{formatMoney(subtotal)}</span>
-                </div>
-                <div className="flex justify-between items-center text-[13px] text-muted">
-                  <span className="flex items-center gap-2">
-                    Tax ({taxRate.toFixed(2)}%){taxIncluded ? ' · included' : ''}
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={taxEnabled || !canDiscount}
-                      aria-label="Charge tax on this sale"
-                      disabled={!canDiscount}
-                      onClick={() => setTaxEnabled(v => !v)}
-                      title={!canDiscount ? 'Manager approval required to waive tax' : taxEnabled ? 'Turn tax off for this sale' : 'Turn tax on for this sale'}
-                      className={`w-9 h-5 rounded-full transition-all relative flex-shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${taxEnabled || !canDiscount ? 'bg-[var(--success)]' : 'bg-[var(--border-strong)]'}`}
-                    >
-                      <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all ${taxEnabled || !canDiscount ? 'left-[18px]' : 'left-0.5'}`} />
-                    </button>
-                  </span>
-                  <span className="tabular-nums">{formatMoney(tax)}</span>
-                </div>
-                {discountRate > 0 && (
-                  <div className="flex justify-between items-center text-[13px] text-muted">
+                  <div className="flex justify-between items-center text-[13.5px] text-muted">
                     <span className="flex items-center gap-2">
-                      Discount ({discountRate.toFixed(2)}%)
+                      Tax ({taxRate.toFixed(2)}%){taxIncluded ? ' · included' : ''}
                       <button
                         type="button"
                         role="switch"
-                        aria-checked={discountEnabled && canDiscount}
-                        aria-label="Apply discount to this sale"
+                        aria-checked={taxEnabled || !canDiscount}
+                        aria-label="Charge tax on this sale"
                         disabled={!canDiscount}
-                        onClick={() => setDiscountEnabled(v => !v)}
-                        title={!canDiscount ? 'Manager approval required to apply a discount' : discountEnabled ? 'Remove the discount from this sale' : 'Apply the discount to this sale'}
-                        className={`w-9 h-5 rounded-full transition-all relative flex-shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${discountEnabled && canDiscount ? 'bg-[var(--warning)]' : 'bg-[var(--border-strong)]'}`}
+                        onClick={() => setTaxEnabled(v => !v)}
+                        title={!canDiscount ? 'Manager approval required to waive tax' : taxEnabled ? 'Turn tax off for this sale' : 'Turn tax on for this sale'}
+                        className={`w-10 h-[22px] rounded-full transition-all relative flex-shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${taxEnabled || !canDiscount ? 'bg-[var(--reg-emerald,var(--success))]' : 'bg-[var(--border-strong)]'}`}
                       >
-                        <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all ${discountEnabled && canDiscount ? 'left-[18px]' : 'left-0.5'}`} />
+                        <span className={`absolute top-[3px] w-4 h-4 rounded-full bg-white shadow transition-all ${taxEnabled || !canDiscount ? 'left-[21px]' : 'left-[3px]'}`} />
                       </button>
                     </span>
-                    <span className={`tabular-nums ${discountEnabled && canDiscount ? 'text-[var(--warning)] font-semibold' : ''}`}>
-                      {discountEnabled && canDiscount ? `-${formatMoney(discountAmount)}` : formatMoney(0)}
-                    </span>
+                    <span className="tabular-nums font-semibold">{formatMoney(tax)}</span>
                   </div>
-                )}
-                <div className="h-px bg-[var(--border)] my-1" />
-                <div className="flex justify-between items-baseline">
-                  <span className="text-[15px] font-bold text-[var(--text)]">Total to pay</span>
-                  <span className="text-[26px] leading-none font-extrabold text-[var(--text)] tabular-nums">{formatMoney(total)}</span>
+                  <div className="h-px bg-[var(--border)] my-1.5" />
+                  <div className="flex justify-between items-baseline">
+                    <span className="text-[16px] font-extrabold text-[var(--text)]">Grand Total</span>
+                    <span className="text-[30px] leading-none font-extrabold text-[var(--text)] tabular-nums">{formatMoney(total)}</span>
+                  </div>
+                  {!canDiscount && cart.length > 0 && (
+                    <div className="text-[11px] text-subtle">
+                      Manager approval is required to apply a discount or waive tax.
+                    </div>
+                  )}
                 </div>
-                {!canDiscount && cart.length > 0 && (
-                  <div className="text-[11px] text-subtle">
-                    Manager approval (pos:discount) is required to apply a discount or waive tax.
+
+                {availableMethods === 0 && !isLoadingStore && cart.length > 0 && (
+                  <div className="mb-2.5 px-3.5 py-2.5 bg-[var(--danger-soft)] border border-[color-mix(in_srgb,var(--danger)_25%,transparent)] rounded-xl text-[12px] font-semibold text-[var(--danger)]">
+                    No payment method is usable at this till. Configure at least one in Settings → Payment Methods.
                   </div>
                 )}
+
+                <button
+                  disabled={cart.length === 0}
+                  onClick={openCheckout}
+                  className="reg-charge w-full h-14 px-5 flex items-center justify-between gap-3 disabled:opacity-40 disabled:cursor-not-allowed font-extrabold text-[17px]"
+                >
+                  <span>Charge</span>
+                  <span className="tabular-nums">{formatMoney(total)}</span>
+                </button>
+                <button
+                  disabled={cart.length === 0}
+                  onClick={handlePrintReceipt}
+                  title="Print a pro-forma receipt for the open cart"
+                  className="w-full h-10 mt-2 flex items-center justify-center gap-1.5 text-muted hover:text-[var(--text)] disabled:opacity-40 disabled:cursor-not-allowed rounded-xl text-[13px] font-semibold transition-all"
+                >
+                  <IconReceipt size={14} /> Print pro-forma receipt
+                </button>
+              </div>
+            </>
+          )}
+        </aside>
+      </div>
+
+      {/* Mobile cart bar — catalogue stays usable, cart is one tap away */}
+      {payView === 'methods' && (
+        <button
+          onClick={() => setIsMobileCartOpen(true)}
+          className="reg-charge fixed left-4 right-4 bottom-[84px] z-30 h-14 px-5 flex items-center justify-between font-extrabold text-[16px] lg:hidden shadow-[var(--shadow-lg)]"
+        >
+          <span>View cart · {totalItems} item{totalItems !== 1 ? 's' : ''}</span>
+          <span className="tabular-nums">{formatMoney(total)}</span>
+        </button>
+      )}
+
+      {/* ── Checkout modal ── */}
+      {checkoutOpen && (
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Checkout">
+          <button aria-label="Close checkout" onClick={goBack} className="absolute inset-0 bg-[var(--overlay)] backdrop-blur-[2px]" />
+          <div className="reg-card reg-modal-in relative w-full max-w-[660px] max-h-[94dvh] flex flex-col overflow-hidden rounded-t-[22px] sm:rounded-[22px]">
+            <div className="px-5 pt-4 pb-3 flex-shrink-0 border-b border-[var(--border)]">
+              <div className="flex items-center gap-3">
+                <h2 className="text-[19px] font-extrabold text-[var(--text)]">Checkout</h2>
+                <ol className="hidden sm:flex items-center gap-1.5 text-[11px] font-bold text-subtle" aria-label="Sale progress">
+                  <li className="text-[var(--reg-emerald-text,var(--success))]">Items ✓</li>
+                  <li aria-hidden="true">→</li>
+                  <li className="text-[var(--text)]">Payment</li>
+                  <li aria-hidden="true">→</li>
+                  <li>Staff PIN</li>
+                  <li aria-hidden="true">→</li>
+                  <li>Receipt</li>
+                </ol>
+                <button
+                  onClick={goBack}
+                  aria-label="Back to cart"
+                  className="ml-auto w-10 h-10 rounded-xl flex items-center justify-center text-muted border border-[var(--border)] hover:text-[var(--text)] transition-all"
+                >
+                  <IconX size={17} />
+                </button>
+              </div>
+              <div className="mt-3 rounded-2xl bg-[var(--reg-emerald-soft,var(--success-soft))] px-4 py-3 flex items-end justify-between gap-3">
+                <div>
+                  <div className="text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--reg-emerald-text,var(--success))]">Total due</div>
+                  <div className="text-[12px] text-muted mt-0.5">
+                    {totalItems} item{totalItems !== 1 ? 's' : ''}
+                    {selectedCustomer ? ` · ${selectedCustomer.name}` : ' · Walk-in customer'}
+                    {activeBranch ? ` · ${activeBranch.name}` : ''}
+                  </div>
+                </div>
+                <div className="text-[34px] leading-none font-extrabold text-[var(--text)] tabular-nums">{formatMoney(total)}</div>
               </div>
 
-              <SectionBar title="Step 2 · How is the customer paying?" className="mb-2.5" />
-              <div className="grid grid-cols-2 gap-2 mb-2">
+              {/* Payment method tabs — configured methods only */}
+              <div className="grid grid-cols-4 gap-2 mt-3" role="tablist" aria-label="Payment method">
                 {(['cash', 'transfer', 'pos'] as PaymentMethod[]).map(method => {
                   const usable = methodUsable[method];
                   const reason = methodBlockReason(method);
+                  const { label, Icon } = methodMeta[method];
+                  const active = payView === method;
                   return (
                     <button
                       key={method}
-                      disabled={cart.length === 0 || !usable}
+                      role="tab"
+                      aria-selected={active}
+                      disabled={!usable}
                       onClick={() => setPayView(method)}
                       title={!usable && reason ? reason : undefined}
-                      className="min-h-[68px] px-3 py-2.5 flex flex-col items-center justify-center gap-1 bg-[var(--card)] border-2 border-[var(--border-strong)] hover:border-[var(--primary)] hover:bg-[var(--primary-soft)] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-[var(--border-strong)] disabled:hover:bg-[var(--card)] rounded-xl transition-all"
+                      className={`min-h-[72px] px-2 py-2.5 rounded-2xl border-2 flex flex-col items-center justify-center gap-1 transition-all disabled:opacity-45 disabled:cursor-not-allowed ${
+                        active
+                          ? 'border-[var(--reg-emerald,var(--success))] bg-[var(--reg-emerald-soft,var(--success-soft))]'
+                          : 'border-[var(--border)] bg-[var(--card)] hover:border-[var(--reg-emerald,var(--success))]'
+                      }`}
                     >
-                      <span className="text-[22px] leading-none">{methodMeta[method].icon}</span>
-                      <span className="text-[13px] font-bold text-[var(--text)]">{methodMeta[method].label}</span>
+                      <span className={active ? 'text-[var(--reg-emerald-text,var(--success))]' : 'text-muted'}><Icon size={22} /></span>
+                      <span className={`text-[12.5px] font-extrabold leading-tight text-center ${active ? 'text-[var(--reg-emerald-text,var(--success))]' : 'text-[var(--text)]'}`}>
+                        {label}
+                      </span>
                       {!usable && (
-                        <span className="text-[10px] font-semibold text-[var(--warning)] leading-tight text-center">
+                        <span className="text-[9.5px] font-bold text-[var(--reg-amber,var(--warning))] leading-tight text-center">
                           {isLoadingStore
                             ? 'Loading settings…'
                             : method === 'transfer' && transferSwitchedOn
@@ -1108,441 +1423,500 @@ export function POSTerminalScreen() {
                   );
                 })}
                 <button
-                  disabled={cart.length === 0 || availableMethods < 2}
+                  role="tab"
+                  aria-selected={payView === 'split'}
+                  disabled={availableMethods < 2}
                   onClick={openSplit}
                   title={availableMethods < 2 ? 'Split payment needs at least two usable payment methods' : 'Pay part cash, part transfer/POS — enter an amount for each'}
-                  className="min-h-[68px] px-3 py-2.5 flex flex-col items-center justify-center gap-1 bg-[var(--primary-soft)] border-2 border-[color-mix(in_srgb,var(--primary)_40%,transparent)] hover:border-[var(--primary)] disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-all"
+                  className={`min-h-[72px] px-2 py-2.5 rounded-2xl border-2 flex flex-col items-center justify-center gap-1 transition-all disabled:opacity-45 disabled:cursor-not-allowed ${
+                    payView === 'split'
+                      ? 'border-[var(--reg-emerald,var(--success))] bg-[var(--reg-emerald-soft,var(--success-soft))]'
+                      : 'border-[var(--border)] bg-[var(--card)] hover:border-[var(--reg-emerald,var(--success))]'
+                  }`}
                 >
-                  <span className="text-[var(--primary)]"><IconPOS size={22} /></span>
-                  <span className="text-[13px] font-bold text-[var(--primary)]">Split Payment</span>
-                  <span className="text-[10px] text-subtle leading-tight text-center">Enter an amount per method</span>
+                  <span className={payView === 'split' ? 'text-[var(--reg-emerald-text,var(--success))]' : 'text-muted'}><IconPOS size={22} /></span>
+                  <span className={`text-[12.5px] font-extrabold leading-tight text-center ${payView === 'split' ? 'text-[var(--reg-emerald-text,var(--success))]' : 'text-[var(--text)]'}`}>
+                    Split
+                  </span>
+                  <span className="text-[9.5px] font-semibold text-subtle leading-tight text-center">Amount per method</span>
                 </button>
               </div>
+              {paymentWarnings.map(reason => (
+                <div key={reason} className="mt-2 px-3.5 py-2 bg-[var(--reg-amber-soft,var(--warning-soft))] border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] rounded-xl text-[12px] font-semibold text-[var(--reg-amber,var(--warning))]">
+                  {reason}
+                </div>
+              ))}
+            </div>
 
-              {(['cash', 'transfer', 'pos'] as PaymentMethod[])
-                .map(method => methodBlockReason(method))
-                .filter((reason): reason is string => !!reason && !isLoadingStore)
-                .map(reason => (
-                  <div key={reason} className="mb-2 px-3 py-2 bg-[var(--warning-soft)] border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] rounded-lg text-[11px] font-medium text-[var(--warning)]">
-                    {reason}
+            <div className="flex-1 overflow-y-auto reg-scroll px-5 py-4 min-h-0">
+              {/* CASH */}
+              {payView === 'cash' && (
+                <div className="flex flex-col gap-3">
+                  <div className="rounded-2xl border-2 border-[var(--reg-emerald,var(--success))] bg-[var(--reg-emerald-soft,var(--success-soft))] p-4 text-center">
+                    <div className="text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--reg-emerald-text,var(--success))]">Cash tendered</div>
+                    <div className="text-[38px] leading-tight font-extrabold text-[var(--text)] tabular-nums min-h-[46px]">
+                      ₦{cashInput ? Number(cashInput).toLocaleString(undefined, { maximumFractionDigits: 2 }) : '0'}
+                    </div>
+                    <div className="text-[12px] text-muted">Tap a quick amount or key it in below</div>
                   </div>
-                ))}
-              {availableMethods === 0 && !isLoadingStore && (
-                <div className="mb-2 px-3 py-2 bg-[var(--danger-soft)] border border-[color-mix(in_srgb,var(--danger)_25%,transparent)] rounded-lg text-[11px] font-medium text-[var(--danger)]">
-                  No payment method is usable at this till. Configure at least one in Settings → Payment Methods.
+                  {cashNum > 0 && (
+                    <div className={`rounded-2xl p-4 text-center border ${change >= 0 ? 'bg-[var(--reg-emerald-soft,var(--success-soft))] border-[var(--reg-emerald,var(--success))]' : 'bg-[var(--danger-soft)] border-[var(--danger)]'}`}>
+                      <div className={`text-[10.5px] font-extrabold uppercase tracking-[0.14em] ${change >= 0 ? 'text-[var(--reg-emerald-text,var(--success))]' : 'text-[var(--danger)]'}`}>
+                        {change >= 0 ? 'Change due' : 'Still short'}
+                      </div>
+                      <div className={`text-[32px] leading-tight font-extrabold tabular-nums ${change >= 0 ? 'text-[var(--reg-emerald-text,var(--success))]' : 'text-[var(--danger)]'}`}>
+                        {formatMoney(Math.abs(change))}
+                      </div>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      onClick={() => setCashInput(total.toFixed(2))}
+                      className="reg-charge h-12 text-[14px] font-extrabold"
+                    >
+                      Exact {formatMoney(total, 0)}
+                    </button>
+                    {[500, 1000, 2000, 5000, 10000].map(v => (
+                      <button
+                        key={v}
+                        onClick={() => setCashInput(String(v))}
+                        className="h-12 rounded-[14px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[15px] font-bold text-[var(--text)] hover:border-[var(--reg-emerald,var(--success))] transition-all tabular-nums"
+                      >
+                        ₦{v.toLocaleString()}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {['1','2','3','4','5','6','7','8','9','.','0','DEL'].map(k => (
+                      <button
+                        key={k}
+                        onClick={() => handleNumPad(k)}
+                        className={`h-14 rounded-2xl text-[20px] font-extrabold transition-all active:scale-95 ${
+                          k === 'DEL'
+                            ? 'bg-[var(--danger-soft)] border border-[color-mix(in_srgb,var(--danger)_30%,transparent)] text-[var(--danger)] text-[13px]'
+                            : 'bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text)] hover:border-[var(--reg-emerald,var(--success))]'
+                        }`}
+                      >
+                        {k === 'DEL' ? '⌫ Delete' : k}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
 
-              <button
-                disabled={cart.length === 0}
-                onClick={handlePrintReceipt}
-                title="Print a pro-forma receipt for the open cart"
-                className="w-full h-10 flex items-center justify-center gap-1.5 bg-transparent border border-[var(--border)] text-muted hover:text-[var(--text)] hover:border-[var(--border-strong)] disabled:opacity-40 disabled:cursor-not-allowed rounded-xl text-[13px] font-semibold transition-all"
-              >
-                <IconReceipt size={14} /> Print pro-forma receipt
-              </button>
-            </div>
-          </>
-        )}
-
-        {/* CASH PAYMENT */}
-        {payView === 'cash' && (
-          <div className="flex-1 flex flex-col p-3.5 gap-3 overflow-y-auto min-h-0">
-            <SectionBar title="Step 2 · Cash payment" />
-            {amountDueHeader}
-            <div className="bg-[var(--success-soft)] border border-[color-mix(in_srgb,var(--success)_35%,transparent)] rounded-xl p-3 text-center">
-              <div className="text-[10px] text-[var(--success)] font-bold uppercase tracking-widest mb-0.5">Cash received</div>
-              <div className="text-[30px] leading-none font-extrabold text-[var(--success)] tabular-nums min-h-[34px]">
-                ₦{cashInput ? Number(cashInput).toLocaleString(undefined, { maximumFractionDigits: 2 }) : '0'}
-              </div>
-              <div className="text-[11px] text-subtle mt-1">Tap a quick amount or key it in below</div>
-            </div>
-            {cashNum > 0 && (
-              <div className={`rounded-xl p-3 text-center border ${change >= 0 ? 'bg-[var(--success-soft)] border-[color-mix(in_srgb,var(--success)_35%,transparent)]' : 'bg-[var(--danger-soft)] border-[color-mix(in_srgb,var(--danger)_35%,transparent)]'}`}>
-                <div className={`text-[10px] font-bold uppercase tracking-widest mb-0.5 ${change >= 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>
-                  {change >= 0 ? 'Change to give back' : 'Still short'}
-                </div>
-                <div className={`text-[24px] leading-none font-extrabold tabular-nums ${change >= 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>
-                  {formatMoney(Math.abs(change))}
-                </div>
-              </div>
-            )}
-            <div className="grid grid-cols-3 gap-1.5">
-              <button
-                onClick={() => setCashInput(total.toFixed(2))}
-                className="h-11 bg-[var(--primary)] text-white hover:opacity-90 rounded-lg text-[14px] font-bold transition-all"
-              >
-                Exact {formatMoney(total, 0)}
-              </button>
-              {[500, 1000, 2000, 5000, 10000].map(v => (
-                <button key={v} onClick={() => setCashInput(String(v))} className="h-11 bg-[var(--surface-2)] border border-[var(--border-strong)] text-[var(--text)] hover:bg-[var(--input-bg)] rounded-lg text-[14px] font-semibold transition-all tabular-nums">
-                  ₦{v.toLocaleString()}
-                </button>
-              ))}
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {['1','2','3','4','5','6','7','8','9','.','0','DEL'].map(k => (
-                <button
-                  key={k}
-                  onClick={() => handleNumPad(k)}
-                  className={`h-12 rounded-xl text-[19px] font-bold transition-all active:scale-95 ${
-                    k === 'DEL'
-                      ? 'bg-[var(--danger-soft)] border border-[color-mix(in_srgb,var(--danger)_30%,transparent)] text-[var(--danger)] text-xs'
-                      : 'bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text)] hover:bg-[var(--input-bg)] hover:border-[var(--border-strong)]'
-                  }`}
-                >
-                  {k === 'DEL' ? '⌫ Delete' : k}
-                </button>
-              ))}
-            </div>
-            <div className="flex-1" />
-            {completeButton()}
-          </div>
-        )}
-
-        {/* TRANSFER PAYMENT — configured banks only */}
-        {payView === 'transfer' && (
-          <div className="flex-1 flex flex-col p-3.5 gap-3 overflow-y-auto min-h-0">
-            <SectionBar title="Step 2 · Bank transfer" />
-            {amountDueHeader}
-            {enabledBanks.length === 0 ? (
-              <div className="px-4 py-5 bg-[var(--warning-soft)] border border-[color-mix(in_srgb,var(--warning)_30%,transparent)] rounded-xl text-center">
-                <div className="text-[28px] mb-1.5">🏦</div>
-                <div className="text-[14px] font-bold text-[var(--warning)]">No bank account configured</div>
-                <div className="text-[12px] text-muted mt-1">
-                  Add one in Settings → Payment Methods before taking transfers at this till.
-                </div>
-              </div>
-            ) : (
-              <>
-                <div>
-                  <div className="text-[11px] font-bold uppercase tracking-widest text-subtle mb-2">
-                    Which account is the customer paying into?
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    {enabledBanks.map(bank => (
-                      <button
-                        key={bank.id}
-                        onClick={() => setSelectedBankId(bank.id)}
-                        aria-pressed={selectedBankId === bank.id}
-                        className={`w-full px-4 py-3 flex items-center gap-3 rounded-xl border-2 text-left transition-all ${
-                          selectedBankId === bank.id
-                            ? 'bg-[var(--primary-soft)] border-[var(--primary)]'
-                            : 'bg-[var(--surface-2)] border-[var(--border-strong)] hover:border-[var(--primary)]'
-                        }`}
-                      >
-                        <span className="text-[24px] leading-none">🏦</span>
-                        <span className="flex-1 min-w-0">
-                          <span className="block text-[15px] font-bold text-[var(--text)] truncate">{bank.bankName}</span>
-                          <span className="block text-[12px] text-muted truncate">
-                            {[bank.accountName, bank.accountNumber].filter(Boolean).join(' · ') || 'Account details in Settings'}
-                          </span>
-                        </span>
-                        {selectedBankId === bank.id && (
-                          <span className="w-6 h-6 rounded-full bg-[var(--primary)] text-white flex items-center justify-center flex-shrink-0">
-                            <IconCheck size={13} />
-                          </span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="rounded-xl border-2 border-dashed border-[var(--border-strong)] bg-[var(--surface-2)] p-4 text-center">
-                  {selectedBank ? (
-                    <>
-                      <div className="text-[11px] font-bold uppercase tracking-widest text-subtle">Ask the customer to transfer</div>
-                      <div className="text-[28px] leading-tight font-extrabold text-[var(--text)] tabular-nums">{formatMoney(total)}</div>
-                      <div className="text-[13px] text-muted mt-1">
-                        to <span className="font-bold text-[var(--text)]">{selectedBank.bankName}</span>
-                        {selectedBank.accountNumber && (
-                          <> · <span className="font-mono font-bold text-[var(--text)]">{selectedBank.accountNumber}</span></>
-                        )}
-                        {selectedBank.accountName && <> · {selectedBank.accountName}</>}
+              {/* TRANSFER — configured banks only */}
+              {payView === 'transfer' && (
+                <div className="flex flex-col gap-3">
+                  {enabledBanks.length === 0 ? (
+                    <div className="px-4 py-6 bg-[var(--reg-amber-soft,var(--warning-soft))] border border-[color-mix(in_srgb,var(--warning)_30%,transparent)] rounded-2xl text-center">
+                      <div className="mx-auto w-12 h-12 rounded-full bg-[var(--card)] text-[var(--reg-indigo,#6366f1)] flex items-center justify-center mb-2">
+                        <IconRefresh size={22} />
                       </div>
-                      <div className="text-[11px] text-subtle mt-2">Confirm the alert has landed before completing the sale.</div>
-                    </>
+                      <div className="text-[15px] font-extrabold text-[var(--reg-amber,var(--warning))]">No bank account configured</div>
+                      <div className="text-[13px] text-muted mt-1">Add one in Settings → Payment Methods before taking transfers at this till.</div>
+                    </div>
                   ) : (
-                    <div className="text-[13px] text-muted py-2">Select a bank above — its account details will show here for the customer.</div>
-                  )}
-                </div>
-              </>
-            )}
-            <div className="flex-1" />
-            {completeButton()}
-          </div>
-        )}
-
-        {/* POS MACHINE PAYMENT — configured terminals only.
-            Terminals are managed in Settings → Payment Methods; there is
-            deliberately no delete/remove control on the till. */}
-        {payView === 'pos' && (
-          <div className="flex-1 flex flex-col p-3.5 gap-3 overflow-y-auto min-h-0">
-            <SectionBar title="Step 2 · POS machine payment" />
-            {amountDueHeader}
-            {enabledTerminals.length === 0 ? (
-              <div className="px-4 py-5 bg-[var(--warning-soft)] border border-[color-mix(in_srgb,var(--warning)_30%,transparent)] rounded-xl text-center">
-                <div className="text-[28px] mb-1.5">💳</div>
-                <div className="text-[14px] font-bold text-[var(--warning)]">No POS terminal configured</div>
-                <div className="text-[12px] text-muted mt-1">
-                  Add one in Settings → Payment Methods before taking card payments at this till.
-                </div>
-              </div>
-            ) : (
-              <>
-                <div>
-                  <div className="text-[11px] font-bold uppercase tracking-widest text-subtle mb-2">
-                    Which terminal is the customer paying on?
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    {enabledTerminals.map(terminal => (
-                      <button
-                        key={terminal.id}
-                        onClick={() => setSelectedTerminalId(terminal.id)}
-                        aria-pressed={selectedTerminalId === terminal.id}
-                        className={`w-full px-4 py-3 flex items-center gap-3 rounded-xl border-2 text-left transition-all ${
-                          selectedTerminalId === terminal.id
-                            ? 'bg-[var(--warning-soft)] border-[var(--warning)]'
-                            : 'bg-[var(--surface-2)] border-[var(--border-strong)] hover:border-[var(--warning)]'
-                        }`}
-                      >
-                        <span className="text-[var(--warning)]"><IconCreditCard size={26} /></span>
-                        <span className="flex-1 min-w-0">
-                          <span className="block text-[15px] font-bold text-[var(--text)] truncate">{terminal.name}</span>
-                          <span className="block text-[12px] text-muted truncate">
-                            {[terminal.provider, terminal.terminalId ? `Terminal ${terminal.terminalId}` : null].filter(Boolean).join(' · ') || 'Configured in Settings'}
-                          </span>
-                        </span>
-                        {selectedTerminalId === terminal.id && (
-                          <span className="w-6 h-6 rounded-full bg-[var(--warning)] text-white flex items-center justify-center flex-shrink-0">
-                            <IconCheck size={13} />
-                          </span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="rounded-xl border-2 border-dashed border-[var(--border-strong)] bg-[var(--surface-2)] p-4 text-center">
-                  {selectedTerminal ? (
                     <>
-                      <div className="text-[11px] font-bold uppercase tracking-widest text-subtle">Charge on {selectedTerminal.name}</div>
-                      <div className="text-[28px] leading-tight font-extrabold text-[var(--text)] tabular-nums">{formatMoney(total)}</div>
-                      <div className="text-[11px] text-subtle mt-1.5">Wait for the terminal to approve before completing the sale.</div>
+                      <div className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-subtle">
+                        Which account is the customer paying into?
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        {enabledBanks.map(bank => (
+                          <button
+                            key={bank.id}
+                            onClick={() => setSelectedBankId(bank.id)}
+                            aria-pressed={selectedBankId === bank.id}
+                            className={`w-full px-4 py-3.5 flex items-center gap-3 rounded-2xl border-2 text-left transition-all ${
+                              selectedBankId === bank.id
+                                ? 'bg-[var(--reg-indigo-soft,var(--primary-soft))] border-[var(--reg-indigo,#6366f1)]'
+                                : 'bg-[var(--surface-2)] border-[var(--border)] hover:border-[var(--reg-indigo,#6366f1)]'
+                            }`}
+                          >
+                            <span className="w-11 h-11 rounded-[14px] bg-[var(--reg-indigo-soft,var(--primary-soft))] text-[var(--reg-indigo,#6366f1)] flex items-center justify-center flex-shrink-0">
+                              <IconStore size={20} />
+                            </span>
+                            <span className="flex-1 min-w-0">
+                              <span className="block text-[15.5px] font-extrabold text-[var(--text)] truncate">{bank.bankName}</span>
+                              <span className="block text-[12.5px] text-muted truncate">
+                                {[bank.accountName, bank.accountNumber].filter(Boolean).join(' · ') || 'Account details in Settings'}
+                              </span>
+                            </span>
+                            {selectedBankId === bank.id && (
+                              <span className="w-7 h-7 rounded-full bg-[var(--reg-indigo,#6366f1)] text-white flex items-center justify-center flex-shrink-0">
+                                <IconCheck size={14} />
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="rounded-2xl border-2 border-dashed border-[var(--border-strong)] bg-[var(--surface-2)] p-5 text-center">
+                        {selectedBank ? (
+                          <>
+                            <div className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-subtle">Ask the customer to transfer</div>
+                            <div className="text-[34px] leading-tight font-extrabold text-[var(--text)] tabular-nums">{formatMoney(total)}</div>
+                            <div className="text-[14px] text-muted mt-1">
+                              to <span className="font-extrabold text-[var(--text)]">{selectedBank.bankName}</span>
+                              {selectedBank.accountNumber && (
+                                <> · <span className="font-mono font-extrabold text-[var(--text)]">{selectedBank.accountNumber}</span></>
+                              )}
+                              {selectedBank.accountName && <> · {selectedBank.accountName}</>}
+                            </div>
+                            <div className="text-[12px] text-subtle mt-2">Confirm the alert has landed before completing the sale.</div>
+                          </>
+                        ) : (
+                          <div className="text-[13.5px] text-muted py-2">Select a bank above — its account details will show here for the customer.</div>
+                        )}
+                      </div>
                     </>
-                  ) : (
-                    <div className="text-[13px] text-muted py-2">Select a terminal above, then charge the amount due on it.</div>
                   )}
                 </div>
-              </>
-            )}
-            <div className="flex-1" />
-            {completeButton()}
-          </div>
-        )}
+              )}
 
-        {/* SPLIT PAYMENT — an entered amount for every line, cash/transfer/POS alike */}
-        {payView === 'split' && (
-          <div className="flex-1 flex flex-col p-3.5 gap-3 overflow-y-auto min-h-0">
-            <SectionBar title="Step 2 · Split payment" />
-            <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-3.5">
-              <div className="flex justify-between items-baseline">
-                <span className="text-[11px] text-subtle font-bold uppercase tracking-widest">Total due</span>
-                <span className="text-[20px] font-extrabold text-[var(--text)] tabular-nums">{formatMoney(total)}</span>
-              </div>
-              <div className="flex justify-between items-baseline mt-1">
-                <span className="text-[11px] text-[var(--success)] font-bold uppercase tracking-widest">Paid so far</span>
-                <span className="text-[15px] font-extrabold text-[var(--success)] tabular-nums">{formatMoney(split.paid)}</span>
-              </div>
-              <div className="flex justify-between items-baseline mt-1">
-                <span className={`text-[11px] font-bold uppercase tracking-widest ${split.remaining > 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]'}`}>
-                  {split.change > 0 ? 'Change to give back' : 'Remaining'}
-                </span>
-                <span className={`text-[17px] font-extrabold tabular-nums ${split.remaining > 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]'}`}>
-                  {formatMoney(split.change > 0 ? split.change : split.remaining)}
-                </span>
-              </div>
-              <div className="h-2 rounded-full bg-[var(--input-bg)] mt-2.5 overflow-hidden" aria-hidden="true">
-                <div
-                  className={`h-full rounded-full transition-all ${split.remaining > 0 ? 'bg-[var(--warning)]' : 'bg-[var(--success)]'}`}
-                  style={{ width: `${total > 0 ? Math.min((split.paid / total) * 100, 100) : 0}%` }}
-                />
-              </div>
-              <p className="text-[11px] text-subtle leading-relaxed mt-2.5">
-                Enter the amount for each method. Transfer/POS lines can never exceed the
-                remaining balance (duplicate lines to the same bank/terminal are added
-                together). Only cash, as the final line, may overpay — the excess is change.
-              </p>
-            </div>
+              {/* POS MACHINE — configured terminals only; managed in Settings, never deleted at the till */}
+              {payView === 'pos' && (
+                <div className="flex flex-col gap-3">
+                  {enabledTerminals.length === 0 ? (
+                    <div className="px-4 py-6 bg-[var(--reg-amber-soft,var(--warning-soft))] border border-[color-mix(in_srgb,var(--warning)_30%,transparent)] rounded-2xl text-center">
+                      <div className="mx-auto w-12 h-12 rounded-full bg-[var(--card)] text-[var(--reg-amber,var(--warning))] flex items-center justify-center mb-2">
+                        <IconCreditCard size={22} />
+                      </div>
+                      <div className="text-[15px] font-extrabold text-[var(--reg-amber,var(--warning))]">No POS terminal configured</div>
+                      <div className="text-[13px] text-muted mt-1">Add one in Settings → Payment Methods before taking card payments at this till.</div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-subtle">
+                        Which terminal is the customer paying on?
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        {enabledTerminals.map(terminal => (
+                          <button
+                            key={terminal.id}
+                            onClick={() => setSelectedTerminalId(terminal.id)}
+                            aria-pressed={selectedTerminalId === terminal.id}
+                            className={`w-full px-4 py-3.5 flex items-center gap-3 rounded-2xl border-2 text-left transition-all ${
+                              selectedTerminalId === terminal.id
+                                ? 'bg-[var(--reg-emerald-soft,var(--success-soft))] border-[var(--reg-emerald,var(--success))]'
+                                : 'bg-[var(--surface-2)] border-[var(--border)] hover:border-[var(--reg-emerald,var(--success))]'
+                            }`}
+                          >
+                            <span className="w-11 h-11 rounded-[14px] bg-[var(--reg-emerald-soft,var(--success-soft))] text-[var(--reg-emerald-text,var(--success))] flex items-center justify-center flex-shrink-0">
+                              <IconCreditCard size={20} />
+                            </span>
+                            <span className="flex-1 min-w-0">
+                              <span className="block text-[15.5px] font-extrabold text-[var(--text)] truncate">{terminal.name}</span>
+                              <span className="block text-[12.5px] text-muted truncate">
+                                {[terminal.provider, terminal.terminalId ? `Terminal ${terminal.terminalId}` : null].filter(Boolean).join(' · ') || 'Configured in Settings'}
+                              </span>
+                            </span>
+                            {selectedTerminalId === terminal.id && (
+                              <span className="w-7 h-7 rounded-full bg-[var(--reg-emerald,var(--success))] text-[var(--reg-on-emerald,#fff)] flex items-center justify-center flex-shrink-0">
+                                <IconCheck size={14} />
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="rounded-2xl border-2 border-dashed border-[var(--border-strong)] bg-[var(--surface-2)] p-5 text-center">
+                        {selectedTerminal ? (
+                          <>
+                            <div className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-subtle">Charge on {selectedTerminal.name}</div>
+                            <div className="text-[34px] leading-tight font-extrabold text-[var(--text)] tabular-nums">{formatMoney(total)}</div>
+                            <div className="text-[12px] text-subtle mt-1.5">Wait for the terminal to approve before completing the sale.</div>
+                          </>
+                        ) : (
+                          <div className="text-[13.5px] text-muted py-2">Select a terminal above, then charge the amount due on it.</div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
 
-            <div className="flex flex-col gap-2.5">
-              {splitLines.map((line, index) => {
-                const lineAmount = parseAmount(line.amount);
-                return (
-                  <div key={line.id} className="bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-xl p-3">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-[11px] font-bold uppercase tracking-widest text-subtle">
-                        Payment {index + 1}
+              {/* SPLIT — an entered amount for every line, cash/transfer/POS alike */}
+              {payView === 'split' && (
+                <div className="flex flex-col gap-3">
+                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-4">
+                    <div className="flex justify-between items-baseline">
+                      <span className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-subtle">Total due</span>
+                      <span className="text-[20px] font-extrabold text-[var(--text)] tabular-nums">{formatMoney(total)}</span>
+                    </div>
+                    <div className="flex justify-between items-baseline mt-1">
+                      <span className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[var(--reg-emerald-text,var(--success))]">Paid so far</span>
+                      <span className="text-[16px] font-extrabold text-[var(--reg-emerald-text,var(--success))] tabular-nums">{formatMoney(split.paid)}</span>
+                    </div>
+                    <div className="flex justify-between items-baseline mt-1">
+                      <span className={`text-[11px] font-extrabold uppercase tracking-[0.14em] ${split.remaining > 0 ? 'text-[var(--reg-amber,var(--warning))]' : 'text-[var(--reg-emerald-text,var(--success))]'}`}>
+                        {split.change > 0 ? 'Change to give back' : 'Remaining'}
                       </span>
-                      <button
-                        onClick={() => setSplitLines(prev => prev.filter(l => l.id !== line.id))}
-                        aria-label={`Remove payment line ${index + 1}`}
-                        className="h-7 px-2 rounded-md flex items-center gap-1 text-[11px] font-semibold text-subtle hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-all"
-                      >
-                        <IconTrash size={11} /> Remove
-                      </button>
+                      <span className={`text-[18px] font-extrabold tabular-nums ${split.remaining > 0 ? 'text-[var(--reg-amber,var(--warning))]' : 'text-[var(--reg-emerald-text,var(--success))]'}`}>
+                        {formatMoney(split.change > 0 ? split.change : split.remaining)}
+                      </span>
                     </div>
-
-                    <div className="grid grid-cols-3 gap-1.5 mb-2.5" role="group" aria-label={`Method for payment line ${index + 1}`}>
-                      {(['cash', 'transfer', 'pos'] as PaymentMethod[]).map(method => (
-                        <button
-                          key={method}
-                          disabled={!methodUsable[method]}
-                          onClick={() => changeSplitMethod(line, method)}
-                          aria-pressed={line.method === method}
-                          title={!methodUsable[method] ? (methodBlockReason(method) ?? undefined) : undefined}
-                          className={`h-11 flex flex-col items-center justify-center gap-0.5 rounded-lg border-2 transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
-                            line.method === method
-                              ? 'bg-[var(--primary-soft)] border-[var(--primary)]'
-                              : 'bg-[var(--card)] border-[var(--border)] hover:border-[var(--border-strong)]'
-                          }`}
-                        >
-                          <span className="text-[16px] leading-none">{methodMeta[method].icon}</span>
-                          <span className={`text-[11px] font-bold ${line.method === method ? 'text-[var(--primary)]' : 'text-muted'}`}>
-                            {method === 'pos' ? 'POS' : methodMeta[method].label}
-                          </span>
-                        </button>
-                      ))}
+                    <div className="h-2.5 rounded-full bg-[var(--input-bg)] mt-3 overflow-hidden" aria-hidden="true">
+                      <div
+                        className={`h-full rounded-full transition-all ${split.remaining > 0 ? 'bg-[var(--reg-amber,var(--warning))]' : 'bg-[var(--reg-emerald,var(--success))]'}`}
+                        style={{ width: `${total > 0 ? Math.min((split.paid / total) * 100, 100) : 0}%` }}
+                      />
                     </div>
+                    <p className="text-[11.5px] text-subtle leading-relaxed mt-3">
+                      Enter the amount for each method. Transfer/POS lines can never exceed the
+                      remaining balance (duplicate lines to the same bank/terminal are added
+                      together). Only cash, as the final line, may overpay — the excess is change.
+                    </p>
+                  </div>
 
-                    {line.method === 'transfer' && (
-                      enabledBanks.length === 0 ? (
-                        <div className="mb-2.5 px-3 py-2 bg-[var(--warning-soft)] border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] rounded-lg text-[11px] font-medium text-[var(--warning)]">
-                          No bank account configured — add one in Settings → Payment Methods.
+                  <div className="flex flex-col gap-2.5">
+                    {splitLines.map((line, index) => {
+                      const lineAmount = parseAmount(line.amount);
+                      return (
+                        <div key={line.id} className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-2)] p-3.5">
+                          <div className="flex items-center justify-between mb-2.5">
+                            <span className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-subtle">
+                              Payment {index + 1}
+                            </span>
+                            <button
+                              onClick={() => setSplitLines(prev => prev.filter(l => l.id !== line.id))}
+                              aria-label={`Remove payment line ${index + 1}`}
+                              className="h-8 px-2.5 rounded-lg flex items-center gap-1 text-[11.5px] font-bold text-subtle hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-all"
+                            >
+                              <IconTrash size={12} /> Remove
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-1.5 mb-3" role="group" aria-label={`Method for payment line ${index + 1}`}>
+                            {(['cash', 'transfer', 'pos'] as PaymentMethod[]).map(method => {
+                              const { label, Icon } = methodMeta[method];
+                              const active = line.method === method;
+                              return (
+                                <button
+                                  key={method}
+                                  disabled={!methodUsable[method]}
+                                  onClick={() => changeSplitMethod(line, method)}
+                                  aria-pressed={active}
+                                  title={!methodUsable[method] ? (methodBlockReason(method) ?? undefined) : undefined}
+                                  className={`h-12 flex flex-col items-center justify-center gap-0.5 rounded-xl border-2 transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+                                    active
+                                      ? 'bg-[var(--reg-emerald-soft,var(--success-soft))] border-[var(--reg-emerald,var(--success))]'
+                                      : 'bg-[var(--card)] border-[var(--border)] hover:border-[var(--border-strong)]'
+                                  }`}
+                                >
+                                  <span className={active ? 'text-[var(--reg-emerald-text,var(--success))]' : 'text-muted'}><Icon size={17} /></span>
+                                  <span className={`text-[11px] font-extrabold ${active ? 'text-[var(--reg-emerald-text,var(--success))]' : 'text-muted'}`}>
+                                    {method === 'pos' ? 'POS' : label}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {line.method === 'transfer' && (
+                            enabledBanks.length === 0 ? (
+                              <div className="mb-3 px-3.5 py-2.5 bg-[var(--reg-amber-soft,var(--warning-soft))] border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] rounded-xl text-[12px] font-semibold text-[var(--reg-amber,var(--warning))]">
+                                No bank account configured — add one in Settings → Payment Methods.
+                              </div>
+                            ) : (
+                              <label className="block mb-3">
+                                <span className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-subtle">Bank transferred to</span>
+                                <select
+                                  value={line.bankId ?? ''}
+                                  onChange={e => {
+                                    const bank = enabledBanks.find(b => b.id === e.target.value);
+                                    updateSplitLine(line.id, { bankId: bank?.id, bankName: bank?.bankName });
+                                  }}
+                                  className="reg-input mt-1.5 w-full h-12 px-3.5 rounded-xl text-[14px] font-semibold"
+                                >
+                                  <option value="">Choose a bank…</option>
+                                  {enabledBanks.map(bank => (
+                                    <option key={bank.id} value={bank.id}>
+                                      {bank.bankName}{bank.accountNumber ? ` · ${bank.accountNumber}` : ''}{bank.accountName ? ` · ${bank.accountName}` : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            )
+                          )}
+
+                          {line.method === 'pos' && (
+                            enabledTerminals.length === 0 ? (
+                              <div className="mb-3 px-3.5 py-2.5 bg-[var(--reg-amber-soft,var(--warning-soft))] border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] rounded-xl text-[12px] font-semibold text-[var(--reg-amber,var(--warning))]">
+                                No POS terminal configured — add one in Settings → Payment Methods.
+                              </div>
+                            ) : (
+                              <label className="block mb-3">
+                                <span className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-subtle">POS terminal used</span>
+                                <select
+                                  value={line.terminalId ?? ''}
+                                  onChange={e => {
+                                    const terminal = enabledTerminals.find(t => t.id === e.target.value);
+                                    updateSplitLine(line.id, { terminalId: terminal?.id, terminalName: terminal?.name });
+                                  }}
+                                  className="reg-input mt-1.5 w-full h-12 px-3.5 rounded-xl text-[14px] font-semibold"
+                                >
+                                  <option value="">Choose a terminal…</option>
+                                  {enabledTerminals.map(terminal => (
+                                    <option key={terminal.id} value={terminal.id}>
+                                      {terminal.name}{terminal.provider ? ` · ${terminal.provider}` : ''}{terminal.terminalId ? ` · ${terminal.terminalId}` : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            )
+                          )}
+
+                          <div className="flex gap-2">
+                            <label className="relative flex-1">
+                              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[16px] font-extrabold text-subtle pointer-events-none">₦</span>
+                              <input
+                                value={line.amount}
+                                onChange={e => updateSplitLine(line.id, { amount: sanitiseAmountInput(e.target.value) })}
+                                inputMode="decimal"
+                                placeholder="0.00"
+                                aria-label={`Amount for payment line ${index + 1} (${methodMeta[line.method].label})`}
+                                className="reg-input w-full h-[52px] pl-9 pr-3 rounded-xl text-[18px] font-extrabold tabular-nums"
+                              />
+                            </label>
+                            <button
+                              onClick={() => fillSplitRemaining(line)}
+                              title="Fill this line with the balance still remaining after the other lines"
+                              className="h-[52px] px-3.5 rounded-xl bg-[var(--reg-emerald-soft,var(--success-soft))] border border-[var(--reg-emerald,var(--success))] text-[var(--reg-emerald-text,var(--success))] text-[12.5px] font-extrabold transition-all whitespace-nowrap hover:opacity-85"
+                            >
+                              Fill remaining
+                            </button>
+                          </div>
+                          {lineAmount > 0 && (
+                            <div className="text-[11.5px] text-subtle mt-2 tabular-nums">
+                              {methodMeta[line.method].label}
+                              {line.method === 'transfer' && line.bankName ? ` to ${line.bankName}` : ''}
+                              {line.method === 'pos' && line.terminalName ? ` on ${line.terminalName}` : ''}
+                              {': '}{formatMoney(lineAmount)}
+                            </div>
+                          )}
                         </div>
-                      ) : (
-                        <label className="block mb-2.5">
-                          <span className="text-[11px] font-bold uppercase tracking-widest text-subtle">Bank transferred to</span>
-                          <select
-                            value={line.bankId ?? ''}
-                            onChange={e => {
-                              const bank = enabledBanks.find(b => b.id === e.target.value);
-                              updateSplitLine(line.id, { bankId: bank?.id, bankName: bank?.bankName });
-                            }}
-                            className="mt-1 w-full h-11 px-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[13px] font-semibold text-[var(--text)] outline-none focus:border-[var(--primary)]"
-                          >
-                            <option value="">Choose a bank…</option>
-                            {enabledBanks.map(bank => (
-                              <option key={bank.id} value={bank.id}>
-                                {bank.bankName}{bank.accountNumber ? ` · ${bank.accountNumber}` : ''}{bank.accountName ? ` · ${bank.accountName}` : ''}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      )
-                    )}
+                      );
+                    })}
+                  </div>
 
-                    {line.method === 'pos' && (
-                      enabledTerminals.length === 0 ? (
-                        <div className="mb-2.5 px-3 py-2 bg-[var(--warning-soft)] border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] rounded-lg text-[11px] font-medium text-[var(--warning)]">
-                          No POS terminal configured — add one in Settings → Payment Methods.
-                        </div>
-                      ) : (
-                        <label className="block mb-2.5">
-                          <span className="text-[11px] font-bold uppercase tracking-widest text-subtle">POS terminal used</span>
-                          <select
-                            value={line.terminalId ?? ''}
-                            onChange={e => {
-                              const terminal = enabledTerminals.find(t => t.id === e.target.value);
-                              updateSplitLine(line.id, { terminalId: terminal?.id, terminalName: terminal?.name });
-                            }}
-                            className="mt-1 w-full h-11 px-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[13px] font-semibold text-[var(--text)] outline-none focus:border-[var(--primary)]"
-                          >
-                            <option value="">Choose a terminal…</option>
-                            {enabledTerminals.map(terminal => (
-                              <option key={terminal.id} value={terminal.id}>
-                                {terminal.name}{terminal.provider ? ` · ${terminal.provider}` : ''}{terminal.terminalId ? ` · ${terminal.terminalId}` : ''}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      )
-                    )}
-
-                    <div className="flex gap-2">
-                      <label className="relative flex-1">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[15px] font-bold text-subtle pointer-events-none">₦</span>
-                        <input
-                          value={line.amount}
-                          onChange={e => updateSplitLine(line.id, { amount: sanitiseAmountInput(e.target.value) })}
-                          inputMode="decimal"
-                          placeholder="0.00"
-                          aria-label={`Amount for payment line ${index + 1} (${methodMeta[line.method].label})`}
-                          className="w-full h-12 pl-8 pr-3 bg-[var(--card)] border-2 border-[var(--border-strong)] rounded-lg text-[17px] font-extrabold text-[var(--text)] tabular-nums placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-colors"
-                        />
-                      </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['cash', 'transfer', 'pos'] as PaymentMethod[]).map(method => (
                       <button
-                        onClick={() => fillSplitRemaining(line)}
-                        title="Fill this line with the balance still remaining after the other lines"
-                        className="h-12 px-3 bg-[var(--primary-soft)] border border-[color-mix(in_srgb,var(--primary)_35%,transparent)] text-[var(--primary)] hover:border-[var(--primary)] rounded-lg text-[12px] font-bold transition-all whitespace-nowrap"
+                        key={method}
+                        disabled={!methodUsable[method]}
+                        onClick={() => setSplitLines(prev => [...prev, newSplitLine(method)])}
+                        title={!methodUsable[method] ? (methodBlockReason(method) ?? undefined) : undefined}
+                        className="h-12 flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--card)] text-muted hover:border-[var(--reg-emerald,var(--success))] hover:text-[var(--reg-emerald-text,var(--success))] disabled:opacity-40 disabled:cursor-not-allowed text-[12.5px] font-extrabold transition-all"
                       >
-                        Fill remaining
+                        <IconPlus size={14} /> {method === 'pos' ? 'POS' : methodMeta[method].label}
                       </button>
+                    ))}
+                  </div>
+
+                  {splitLines.length > 0 && !split.valid && (
+                    <div className="px-4 py-3 bg-[var(--reg-amber-soft,var(--warning-soft))] border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] rounded-2xl">
+                      <div className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[var(--reg-amber,var(--warning))] mb-1">Before you can complete</div>
+                      <ul className="list-disc pl-4 flex flex-col gap-0.5">
+                        {split.errors.map(error => (
+                          <li key={error} className="text-[12.5px] text-muted">{error}</li>
+                        ))}
+                      </ul>
                     </div>
-                    {lineAmount > 0 && (
-                      <div className="text-[11px] text-subtle mt-1.5 tabular-nums">
-                        {methodMeta[line.method].label}
-                        {line.method === 'transfer' && line.bankName ? ` to ${line.bankName}` : ''}
-                        {line.method === 'pos' && line.terminalName ? ` on ${line.terminalName}` : ''}
-                        {': '}{formatMoney(lineAmount)}
+                  )}
+                  {split.valid && (
+                    <div className="px-4 py-3 bg-[var(--reg-emerald-soft,var(--success-soft))] border border-[var(--reg-emerald,var(--success))] rounded-2xl text-[13px] font-bold text-[var(--reg-emerald-text,var(--success))] break-words">
+                      {splitPaymentLabel(splitLines, split.change)}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-4 border-t border-[var(--border)] flex-shrink-0 flex gap-2.5">
+              <button
+                onClick={goBack}
+                className="h-14 px-5 rounded-[14px] border border-[var(--border-strong)] bg-[var(--card)] text-[15px] font-extrabold text-[var(--text)] hover:border-[var(--reg-emerald,var(--success))] transition-all"
+              >
+                ← Cart
+              </button>
+              <div className="flex-1">{completeButton}</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Held sales panel ── */}
+      {isHeldOpen && (
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Held sales">
+          <button aria-label="Close held sales" onClick={() => setIsHeldOpen(false)} className="absolute inset-0 bg-[var(--overlay)] backdrop-blur-[2px]" />
+          <div className="reg-card reg-modal-in relative w-full max-w-[560px] max-h-[90dvh] flex flex-col overflow-hidden rounded-t-[22px] sm:rounded-[22px]">
+            <div className="flex items-center gap-2.5 px-5 py-4 border-b border-[var(--border)] flex-shrink-0">
+              <span className="w-10 h-10 rounded-xl bg-[var(--reg-emerald-soft,var(--success-soft))] text-[var(--reg-emerald-text,var(--success))] flex items-center justify-center">
+                <IconHistory size={19} />
+              </span>
+              <div>
+                <h2 className="text-[17px] font-extrabold text-[var(--text)] leading-tight">Held sales</h2>
+                <div className="text-[12px] text-subtle">Parked on this till — recall into an empty cart</div>
+              </div>
+              <button
+                onClick={() => setIsHeldOpen(false)}
+                aria-label="Close held sales"
+                className="ml-auto w-10 h-10 rounded-xl flex items-center justify-center text-muted border border-[var(--border)] hover:text-[var(--text)] transition-all"
+              >
+                <IconX size={17} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto reg-scroll p-4 flex flex-col gap-2.5 min-h-0">
+              {heldSales.length === 0 && (
+                <div className="text-center py-12">
+                  <div className="mx-auto w-14 h-14 rounded-full bg-[var(--reg-emerald-soft,var(--success-soft))] text-[var(--reg-emerald-text,var(--success))] flex items-center justify-center mb-3">
+                    <IconHistory size={24} />
+                  </div>
+                  <div className="text-[15px] font-extrabold text-[var(--text)]">No held sales</div>
+                  <div className="text-[13px] text-muted mt-1">Use Hold on a cart to park it while you serve someone else.</div>
+                </div>
+              )}
+              {heldSales.map(held => {
+                const count = held.items.reduce((s, i) => s + i.qty, 0);
+                return (
+                  <div key={held.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-4">
+                    <div className="flex items-start gap-3">
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[14.5px] font-extrabold text-[var(--text)] truncate">
+                          {held.customer ? held.customer.name : 'Walk-in customer'}
+                        </div>
+                        <div className="text-[12px] text-subtle">
+                          {new Date(held.createdAt).toLocaleString(undefined, { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' })}
+                          {held.branchName ? ` · ${held.branchName}` : ''} · {count} item{count !== 1 ? 's' : ''}
+                        </div>
+                        <div className="text-[12.5px] text-muted mt-1.5 line-clamp-2">
+                          {held.items.map(i => `${i.qty} × ${i.name}`).join(', ')}
+                        </div>
                       </div>
-                    )}
+                      <div className="text-[16px] font-extrabold text-[var(--text)] tabular-nums flex-shrink-0">
+                        {formatMoney(heldTotal(held))}
+                      </div>
+                    </div>
+                    <div className="flex gap-2 mt-3">
+                      <button
+                        onClick={() => recallHeld(held)}
+                        className="reg-charge flex-1 h-11 text-[13.5px] font-extrabold"
+                      >
+                        Recall sale
+                      </button>
+                      <button
+                        onClick={() => deleteHeld(held.id)}
+                        aria-label="Delete held sale"
+                        className="h-11 px-4 rounded-[14px] border border-[var(--border-strong)] bg-[var(--card)] text-[13.5px] font-bold text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-all flex items-center gap-1.5"
+                      >
+                        <IconTrash size={14} /> Delete
+                      </button>
+                    </div>
                   </div>
                 );
               })}
             </div>
-
-            <div className="grid grid-cols-3 gap-1.5">
-              {(['cash', 'transfer', 'pos'] as PaymentMethod[]).map(method => (
-                <button
-                  key={method}
-                  disabled={!methodUsable[method]}
-                  onClick={() => setSplitLines(prev => [...prev, newSplitLine(method)])}
-                  title={!methodUsable[method] ? (methodBlockReason(method) ?? undefined) : undefined}
-                  className="h-11 flex items-center justify-center gap-1.5 bg-[var(--card)] border border-dashed border-[var(--border-strong)] text-muted hover:border-[var(--primary)] hover:text-[var(--primary)] disabled:opacity-40 disabled:cursor-not-allowed rounded-lg text-[12px] font-bold transition-all"
-                >
-                  <IconPlus size={13} /> {method === 'pos' ? 'POS' : methodMeta[method].label}
-                </button>
-              ))}
-            </div>
-            {(['transfer', 'pos'] as PaymentMethod[])
-              .map(method => methodBlockReason(method))
-              .filter((reason): reason is string => !!reason && !isLoadingStore)
-              .map(reason => (
-                <div key={reason} className="px-3 py-2 bg-[var(--warning-soft)] border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] rounded-lg text-[11px] font-medium text-[var(--warning)]">
-                  {reason}
-                </div>
-              ))}
-
-            {splitLines.length > 0 && !split.valid && (
-              <div className="px-3 py-2.5 bg-[var(--warning-soft)] border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] rounded-lg">
-                <div className="text-[11px] font-bold uppercase tracking-widest text-[var(--warning)] mb-1">Before you can complete</div>
-                <ul className="list-disc pl-4 flex flex-col gap-0.5">
-                  {split.errors.map(error => (
-                    <li key={error} className="text-[12px] text-muted">{error}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {split.valid && (
-              <div className="px-3 py-2.5 bg-[var(--success-soft)] border border-[color-mix(in_srgb,var(--success)_30%,transparent)] rounded-lg text-[12px] font-semibold text-[var(--success)] break-words">
-                {splitPaymentLabel(splitLines, split.change)}
-              </div>
-            )}
-
-            <div className="flex-1" />
-            {completeButton()}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Product Info Panel */}
       <ProductInfoPanel
