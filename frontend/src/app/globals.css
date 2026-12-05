@@ -756,3 +756,351 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ------------------------------------------------------- POS register */
+
+/* Emerald register design tokens, scoped to the POS Terminal screen via a
+   `.pos-register` wrapper so the rest of the app keeps its ERP-blue look.
+   Light is the default; `.dark` / `.gold` on <html> swap the values below.
+
+   `--reg-emerald` is the bright accent (icons, dots, borders, large text).
+   Filled surfaces that carry white text use the deeper `--reg-emerald-strong`
+   (hover: `--reg-emerald-hover`) so white stays legible in every theme.
+   The amber / red / indigo tokens follow the same pattern: the plain token
+   is the solid accent, `*-text` is readable on the matching `*-soft` tint. */
+.pos-register {
+  --reg-emerald: #00a86b;
+  --reg-emerald-strong: #0a7c59;
+  --reg-emerald-hover: #065f46;
+  --reg-emerald-soft: #d1fae5;
+  --reg-emerald-softer: #ecfdf5;
+  --reg-emerald-text: #065f46;
+  --reg-on-emerald: #ffffff;
+
+  --reg-amber: #d97706;
+  --reg-amber-text: #92400e;
+  --reg-amber-soft: #fef3c7;
+
+  --reg-red: #dc2626;
+  --reg-red-text: #991b1b;
+  --reg-red-soft: #fee2e2;
+
+  --reg-indigo: #4f46e5;
+  --reg-indigo-text: #3730a3;
+  --reg-indigo-soft: #e0e7ff;
+
+  --reg-canvas: #e9eff5;
+  --reg-panel: var(--card);
+  --reg-panel-hover: var(--card-hover);
+  --reg-border: #d9e2ec;
+  --reg-text: var(--text);
+  --reg-text-muted: var(--text-muted);
+  --reg-input-bg: var(--input-bg);
+  --reg-ring: 0 0 0 3px rgba(0, 168, 107, 0.24);
+
+  --reg-radius: 16px;
+  --reg-radius-lg: 18px;
+  --reg-shadow: 0 1px 2px rgba(15, 42, 72, 0.05),
+    0 8px 24px -16px rgba(15, 42, 72, 0.18);
+  --reg-shadow-lg: 0 24px 48px -20px rgba(15, 42, 72, 0.28);
+
+  color: var(--text);
+}
+
+.dark .pos-register {
+  --reg-emerald: #10b981;
+  --reg-emerald-strong: #0a7c59;
+  --reg-emerald-hover: #0e8560;
+  /* Mint becomes a dark green tint; text flips to light green. */
+  --reg-emerald-soft: rgba(16, 185, 129, 0.16);
+  --reg-emerald-softer: rgba(16, 185, 129, 0.1);
+  --reg-emerald-text: #6ee7b7;
+
+  --reg-amber: #f59e0b;
+  --reg-amber-text: #fcd34d;
+  --reg-amber-soft: rgba(245, 158, 11, 0.14);
+
+  --reg-red: #f87171;
+  --reg-red-text: #fca5a5;
+  --reg-red-soft: rgba(248, 113, 113, 0.14);
+
+  --reg-indigo: #818cf8;
+  --reg-indigo-text: #c7d2fe;
+  --reg-indigo-soft: rgba(129, 140, 248, 0.16);
+
+  --reg-canvas: var(--bg);
+  --reg-border: rgba(148, 163, 184, 0.16);
+  --reg-ring: 0 0 0 3px rgba(16, 185, 129, 0.3);
+  --reg-shadow: 0 1px 2px rgba(0, 0, 0, 0.25),
+    0 12px 28px -16px rgba(0, 0, 0, 0.5);
+  --reg-shadow-lg: 0 24px 56px -20px rgba(0, 0, 0, 0.65);
+}
+
+.gold .pos-register {
+  /* Deeper emerald so the register accent sits with the gold surfaces;
+     the mint tint is translucent, so it warms over the gold-dark panels. */
+  --reg-emerald: #0e9f6e;
+  --reg-emerald-strong: #0a6b4f;
+  --reg-emerald-hover: #0b7a5c;
+  --reg-emerald-soft: rgba(16, 185, 129, 0.16);
+  --reg-emerald-softer: rgba(16, 185, 129, 0.1);
+  --reg-emerald-text: #6ee7b7;
+
+  --reg-amber: #f59e0b;
+  --reg-amber-text: #fcd34d;
+  --reg-amber-soft: rgba(245, 158, 11, 0.14);
+
+  --reg-red: #f87171;
+  --reg-red-text: #fca5a5;
+  --reg-red-soft: rgba(248, 113, 113, 0.14);
+
+  --reg-indigo: #818cf8;
+  --reg-indigo-text: #c7d2fe;
+  --reg-indigo-soft: rgba(129, 140, 248, 0.16);
+
+  --reg-canvas: var(--bg);
+  --reg-border: rgba(212, 175, 55, 0.18);
+  --reg-ring: 0 0 0 3px rgba(14, 159, 110, 0.35);
+  --reg-shadow: 0 1px 2px rgba(0, 0, 0, 0.3),
+    0 12px 28px -16px rgba(0, 0, 0, 0.55);
+  --reg-shadow-lg: 0 24px 56px -20px rgba(0, 0, 0, 0.7);
+}
+
+@layer components {
+  .pos-register .reg-card {
+    background-color: var(--reg-panel);
+    border: 1px solid var(--reg-border);
+    border-radius: var(--reg-radius);
+    box-shadow: var(--reg-shadow);
+  }
+
+  .pos-register .reg-pill,
+  .pos-register .reg-stock-ok,
+  .pos-register .reg-stock-low,
+  .pos-register .reg-stock-out {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.35;
+    white-space: nowrap;
+  }
+  .pos-register .reg-stock-ok {
+    background-color: var(--reg-emerald-soft);
+    color: var(--reg-emerald-text);
+    border-color: color-mix(in srgb, var(--reg-emerald) 30%, transparent);
+  }
+  .pos-register .reg-stock-low {
+    background-color: var(--reg-amber-soft);
+    color: var(--reg-amber-text);
+    border-color: color-mix(in srgb, var(--reg-amber) 32%, transparent);
+  }
+  .pos-register .reg-stock-out {
+    background-color: var(--reg-red-soft);
+    color: var(--reg-red-text);
+    border-color: color-mix(in srgb, var(--reg-red) 30%, transparent);
+  }
+
+  /* Big emerald charge / pay button. Width is left to the screen. */
+  .pos-register .reg-charge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 52px;
+    padding: 0 20px;
+    border-radius: 14px;
+    border: 1px solid transparent;
+    background-color: var(--reg-emerald-strong);
+    color: var(--reg-on-emerald);
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow: 0 10px 22px -10px
+      color-mix(in srgb, var(--reg-emerald) 65%, transparent);
+    transition: background-color 0.15s ease, box-shadow 0.15s ease,
+      transform 0.08s ease;
+  }
+  .pos-register .reg-charge:hover:not(:disabled) {
+    background-color: var(--reg-emerald-hover);
+  }
+  .pos-register .reg-charge:active:not(:disabled) {
+    transform: scale(0.985);
+  }
+  .pos-register .reg-charge:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    box-shadow: none;
+  }
+
+  .pos-register .reg-category,
+  .pos-register .reg-category-active {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 0 14px;
+    border-radius: 999px;
+    border: 1px solid var(--reg-border);
+    background-color: var(--reg-panel);
+    color: var(--reg-text-muted);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease,
+      color 0.14s ease;
+  }
+  .pos-register .reg-category:hover {
+    background-color: var(--reg-emerald-softer);
+    border-color: color-mix(in srgb, var(--reg-emerald) 40%, transparent);
+    color: var(--reg-emerald-text);
+  }
+  .pos-register .reg-category-active,
+  .pos-register .reg-category-active:hover {
+    background-color: var(--reg-emerald-strong);
+    border-color: var(--reg-emerald-strong);
+    color: var(--reg-on-emerald);
+  }
+
+  /* Mint add-to-cart button on product cards. */
+  .pos-register .reg-plus {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    border-radius: 12px;
+    border: 1px solid
+      color-mix(in srgb, var(--reg-emerald) 28%, transparent);
+    background-color: var(--reg-emerald-soft);
+    color: var(--reg-emerald-text);
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease,
+      transform 0.08s ease;
+  }
+  .pos-register .reg-plus:hover:not(:disabled) {
+    background-color: var(--reg-emerald-strong);
+    color: var(--reg-on-emerald);
+  }
+  .pos-register .reg-plus:active:not(:disabled) {
+    transform: scale(0.94);
+  }
+  .pos-register .reg-plus:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* Quantity stepper: pill track, round - / + buttons inside. */
+  .pos-register .reg-stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 999px;
+    border: 1px solid var(--reg-border);
+    background-color: var(--reg-input-bg);
+  }
+  .pos-register .reg-stepper button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    border: none;
+    background-color: transparent;
+    color: var(--reg-text-muted);
+    cursor: pointer;
+    transition: background-color 0.13s ease, color 0.13s ease;
+  }
+  .pos-register .reg-stepper button:hover:not(:disabled) {
+    background-color: var(--reg-panel);
+    color: var(--reg-emerald-text);
+  }
+  .pos-register .reg-stepper button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .pos-register .reg-input {
+    width: 100%;
+    height: 44px;
+    padding: 0 14px;
+    border-radius: 12px;
+    border: 1px solid var(--reg-border);
+    background-color: var(--reg-input-bg);
+    color: var(--reg-text);
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease,
+      background-color 0.15s ease;
+  }
+  .pos-register .reg-input:hover {
+    border-color: var(--border-strong);
+  }
+  .pos-register .reg-input:focus {
+    border-color: var(--reg-emerald);
+    background-color: var(--reg-panel);
+    box-shadow: var(--reg-ring);
+    outline: none;
+  }
+  .pos-register .reg-input:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .pos-register .reg-charge:focus-visible,
+  .pos-register .reg-category:focus-visible,
+  .pos-register .reg-category-active:focus-visible,
+  .pos-register .reg-plus:focus-visible,
+  .pos-register .reg-stepper button:focus-visible {
+    outline: 2px solid var(--reg-emerald);
+    outline-offset: 2px;
+  }
+
+  .pos-register .reg-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar) transparent;
+  }
+  .pos-register .reg-scroll::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .pos-register .reg-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .pos-register .reg-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar);
+    border-radius: 99px;
+  }
+
+  .pos-register .reg-modal-in {
+    animation: reg-modal-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+@keyframes reg-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pos-register .reg-modal-in {
+    animation: none;
+  }
+}
