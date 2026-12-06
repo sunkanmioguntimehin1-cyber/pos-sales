@@ -1,5 +1,26 @@
 import api from './axios';
 
+/**
+ * The branch's shared login account (a Staff record with role `branch` tied
+ * to this branch). Only sent to `branches:manage` holders — other callers get
+ * `login: null` even when a login exists, since a login email is a credential
+ * identifier. Never carries a password or hash.
+ */
+export interface BranchLoginInfo {
+  staffId: string;
+  email: string | null;
+  status: 'active' | 'inactive';
+  enabled: boolean;
+}
+
+/** Login details sent when creating a branch or adding/resetting its login. */
+export interface BranchLoginInput {
+  email: string;
+  /** Required when creating a login; omit/empty on edit to keep the current one. */
+  password?: string;
+  enabled?: boolean;
+}
+
 export interface Branch {
   id: string;
   _id?: string;
@@ -15,7 +36,9 @@ export interface Branch {
    * guarantees all three, so this can be trusted rather than inferred.
    */
   type: 'head_office' | 'branch';
+  /** Optional display name; a branch does not need a named manager. */
   manager?: string;
+  login?: BranchLoginInfo | null;
   createdAt: string;
 }
 
@@ -25,22 +48,59 @@ export interface CreateBranchData {
   phone?: string;
   status?: 'active' | 'inactive';
   manager?: string;
+  /** When present, a branch login account is created with the branch. */
+  login?: BranchLoginInput;
+}
+
+export interface BranchDashboard {
+  branch: Branch;
+  kpis: {
+    todayRevenue: number;
+    todayTransactions: number;
+    todayAverageBasket: number;
+    stockUnits: number;
+    stockValue: number;
+    lowStockCount: number;
+    staffCount: number;
+    productCount: number;
+  };
+  recentOrders: Array<{
+    id: string; orderNumber: string; status: string; total: number;
+    paymentMethod: string; itemCount: number; createdAt: string;
+  }>;
+  lowStock: Array<{
+    productId: string; name: string; code: string; size: string;
+    quantity: number; threshold: number;
+  }>;
+  recentTransfers: Array<{
+    id: string; direction: 'in' | 'out'; otherBranchName: string; status: string;
+    itemCount: number;
+    items: Array<{ productName: string; size: string; quantity: number }>;
+    createdAt: string;
+  }>;
+  staff: Array<{ id: string; name: string; email: string; role: string; status: string }>;
+  canViewStaff: boolean;
 }
 
 export const branchesApi = {
   getAll: () => {
     return api.get<{ branches: Branch[] }>('/api/branches').then(res => res.data.branches);
   },
-  
-  getById: (branchId: string) => 
+
+  getById: (branchId: string) =>
     api.get<{ branch: Branch }>(`/api/branches/${branchId}`).then(res => res.data.branch),
-  
-  create: (data: CreateBranchData) => 
+
+  getDashboard: (branchId: string) =>
+    api
+      .get<{ dashboard: BranchDashboard }>(`/api/branches/${branchId}/dashboard`)
+      .then(res => res.data.dashboard),
+
+  create: (data: CreateBranchData) =>
     api.post<{ branch: Branch }>('/api/branches', data).then(res => res.data.branch),
-  
-  update: (branchId: string, data: Partial<CreateBranchData>) => 
+
+  update: (branchId: string, data: Partial<CreateBranchData>) =>
     api.put<{ branch: Branch }>(`/api/branches/${branchId}`, data).then(res => res.data.branch),
-  
-  delete: (branchId: string) => 
+
+  delete: (branchId: string) =>
     api.delete<{ message: string }>(`/api/branches/${branchId}`).then(res => res.data),
 };

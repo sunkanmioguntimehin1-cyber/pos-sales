@@ -26,7 +26,9 @@ const nav: NavItem[] = [
   { section: 'Overview' },
   { id: 'dashboard',  label: 'Dashboard',    Icon: IconDashboard },
   { id: 'pos',        label: 'POS Terminal', railLabel: 'POS', Icon: IconPOS, live: true, permission: 'pos' },
-  { id: 'orders',     label: 'Orders',       Icon: IconOrders, permission: 'orders:view' },
+  // Sales is the renamed Orders screen: the internal tab id stays
+  // 'orders' (routing/permission unchanged), only the label moved.
+  { id: 'orders',     label: 'Sales',        Icon: IconOrders, permission: 'orders:view' },
   { id: 'products',   label: 'Products',     Icon: IconProducts, permission: 'products:view' },
   { id: 'categories', label: 'Categories',   Icon: IconCategories, permission: 'products:view' },
   { section: 'Operations' },

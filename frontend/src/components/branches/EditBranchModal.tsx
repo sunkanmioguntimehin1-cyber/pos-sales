@@ -1,5 +1,5 @@
 'use client';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Modal } from '@/components/ui/Modal';
 import { BranchForm } from './BranchForm';
@@ -9,11 +9,13 @@ import { Branch } from '@/lib/api/branches';
 interface EditBranchModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onEdit: (id: string, data: BranchFormData) => void;
+  /** May return a promise; the modal stays open if it rejects (e.g. duplicate login email). */
+  onEdit: (id: string, data: BranchFormData) => void | Promise<void>;
   branch: Branch | null;
 }
 
 export function EditBranchModal({ isOpen, onClose, onEdit, branch }: EditBranchModalProps) {
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const {
     control,
     handleSubmit,
@@ -35,14 +37,29 @@ export function EditBranchModal({ isOpen, onClose, onEdit, branch }: EditBranchM
       phone: branch.phone || '',
       manager: branch.manager || '',
       status: branch.status,
+      // A branch with a login edits it in place; one without gets the
+      // add-a-login toggle, off until asked for. Passwords always start
+      // empty — blank means "keep the current password".
+      createLogin: false,
+      hasLogin: Boolean(branch.login),
+      loginEmail: branch.login?.email || '',
+      loginPassword: '',
+      loginConfirmPassword: '',
+      loginEnabled: branch.login ? branch.login.enabled : true,
     });
   }, [isOpen, branch, reset]);
 
-  const onFormSubmit = (data: BranchFormData) => {
-    if (branch) {
-      onEdit(branch.id, data);
+  const onFormSubmit = async (data: BranchFormData) => {
+    if (!branch) return;
+    setIsSubmitting(true);
+    try {
+      await onEdit(branch.id, data);
+      handleClose();
+    } catch {
+      // Error already toasted by the API layer; keep the form open to fix it.
+    } finally {
+      setIsSubmitting(false);
     }
-    handleClose();
   };
 
   const handleClose = () => {
@@ -55,7 +72,7 @@ export function EditBranchModal({ isOpen, onClose, onEdit, branch }: EditBranchM
       isOpen={isOpen}
       onClose={handleClose}
       title="Edit Branch"
-      width="md"
+      width="lg"
       footer={
         <>
           <button
@@ -66,9 +83,10 @@ export function EditBranchModal({ isOpen, onClose, onEdit, branch }: EditBranchM
           </button>
           <button
             onClick={handleSubmit(onFormSubmit)}
-            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
+            disabled={isSubmitting}
+            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            Save Changes
+            {isSubmitting ? 'Saving…' : 'Save Changes'}
           </button>
         </>
       }
@@ -77,6 +95,8 @@ export function EditBranchModal({ isOpen, onClose, onEdit, branch }: EditBranchM
         control={control}
         errors={errors}
         isHeadOffice={branch?.type === 'head_office'}
+        mode="edit"
+        showLogin
       />
     </Modal>
   );

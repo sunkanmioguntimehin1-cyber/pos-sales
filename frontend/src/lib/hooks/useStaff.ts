@@ -81,6 +81,10 @@ export function useCreateStaff() {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: STAFF });
+      // Branch dashboards list/count staff per branch — a create, move or
+      // delete must reflect there immediately, not after cache expiry.
+      queryClient.invalidateQueries({ queryKey: ['branch-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['branches'] });
     },
   });
 }
@@ -102,7 +106,23 @@ export function useUpdateStaff() {
 
       return { previous };
     },
-    onSuccess: () => {
+    onSuccess: (updated) => {
+      // Patch every cached list (including paged {items} caches, which the
+      // optimistic patch skips) with the server record so the Location
+      // column shows the new branch immediately; invalidation then refetches.
+      queryClient.setQueriesData({ queryKey: STAFF }, (current: unknown) => {
+        if (Array.isArray(current)) {
+          return current.map((member) => (member?.id === updated.id ? { ...member, ...updated } : member));
+        }
+        if (current && typeof current === 'object' && Array.isArray((current as { items?: unknown }).items)) {
+          const paged = current as { items: Staff[] };
+          return {
+            ...paged,
+            items: paged.items.map((member) => (member.id === updated.id ? { ...member, ...updated } : member)),
+          };
+        }
+        return current;
+      });
       toast.success('Staff member updated successfully!');
     },
     onError: (_err, _vars, context) => {
@@ -110,6 +130,10 @@ export function useUpdateStaff() {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: STAFF });
+      // Branch dashboards list/count staff per branch — a create, move or
+      // delete must reflect there immediately, not after cache expiry.
+      queryClient.invalidateQueries({ queryKey: ['branch-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['branches'] });
     },
   });
 }
@@ -136,14 +160,18 @@ export function useDeleteStaff() {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: STAFF });
+      // Branch dashboards list/count staff per branch — a create, move or
+      // delete must reflect there immediately, not after cache expiry.
+      queryClient.invalidateQueries({ queryKey: ['branch-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['branches'] });
     },
   });
 }
 
 export function useVerifyPin() {
   return useMutation({
-    mutationFn: ({ staffId, pin }: { staffId: string; pin: string }) =>
-      staffApi.verifyPin(staffId, pin),
+    mutationFn: ({ staffId, pin, branchId }: { staffId: string; pin: string; branchId?: string }) =>
+      staffApi.verifyPin(staffId, pin, branchId),
   });
 }
 

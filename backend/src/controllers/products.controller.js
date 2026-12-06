@@ -17,8 +17,8 @@ import { recordMovements, getMovements as getStockMovements } from '../services/
 /** Cost fields are visible/editable only with `products:cost`. */
 const COST_FIELDS = ['costPrice', 'overheadCost', 'operatingCost'];
 
-/** Category fields the product payloads carry so clients can render size UI. */
-const CATEGORY_POPULATE = 'name color parentId requiresSize sizeProfile';
+/** Category fields the product payloads carry so clients can render size/stone UI. */
+const CATEGORY_POPULATE = 'name color parentId requiresSize sizeProfile hasStones';
 
 const OBJECT_ID_RE = /^[a-fA-F0-9]{24}$/;
 
@@ -213,6 +213,123 @@ function effectiveSizeProfile(category, parentCategory) {
   return { requiresSize: false, sizeProfile: 'none' };
 }
 
+/**
+ * A category's effective stone rule, mirroring effectiveSizeProfile's
+ * inheritance exactly: the subcategory's own hasStones wins by being
+ * true, otherwise the parent's is inherited. A plain boolean (no
+ * tri-state), so a subcategory cannot opt out of a parent's rule —
+ * same as requiresSize.
+ */
+function effectiveHasStones(category, parentCategory) {
+  return Boolean(category?.hasStones || parentCategory?.hasStones);
+}
+
+const STONE_TYPES = ['diamond', 'cubic-zirconia', 'moissanite', 'other'];
+const STONE_SLOTS = [
+  ['mainStone', 'Main stone'],
+  ['sideStone', 'Side stone'],
+];
+
+function emptyStones() {
+  return {
+    mainStone: { enabled: false, type: '', details: '' },
+    sideStone: { enabled: false, type: '', details: '' },
+  };
+}
+
+/** True when a (stored or supplied) stones value has an enabled slot. */
+function stonesHaveEnabled(stones) {
+  return STONE_SLOTS.some(([key]) => stones?.[key]?.enabled === true);
+}
+
+/**
+ * Tolerant shape for responses: products stored before stones existed
+ * (or with a partial value) still serialise both slots, disabled.
+ */
+function presentStones(stones) {
+  const presented = emptyStones();
+  for (const [key] of STONE_SLOTS) {
+    const slot = stones?.[key];
+    if (slot?.enabled === true && STONE_TYPES.includes(slot.type)) {
+      presented[key] = {
+        enabled: true,
+        type: slot.type,
+        details: typeof slot.details === 'string' ? slot.details : '',
+      };
+    }
+  }
+  return presented;
+}
+
+/**
+ * Validates a stones payload for a stone-enabled category. Each slot
+ * toggles independently and both may stay off (a plain band in Rings
+ * is valid); an enabled slot requires a valid type, details are
+ * optional free text (carat/clarity/colour/count, and where an
+ * 'other' stone is named). A disabled slot is stored clean —
+ * type/details supplied alongside enabled:false are stripped, so
+ * toggling a stone off in the form never leaves stale data behind.
+ * Returns { value } or { error }.
+ */
+function normalizeStones(stones) {
+  if (stones === undefined || stones === null) return { value: emptyStones() };
+  if (typeof stones !== 'object' || Array.isArray(stones)) {
+    return { error: 'stones must be an object with mainStone and sideStone' };
+  }
+  for (const key of Object.keys(stones)) {
+    if (!STONE_SLOTS.some(([slot]) => slot === key)) {
+      return { error: `stones.${key} is not a stone slot — use mainStone and sideStone` };
+    }
+  }
+
+  const value = emptyStones();
+  for (const [key, label] of STONE_SLOTS) {
+    const slot = stones[key];
+    if (slot === undefined || slot === null) continue;
+    if (typeof slot !== 'object' || Array.isArray(slot)) {
+      return { error: `${label} must be an object with enabled, type and details` };
+    }
+    const enabled = slot.enabled === undefined ? false : parseBooleanField(slot.enabled);
+    if (enabled === null) return { error: `${label} enabled must be true or false` };
+    if (!enabled) continue; // stored disabled, no type/details
+
+    const type = String(slot.type ?? '').trim().toLowerCase().replace(/[\s_]+/g, '-');
+    if (!STONE_TYPES.includes(type)) {
+      return {
+        error: `${label} is on — choose its type (Diamond, Cubic Zirconia, Moissanite or Other)`,
+      };
+    }
+    if (slot.details !== undefined && slot.details !== null && typeof slot.details !== 'string') {
+      return { error: `${label} details must be text` };
+    }
+    const details = String(slot.details ?? '').trim();
+    if (details.length > 200) {
+      return { error: `${label} details are too long (200 characters max)` };
+    }
+    value[key] = { enabled: true, type, details };
+  }
+  return { value };
+}
+
+/**
+ * Stone validation against the category rule, mirroring size handling:
+ * a non-stone category rejects enabled stones outright (like non-empty
+ * sizeStocks / a sex on a non-ring product) rather than silently
+ * stripping data the caller meant to save; an all-disabled payload is
+ * accepted and stored empty. Returns { value } or { error }.
+ */
+function validateStonesForCategory(stones, categoryHasStones) {
+  const normalized = normalizeStones(stones);
+  if (normalized.error) return normalized;
+  if (!categoryHasStones && stonesHaveEnabled(normalized.value)) {
+    return {
+      error: 'This category does not have stones — turn the stones off, ' +
+        'or choose a category with stones enabled to record them.',
+    };
+  }
+  return normalized;
+}
+
 /** Shown whenever a product would end up in a top-level category. */
 const PARENT_CATEGORY_ERROR =
   'Select a subcategory — parent categories cannot be assigned to products';
@@ -250,7 +367,12 @@ async function loadCategoryForProduct(categoryId) {
   if (parent.parentId) {
     return { error: 'Select a subcategory directly under a parent category — categories are two levels max' };
   }
-  return { category, parent, effective: effectiveSizeProfile(category, parent) };
+  return {
+    category,
+    parent,
+    effective: effectiveSizeProfile(category, parent),
+    hasStones: effectiveHasStones(category, parent),
+  };
 }
 
 /** Sizes this product is known in: cache order first, then stray rows. */
@@ -300,6 +422,7 @@ function presentProduct(product, req) {
   const presented = product.toObject();
   presented.sizeStocks = presented.sizeStocks || [];
   presented.sex = presented.sex || '';
+  presented.stones = presentStones(presented.stones);
   if (!canSeeCost(req)) {
     for (const field of COST_FIELDS) delete presented[field];
   }
@@ -341,6 +464,24 @@ async function applyBranchScope(products, branchId) {
         .reduce((sum, row) => sum + (row.quantity || 0), 0),
     }));
   }
+}
+
+
+/**
+ * Branch-scoped callers (branch/cashier logins, who lack `pos:any-branch`)
+ * may only read stock detail for their own branch. Returns true when the
+ * requested branch is outside the caller's scope. An unassigned caller
+ * falls back to head office, matching createOrder.
+ */
+function branchScopeDenied(req, branch) {
+  if ((req.user?.permissions || []).includes('pos:any-branch')) return false;
+  if (req.user?.branchId) return String(branch._id) !== String(req.user.branchId);
+  return branch.type !== 'head_office';
+}
+
+function scopedBranchId(req) {
+  if ((req.user?.permissions || []).includes('pos:any-branch')) return null;
+  return req.user?.branchId || null;
 }
 
 export async function getProducts(req, res) {
@@ -397,6 +538,7 @@ export async function getProducts(req, res) {
     for (const product of products) {
       product.sizeStocks = product.sizeStocks || [];
       product.sex = product.sex || '';
+      product.stones = presentStones(product.stones);
     }
 
     // `?branchId=` re-scopes the returned stock/sizeStocks to that
@@ -411,6 +553,10 @@ export async function getProducts(req, res) {
       const branch = await Branch.findById(branchId).select('name type').lean();
       if (!branch) {
         res.status(404).json({ error: 'Branch not found' });
+        return;
+      }
+      if (branchScopeDenied(req, branch)) {
+        res.status(403).json({ error: 'You can only view stock for your own branch' });
         return;
       }
       await applyBranchScope(products, branch._id);
@@ -436,6 +582,7 @@ export async function getProduct(req, res) {
 
     product.sizeStocks = product.sizeStocks || [];
     product.sex = product.sex || '';
+    product.stones = presentStones(product.stones);
 
     if (branchId) {
       if (!OBJECT_ID_RE.test(String(branchId))) {
@@ -445,6 +592,10 @@ export async function getProduct(req, res) {
       const branch = await Branch.findById(branchId).select('name type').lean();
       if (!branch) {
         res.status(404).json({ error: 'Branch not found' });
+        return;
+      }
+      if (branchScopeDenied(req, branch)) {
+        res.status(403).json({ error: 'You can only view stock for your own branch' });
         return;
       }
       await applyBranchScope([product], branch._id);
@@ -460,7 +611,7 @@ export async function getProduct(req, res) {
 
 export async function createProduct(req, res) {
   try {
-    const { name, sku, barcode, description, size, sex, sizeStocks, colour, price, costPrice, overheadCost, operatingCost, categoryId, image, stock, lowStockThreshold, isActive, taxable } = req.body;
+    const { name, sku, barcode, description, size, sex, sizeStocks, stones, colour, price, costPrice, overheadCost, operatingCost, categoryId, image, stock, lowStockThreshold, isActive, taxable } = req.body;
 
     if (!name || price === undefined) {
       res.status(400).json({ error: 'Name and price are required' });
@@ -538,6 +689,14 @@ export async function createProduct(req, res) {
       }
     }
 
+    // Stones follow the category rule like sizes do: enabled stones
+    // only in a stone category; in one, each slot is optional.
+    const normalizedStones = validateStonesForCategory(stones, loaded.hasStones);
+    if (normalizedStones.error) {
+      res.status(400).json({ error: normalizedStones.error });
+      return;
+    }
+
     // Opening stock: for a sized product, sizeStocks quantities are the
     // opening head-office quantity per size (the stock field is derived);
     // for an unsized product, the stock field is the HQ opening quantity.
@@ -582,6 +741,7 @@ export async function createProduct(req, res) {
       size: resolvedSize,
       sex: sized ? sized.sex : '',
       sizeStocks: sized ? sized.value : [],
+      stones: normalizedStones.value,
       colour,
       price,
       costPrice,
@@ -692,7 +852,7 @@ export async function updateProduct(req, res) {
     const { productId } = req.params;
     // Allowlist rather than spreading req.body: passing the raw body through
     // let a client overwrite immutable fields (_id, createdAt) or anything
-    // else on the document. categoryId/sex/sizeStocks/stock are handled
+    // else on the document. categoryId/sex/sizeStocks/stones/stock are handled
     // separately below — they interact with stock rows, not just fields.
     const MUTABLE_FIELDS = [
       'name', 'sku', 'barcode', 'description', 'size', 'colour', 'price', 'costPrice',
@@ -763,6 +923,30 @@ export async function updateProduct(req, res) {
     const profile = effective.requiresSize
       ? effective.sizeProfile
       : (existing.sex ? 'ring' : 'custom');
+
+    // --- Stones -------------------------------------------------------
+    // Mirrors the size rules: enabled stones are rejected in a
+    // non-stone category, and moving a product with stones recorded
+    // into one is blocked (409, like sized stock) until the stones
+    // are explicitly turned off — never silently stripped. Sending
+    // all-disabled stones is the explicit clear. Omitting stones on
+    // an unchanged-category edit leaves the stored value standing,
+    // even if the category rule was turned off around it (legacy).
+    if (req.body.stones !== undefined) {
+      const normalizedStones = validateStonesForCategory(req.body.stones, loaded.hasStones);
+      if (normalizedStones.error) {
+        res.status(400).json({ error: normalizedStones.error });
+        return;
+      }
+      updates.stones = normalizedStones.value;
+    } else if (categoryChanged && !loaded.hasStones && stonesHaveEnabled(existing.stones)) {
+      res.status(409).json({
+        error: 'Cannot move this product to a category without stones while it has ' +
+          'stones recorded — turn its main/side stones off first, or choose a ' +
+          'category with stones enabled',
+      });
+      return;
+    }
 
     const sexProvided = req.body.sex !== undefined;
     const sizeStocksProvided = req.body.sizeStocks !== undefined;
@@ -1040,6 +1224,7 @@ export async function updateProduct(req, res) {
         sex: existing.sex || '',
         sizeStocks: existing.sizeStocks || [],
         size: existing.size || '',
+        stones: presentStones(existing.stones),
       };
       const hqBefore = new Map(
         stockRows
@@ -1170,6 +1355,7 @@ export async function updateProduct(req, res) {
                 sex: snapshot.sex,
                 sizeStocks: snapshot.sizeStocks,
                 size: snapshot.size,
+                stones: snapshot.stones,
                 ...(snapshot.categoryId ? { categoryId: snapshot.categoryId } : {}),
               },
               ...(snapshot.categoryId ? {} : { $unset: { categoryId: 1 } }),
@@ -1515,7 +1701,7 @@ export async function getMovements(req, res) {
     const { productId, branchId, type, size, startDate, endDate, limit } = req.query;
     const movements = await getStockMovements({
       productId,
-      branchId,
+      branchId: scopedBranchId(req) || branchId,
       type,
       // Only pass size when the caller actually filtered by it: absent
       // means all sizes, '' means unsized movements.
@@ -1541,7 +1727,12 @@ export async function getProductStock(req, res) {
       return;
     }
 
-    res.json(toStockBreakdown(await getProductStockLevels(productId)));
+    const levels = await getProductStockLevels(productId);
+    const ownBranchId = scopedBranchId(req);
+    const visible = ownBranchId
+      ? levels.filter((level) => String(level.branchId?._id ?? level.branchId) === ownBranchId)
+      : levels;
+    res.json(toStockBreakdown(visible));
   } catch (error) {
     respondWithError(res, error, { context: 'Get product stock error', message: 'Failed to get product stock' });
   }
@@ -1834,6 +2025,16 @@ function normalizeCategoryFields(body, existing = null) {
     fields.sizeProfile = 'none';
   }
 
+  // Stones are independent of sizes (Rings enables both; a pendant
+  // category might enable stones only).
+  if (body.hasStones !== undefined) {
+    const hasStones = parseBooleanField(body.hasStones);
+    if (hasStones === null) return { error: 'hasStones must be true or false' };
+    fields.hasStones = hasStones;
+  } else if (!existing) {
+    fields.hasStones = false;
+  }
+
   return { fields };
 }
 
@@ -1990,6 +2191,42 @@ export async function updateCategory(req, res) {
         res.status(409).json({
           error: `Cannot change the size requirement while ${productCount} product(s) ` +
             'use this category — move or convert those products first',
+        });
+        return;
+      }
+    }
+
+    // Stones guard, narrower than the size one: turning stones ON
+    // under existing products is safe (stones are optional per
+    // product, so nothing becomes invalid), but turning them OFF
+    // would strand products with stones recorded in a category that
+    // forbids them. Block only that direction, and only while such
+    // products exist.
+    const beforeStones = effectiveHasStones(existing, oldParent);
+    const afterStones = effectiveHasStones(merged, newParent);
+    if (beforeStones && !afterStones) {
+      const affectedCategoryIds = [existing._id];
+      // As with sizes, a top-level category's rule is inherited by
+      // subcategories without their own hasStones.
+      if (!existing.parentId) {
+        const children = await Category.find({
+          parentId: existing._id,
+          hasStones: { $ne: true },
+        }).select('_id').lean();
+        affectedCategoryIds.push(...children.map((child) => child._id));
+      }
+      const productCount = await Product.countDocuments({
+        categoryId: { $in: affectedCategoryIds },
+        $or: [
+          { 'stones.mainStone.enabled': true },
+          { 'stones.sideStone.enabled': true },
+        ],
+      });
+      if (productCount > 0) {
+        res.status(409).json({
+          error: `Cannot turn stones off while ${productCount} product(s) in this ` +
+            'category have stones recorded — turn those products\' stones off or ' +
+            'move them to a category with stones first',
         });
         return;
       }

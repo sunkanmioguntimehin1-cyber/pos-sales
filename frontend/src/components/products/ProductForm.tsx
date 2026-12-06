@@ -5,7 +5,11 @@ import { IconX, IconUpload } from '@/components/ui/Icons';
 import { Barcode } from '@/components/ui/Barcode';
 import { barcodeFormatError } from '@/lib/utils/barcode';
 import { useCategories, useStore } from '@/lib/hooks';
-import { topLevelCategories, childCategories, effectiveSizeRequirement, type Category, type SizeProfile } from '@/lib/api/products';
+import {
+  topLevelCategories, childCategories, effectiveSizeRequirement, effectiveStoneRequirement,
+  STONE_TYPE_OPTIONS, emptyProductStones,
+  type Category, type SizeProfile, type ProductStones, type StoneType,
+} from '@/lib/api/products';
 import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
 
 export interface ProductSizeStock {
@@ -30,6 +34,8 @@ export interface ProductFormData {
   size: string;
   sex: ProductSex;
   sizeStocks: ProductSizeStock[];
+  /** Main/side stones; only shown/saved for stone categories. */
+  stones: ProductStones;
   colour: string;
   sellingPrice: string;
   cost: string;
@@ -51,6 +57,7 @@ export const emptyFormData: ProductFormData = {
   size: '',
   sex: '',
   sizeStocks: [],
+  stones: emptyProductStones(),
   colour: '',
   sellingPrice: '',
   cost: '',
@@ -144,6 +151,36 @@ export function sizeSelectionError(
   if (labels.length === 0) return 'Add at least one size (e.g. UK 9 or XL) with its quantity.';
   if (rows.some(r => !String(r.size ?? '').trim())) return 'Every size row needs a size label — fill it in or remove the row.';
   if (new Set(labels.map(l => l.toLowerCase())).size !== labels.length) return 'Each size can only appear once — merge the duplicate rows.';
+  return null;
+}
+
+/** Payload shape: disabled slots stored clean, details trimmed. */
+export function cleanStones(stones: ProductStones | undefined): ProductStones {
+  const cleaned = emptyProductStones();
+  for (const key of ['mainStone', 'sideStone'] as const) {
+    const slot = stones?.[key];
+    if (slot?.enabled) {
+      cleaned[key] = { enabled: true, type: slot.type, details: (slot.details ?? '').trim() };
+    }
+  }
+  return cleaned;
+}
+
+/**
+ * Stone validation for the Add/Edit modals: in a stone category each
+ * slot is optional, but a slot that is on must have its type chosen.
+ */
+export function stoneSelectionError(
+  hasStones: boolean,
+  data: Pick<ProductFormData, 'stones'>,
+): string | null {
+  if (!hasStones) return null;
+  for (const [key, label] of [['mainStone', 'main stone'], ['sideStone', 'side stone']] as const) {
+    const slot = data.stones?.[key];
+    if (slot?.enabled && !STONE_TYPE_OPTIONS.some(o => o.id === slot.type)) {
+      return `Choose the ${label} type (Diamond, Cubic Zirconia, Moissanite or Other), or turn the ${label} off.`;
+    }
+  }
   return null;
 }
 
@@ -445,6 +482,122 @@ function SizeQuantitySection({
   );
 }
 
+/**
+ * Main/side stone pickers, shown only when the chosen subcategory
+ * enables stones (own flag or inherited). Each slot toggles
+ * independently; both off is a valid product (plain band).
+ */
+function StonesSection({
+  control,
+  setValue,
+  clearErrors,
+  errors,
+  hasStones,
+  inherited,
+  categoryName,
+}: {
+  control: Control<ProductFormData>;
+  setValue: UseFormSetValue<ProductFormData>;
+  clearErrors?: UseFormClearErrors<ProductFormData>;
+  errors: FieldErrors<ProductFormData>;
+  /** Effective stone rule for the chosen subcategory. */
+  hasStones: boolean;
+  inherited: boolean;
+  categoryName?: string;
+}) {
+  const stones = useWatch({ control, name: 'stones' }) || emptyProductStones();
+  const anyEnabled = stones.mainStone?.enabled || stones.sideStone?.enabled;
+
+  if (!hasStones) {
+    // Stored stones in a category that no longer enables them (legacy):
+    // saving clears them, so say so instead of dropping them silently.
+    if (anyEnabled) {
+      return (
+        <div className="mb-4 rounded-lg border border-[color-mix(in_srgb,var(--warning)_40%,transparent)] bg-[var(--warning-soft)] px-3 py-2.5 text-[12px] text-[var(--text)]">
+          <span className="font-semibold">This product has stones recorded.</span>{' '}
+          {categoryName ? <>“{categoryName}” does not have stones enabled, so saving will clear its main/side stones.</> : <>Saving will clear its main/side stones.</>}{' '}
+          Pick a category with stones enabled to keep them.
+        </div>
+      );
+    }
+    return null;
+  }
+
+  const updateSlot = (key: 'mainStone' | 'sideStone', patch: Partial<ProductStones['mainStone']>) => {
+    clearErrors?.('stones');
+    setValue('stones', {
+      ...stones,
+      [key]: { ...emptyProductStones()[key], ...stones[key], ...patch },
+    }, { shouldDirty: true, shouldValidate: true });
+  };
+
+  const stoneError = (errors as { stones?: { message?: string } }).stones?.message;
+
+  return (
+    <div className="mb-4">
+      <SectionBar title="Stones" className="mb-4" />
+      <div className="text-[11px] text-subtle mb-3">
+        Turn on the stones this product has — main, side, both, or neither (plain band).
+        {inherited ? ' Stone rule inherited from the parent category.' : ''}
+      </div>
+      <div className="space-y-2">
+        {([
+          { key: 'mainStone', label: 'Main stone', hint: 'The centre stone', detailsPlaceholder: 'Details, e.g. 0.50ct, VS1, D colour (optional)' },
+          { key: 'sideStone', label: 'Side stone', hint: 'Shoulder / pavé stones', detailsPlaceholder: 'Details, e.g. 12 × 0.02ct pavé (optional)' },
+        ] as const).map(({ key, label, hint, detailsPlaceholder }) => {
+          const slot = stones[key] || { enabled: false, type: '' as const, details: '' };
+          return (
+            <div key={key} className={`rounded-lg border px-3 py-3 ${slot.enabled ? 'border-[var(--primary)] bg-[var(--primary)]/5' : 'border-[var(--border-strong)] bg-[var(--surface-2)]'}`}>
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={slot.enabled}
+                  onChange={e => updateSlot(key, { enabled: e.target.checked })}
+                  className="mt-0.5 w-4 h-4 accent-[var(--primary)] cursor-pointer"
+                />
+                <span>
+                  <span className="block text-[13px] font-semibold text-[var(--text)]">{label}</span>
+                  <span className="block text-[11px] text-subtle mt-0.5">{hint}</span>
+                </span>
+              </label>
+              {slot.enabled && (
+                <div className="grid grid-cols-2 gap-3 mt-3">
+                  <div>
+                    <label className={labelCls}>{label} type *</label>
+                    <select
+                      value={slot.type}
+                      onChange={e => updateSlot(key, { type: e.target.value as StoneType | '' })}
+                      className={selectCls}
+                      aria-label={`${label} type`}
+                    >
+                      <option value="" disabled>Select stone type…</option>
+                      {STONE_TYPE_OPTIONS.map(option => (
+                        <option key={option.id} value={option.id}>{option.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Details</label>
+                    <input
+                      type="text"
+                      value={slot.details}
+                      onChange={e => updateSlot(key, { details: e.target.value })}
+                      className={inputCls}
+                      placeholder={slot.type === 'other' ? 'Name the stone, e.g. Sapphire, 1.2ct' : detailsPlaceholder}
+                      aria-label={`${label} details`}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {stoneError && <span className="text-[11px] text-[var(--danger)] mt-2 block">{stoneError}</span>}
+    </div>
+  );
+}
+
 interface ProductFormProps {
   control: Control<ProductFormData>;
   errors: FieldErrors<ProductFormData>;
@@ -521,6 +674,8 @@ export function ProductForm({ control, errors, setValue, clearErrors, imagePrevi
   const sizeStocksValue = useWatch({ control, name: 'sizeStocks' }) || [];
   const selectedCategory = categories.find(c => c.id === categoryId);
   const effective = effectiveSizeRequirement(categories, selectedCategory);
+  const effectiveStones = effectiveStoneRequirement(categories, selectedCategory);
+  const stonesValue = useWatch({ control, name: 'stones' }) || emptyProductStones();
   // A sized product in an unchanged non-size category (sized before
   // categories drove sizing) stays per-size; only moving category can
   // convert it back, guarded server-side by zero sized stock.
@@ -538,11 +693,32 @@ export function ProductForm({ control, errors, setValue, clearErrors, imagePrevi
    */
   const handleCategoryChange = (nextId: string) => {
     clearErrors?.('sizeStocks');
+    clearErrors?.('stones');
     clearErrors?.('category');
     setCategoryNotice(null);
     const next = categories.find(c => c.id === nextId);
     const nextEffective = effectiveSizeRequirement(categories, next);
     const hadSizes = cleanSizeStocks(sizeStocksValue).length > 0;
+    // Stones follow the new category too: moving to a category without
+    // stones clears recorded stones, announced like size clearing.
+    // (Back to a legacy sized product's original category keeps
+    // everything; the Stones warning covers that state instead.)
+    const backToLegacyOriginal = isEdit && wasSized &&
+      nextId === (originalCategoryId ?? '') && !nextEffective.requiresSize;
+    let stoneNotice: string | null = null;
+    if (!backToLegacyOriginal && !effectiveStoneRequirement(categories, next).hasStones &&
+      (stonesValue.mainStone?.enabled || stonesValue.sideStone?.enabled)) {
+      setValue('stones', emptyProductStones(), { shouldDirty: true });
+      stoneNotice = `“${next?.name ?? 'This subcategory'}” does not have stones enabled, so the main/side stones were cleared.`;
+    }
+    let noticeShown = false;
+    const notice = (text: string) => {
+      noticeShown = true;
+      setCategoryNotice(stoneNotice ? `${text} ${stoneNotice}` : text);
+    };
+    const flushStoneNotice = () => {
+      if (stoneNotice && !noticeShown) setCategoryNotice(stoneNotice);
+    };
     if (!nextEffective.requiresSize) {
       // Back to the original category of a legacy sized product: keep sizes.
       if (isEdit && wasSized && nextId === (originalCategoryId ?? '')) return;
@@ -552,11 +728,12 @@ export function ProductForm({ control, errors, setValue, clearErrors, imagePrevi
       setValue('sizeStocks', [], { shouldDirty: true });
       setValue('size', '', { shouldDirty: true });
       if (hadSizes) {
-        setCategoryNotice(
+        notice(
           `“${next?.name ?? 'This subcategory'}” does not use sizes, so the size rows were cleared` +
           (folded > 0 ? ` and their total (${folded}) was put in the plain stock field — check it before saving.` : '. Enter the plain stock quantity below.'),
         );
       }
+      flushStoneNotice();
       return;
     }
     if (nextEffective.sizeProfile === 'custom') {
@@ -566,10 +743,11 @@ export function ProductForm({ control, errors, setValue, clearErrors, imagePrevi
       setValue('sizeStocks', rows.length > 0 ? rows : [{ size: '', quantity: 0 }], { shouldDirty: true });
       setValue('size', formatSizeLabel('', rows, ''), { shouldDirty: true });
       if (wasRing && rows.length > 0) {
-        setCategoryNotice('Switched from ring sizes to custom sizes: your size rows were kept as custom labels and Female/Male was cleared.');
+        notice('Switched from ring sizes to custom sizes: your size rows were kept as custom labels and Female/Male was cleared.');
       } else if (!hadSizes) {
-        setCategoryNotice(`“${next?.name ?? 'This subcategory'}” needs sizes — add at least one size with its quantity below. The plain stock figure does not carry over.`);
+        notice(`“${next?.name ?? 'This subcategory'}” needs sizes — add at least one size with its quantity below. The plain stock figure does not carry over.`);
       }
+      flushStoneNotice();
       return;
     }
     // Ring: keep female/male if already chosen (rows normalise to its range);
@@ -582,22 +760,23 @@ export function ProductForm({ control, errors, setValue, clearErrors, imagePrevi
       setValue('stock', String(sizeStocksTotal(normalized)), { shouldDirty: true });
       const dropped = before.filter(r => !normalized.some(n => n.size === r.size));
       if (dropped.length > 0) {
-        setCategoryNotice(`Ring sizes only: ${dropped.map(r => `“${r.size}”`).join(', ')} ${dropped.length === 1 ? 'was' : 'were'} removed because ${dropped.length === 1 ? 'it is' : 'they are'} not a ${sexValue} ring size.`);
+        notice(`Ring sizes only: ${dropped.map(r => `“${r.size}”`).join(', ')} ${dropped.length === 1 ? 'was' : 'were'} removed because ${dropped.length === 1 ? 'it is' : 'they are'} not a ${sexValue} ring size.`);
       }
     } else if (hadSizes) {
       const kept = cleanSizeStocks(sizeStocksValue)
         .filter(r => /^\d+$/.test(r.size) && Number(r.size) >= 5 && Number(r.size) <= 15);
       const dropped = cleanSizeStocks(sizeStocksValue).filter(r => !kept.includes(r));
       setValue('sizeStocks', kept, { shouldDirty: true });
-      setCategoryNotice(
+      notice(
         'This subcategory uses ring sizes. Choose Female or Male below' +
         (kept.length > 0 ? ` — sizes ${kept.map(r => r.size).join(', ')} were kept (any outside the chosen range will be removed)` : '') +
         (dropped.length > 0 ? `; ${dropped.map(r => `“${r.size}”`).join(', ')} ${dropped.length === 1 ? 'is' : 'are'} not a ring size and ${dropped.length === 1 ? 'was' : 'were'} removed` : '') +
         '.',
       );
     } else {
-      setCategoryNotice(`“${next?.name ?? 'This subcategory'}” needs ring sizes — choose Female or Male and tick sizes below. The plain stock figure does not carry over.`);
+      notice(`“${next?.name ?? 'This subcategory'}” needs ring sizes — choose Female or Male and tick sizes below. The plain stock figure does not carry over.`);
     }
+      flushStoneNotice();
   };
 
   const handleDrag = (e: DragEvent<HTMLDivElement>) => {
@@ -782,7 +961,10 @@ export function ProductForm({ control, errors, setValue, clearErrors, imagePrevi
               <span className="text-[11px] text-subtle mt-1 block">
                 {effective.requiresSize
                   ? `Products in ${selectedCategory?.name} need a size${effective.inherited ? ' (rule inherited from its parent category)' : ''} — stock is counted per size below.`
-                  : 'This subcategory does not use sizes — stock is one plain quantity below.'}{' '}
+                  : 'This subcategory does not use sizes — stock is one plain quantity below.'}
+                {effectiveStones.hasStones
+                  ? ` It has stones enabled${effectiveStones.inherited ? ' (inherited from its parent category)' : ''} — record main/side stones below.`
+                  : ''}{' '}
                 Use “Change category” above to pick a different subcategory.
               </span>
             </>
@@ -819,7 +1001,7 @@ export function ProductForm({ control, errors, setValue, clearErrors, imagePrevi
                         <optgroup key={parent.id} label={parent.name}>
                           {children.map(child => (
                             <option key={child.id} value={child.id}>
-                              {parent.name} › {child.name}{effectiveSizeRequirement(categories, child).requiresSize ? ' — needs a size' : ''}
+                              {parent.name} › {child.name}{effectiveSizeRequirement(categories, child).requiresSize ? ' — needs a size' : ''}{effectiveStoneRequirement(categories, child).hasStones ? ' — has stones' : ''}
                             </option>
                           ))}
                         </optgroup>
@@ -834,6 +1016,11 @@ export function ProductForm({ control, errors, setValue, clearErrors, imagePrevi
               {selectedCategory && effective.requiresSize && (
                 <span className="text-[11px] text-subtle mt-1 block">
                   Products in {selectedCategory.name} need a size{effective.inherited ? ' (rule inherited from its parent category)' : ''} — stock is counted per size below.
+                </span>
+              )}
+              {selectedCategory && effectiveStones.hasStones && (
+                <span className="text-[11px] text-subtle mt-1 block">
+                  Products in {selectedCategory.name} can have stones{effectiveStones.inherited ? ' (rule inherited from its parent category)' : ''} — record main/side stones below.
                 </span>
               )}
               {errors.category && <span className="text-[11px] text-[var(--danger)] mt-1 block">{errors.category.message}</span>}
@@ -935,6 +1122,16 @@ export function ProductForm({ control, errors, setValue, clearErrors, imagePrevi
         isEdit={isEdit}
         wasSized={wasSized}
         headOfficeStock={headOfficeStock}
+      />
+
+      <StonesSection
+        control={control}
+        setValue={setValue}
+        clearErrors={clearErrors}
+        errors={errors}
+        hasStones={effectiveStones.hasStones}
+        inherited={effectiveStones.inherited}
+        categoryName={selectedCategory?.name}
       />
 
       <SectionBar title="Pricing & tax" className="mb-4" />

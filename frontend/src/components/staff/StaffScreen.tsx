@@ -8,7 +8,7 @@ import { ViewStaffPanel } from './ViewStaffPanel';
 import { DeleteStaffModal } from './DeleteStaffModal';
 import { ResetStaffPinModal } from './ResetStaffPinModal';
 import { SkeletonTable } from '@/components/ui/Skeleton';
-import { useStaffPaged, useCreateStaff, useUpdateStaff, useDeleteStaff, useRoles, Staff } from '@/lib/hooks';
+import { useStaffPaged, useCreateStaff, useUpdateStaff, useDeleteStaff, useRoles, useBranches, Staff } from '@/lib/hooks';
 import { SectionBar } from '@/components/shared/SectionBar';
 import { Pagination } from '@/components/shared/Pagination';
 import { useCan } from '@/lib/auth/can';
@@ -43,6 +43,10 @@ export function StaffScreen() {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
+  // Branch dashboard "View staff" lands here pre-filtered to that branch.
+  const [branchFilter, setBranchFilter] = useState<string>(() => {
+    try { return window.localStorage.getItem('staffBranchFilter') || 'All'; } catch { return 'All'; }
+  });
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
@@ -57,13 +61,16 @@ export function StaffScreen() {
   const { data: paged, isLoading, isFetching } = useStaffPaged({
     role: roleFilter !== 'All' ? roleFilter : undefined,
     status: statusFilter !== 'All' ? statusFilter : undefined,
+    branchId: branchFilter !== 'All' ? branchFilter : undefined,
     search: search || undefined,
     page,
     limit: 25,
   });
   const staff = paged?.items ?? EMPTY_STAFF;
   const pagination = paged?.pagination ?? { page, limit: 25, total: staff.length, pages: 1 };
-  const { data: roles = [] } = useRoles();
+  const { data: allRoles = [] } = useRoles();
+  const roles = allRoles.filter((role) => role.key !== 'branch');
+  const { data: branches = [] } = useBranches();
 
   const createStaff = useCreateStaff();
   const updateStaff = useUpdateStaff();
@@ -100,6 +107,16 @@ export function StaffScreen() {
   };
 
   const handleEditStaff = (id: string, data: StaffFormData) => {
+    const member = staff.find((s) => s.id === id);
+    const fromBranchId = member?.branchId ?? branches.find((b) => b.type === 'head_office')?.id;
+    const toBranchId = data.branchId || branches.find((b) => b.type === 'head_office')?.id;
+    if (member && fromBranchId && toBranchId && fromBranchId !== toBranchId) {
+      const fromName = branches.find((b) => b.id === fromBranchId)?.name ?? member.branchName ?? 'current branch';
+      const toName = branches.find((b) => b.id === toBranchId)?.name ?? 'new branch';
+      if (!window.confirm(
+        `Move ${member.name} from ${fromName} to ${toName}? They will immediately stop appearing at ${fromName} and can only sell at ${toName}.`
+      )) return;
+    }
     updateStaff.mutate({
       staffId: id,
       data: {
@@ -167,6 +184,24 @@ export function StaffScreen() {
             <option value="All">All Status</option>
             <option value="active">Active</option>
             <option value="inactive">Inactive</option>
+          </select>
+          <select
+            className={selectCls}
+            value={branchFilter}
+            onChange={e => {
+              setBranchFilter(e.target.value); setPage(1);
+              try {
+                if (e.target.value === 'All') window.localStorage.removeItem('staffBranchFilter');
+                else window.localStorage.setItem('staffBranchFilter', e.target.value);
+              } catch {}
+            }}
+          >
+            <option value="All">All Branches</option>
+            {branches.map(branch => (
+              <option key={branch.id} value={branch.id}>
+                {branch.name}{branch.type === 'head_office' ? ' (HQ)' : ''}
+              </option>
+            ))}
           </select>
           {canManage && (
             <button
@@ -247,6 +282,7 @@ export function StaffScreen() {
                                 yet, "Reset" when replacing one. The backend
                                 re-checks staff:manage and refuses anyone
                                 whose role outranks the caller. */}
+                            {member.role !== 'branch' && (
                             <button
                               onClick={() => setPinStaff(member)}
                               className="h-7 flex items-center gap-1 px-2 rounded-md text-[11px] font-semibold text-muted hover:text-[var(--warning)] hover:bg-[var(--warning-soft)] transition-all whitespace-nowrap"
@@ -257,6 +293,7 @@ export function StaffScreen() {
                               <IconLock size={12} />
                               {member.hasPin === false ? 'Set passcode' : 'Reset passcode'}
                             </button>
+                            )}
                             <button
                               onClick={() => {
                                 setSelectedStaff(member);

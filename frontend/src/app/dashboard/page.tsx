@@ -15,6 +15,7 @@ import { StaffScreen } from '@/components/staff/StaffScreen';
 import { RolesScreen } from '@/components/roles/RolesScreen';
 import { ReportsScreen, SettingsScreen } from '@/components/screens/OtherScreens';
 import { useAuthStore } from '@/store/authStore';
+import { useActiveBranchStore } from '@/store/activeBranchStore';
 import { can } from '@/lib/auth/can';
 import type { PermissionKey } from '@/lib/api/roles';
 import { IconShield } from '@/components/ui/Icons';
@@ -83,7 +84,7 @@ export default function DashboardPage() {
       {(active) => {
         const permission = TAB_PERMISSION[active];
         if (permission && !can(user, permission)) {
-          return <AccessDenied tab={active} />;
+          return <AccessDenied tab={active === 'orders' ? 'sales' : active} />;
         }
 
         switch (active) {
@@ -96,7 +97,14 @@ export default function DashboardPage() {
           case 'orders':     return <OrdersScreen />;
           case 'customers':  return <CustomersScreen />;
           case 'reports':    return <ReportsScreen />;
-          case 'branches':   return <BranchesScreen />;
+          case 'branches':   return (
+            <BranchesScreen
+              onNavigate={(tab, branchId) => {
+                useActiveBranchStore.getState().setActiveBranchId(branchId);
+                setShellMount((m) => ({ key: m.key + 1, tab }));
+              }}
+            />
+          );
           case 'staff':      return <StaffScreen />;
           case 'roles':      return <RolesScreen />;
           case 'settings':   return <SettingsScreen />;

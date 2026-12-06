@@ -16,6 +16,14 @@ const categorySchema = new Schema(
     // 'custom' = free-form labels (S/M/L, shoe sizes, ...).
     requiresSize: { type: Boolean, default: false },
     sizeProfile: { type: String, enum: ['none', 'ring', 'custom'], default: 'none' },
+    // When true, products in this category (or, by inheritance, in one
+    // of its subcategories) may record main/side stones — e.g.
+    // Jewellery › Rings enables ring sizes AND stones. Inheritance
+    // mirrors requiresSize exactly: a plain boolean, effective value
+    // is child OR parent, so a subcategory cannot opt out of a
+    // parent's stone rule. Stones stay optional per product (a plain
+    // band has none); the flag only unlocks the stone fields.
+    hasStones: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

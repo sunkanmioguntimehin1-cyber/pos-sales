@@ -9,7 +9,7 @@ import { CategoryDisplay } from './types';
 import { SkeletonTable } from '@/components/ui/Skeleton';
 import { useCategories, useProducts, useCreateCategory, useUpdateCategory, useDeleteCategory, getProductCategoryId } from '@/lib/hooks';
 import {
-  categoryTreeRows, childCategories, topLevelCategories, sizeProfileLabel, effectiveSizeRequirement,
+  categoryTreeRows, childCategories, topLevelCategories, sizeProfileLabel, effectiveSizeRequirement, effectiveStoneRequirement,
   type CreateCategoryData, type UpdateCategoryData,
 } from '@/lib/api/products';
 import { SectionBar } from '@/components/shared/SectionBar';
@@ -44,11 +44,14 @@ export function CategoriesScreen() {
     const children = childCategories(apiCategories, c.id);
     const productCount = directCount(c.id);
     const effective = effectiveSizeRequirement(apiCategories, c);
+    const stones = effectiveStoneRequirement(apiCategories, c);
     return {
       ...c,
       effectiveRequiresSize: effective.requiresSize,
       effectiveSizeProfile: effective.sizeProfile,
       sizeInherited: effective.inherited,
+      effectiveHasStones: stones.hasStones,
+      stonesInherited: stones.inherited,
       productCount,
       childCount: children.length,
       totalProductCount: productCount + children.reduce((sum, child) => sum + directCount(child.id), 0),
@@ -91,7 +94,7 @@ export function CategoriesScreen() {
     const rows = categoryTreeRows(categories).filter(({ category }) => visibleIds.has(category.id));
     downloadCsv(
       datedCsvName('categories'),
-      ['Category', 'Parent', 'Description', 'Needs a size', 'Size type', 'Products'],
+      ['Category', 'Parent', 'Description', 'Needs a size', 'Size type', 'Has stones', 'Products'],
       rows.map(({ category }) => {
         const c = byId.get(category.id);
         return [
@@ -100,6 +103,7 @@ export function CategoriesScreen() {
           category.description ?? '',
           c?.effectiveRequiresSize ? 'yes' : 'no',
           c ? (sizeProfileLabel({ requiresSize: c.effectiveRequiresSize, sizeProfile: c.effectiveSizeProfile }) ?? '') : '',
+          c?.effectiveHasStones ? 'yes' : 'no',
           c?.totalProductCount ?? 0,
         ];
       }),
@@ -214,7 +218,7 @@ export function CategoriesScreen() {
               </thead>
               <tbody>
                 {pagedRows.map(({ category, depth }) => {
-                  const c = byId.get(category.id) ?? { ...category, productCount: 0, childCount: 0, totalProductCount: 0, effectiveRequiresSize: category.requiresSize, effectiveSizeProfile: category.sizeProfile, sizeInherited: false };
+                  const c = byId.get(category.id) ?? { ...category, productCount: 0, childCount: 0, totalProductCount: 0, effectiveRequiresSize: category.requiresSize, effectiveSizeProfile: category.sizeProfile, sizeInherited: false, effectiveHasStones: category.hasStones, stonesInherited: false };
                   const sizeLabel = sizeProfileLabel({ requiresSize: c.effectiveRequiresSize, sizeProfile: c.effectiveSizeProfile });
                   return (
                     <tr key={c.id} className="hover:bg-[var(--input-bg)] transition-colors cursor-pointer" onClick={() => openViewPanel(c)}>
@@ -252,13 +256,21 @@ export function CategoriesScreen() {
                         <span className="text-xs text-muted line-clamp-1 max-w-[300px] block">{c.description || 'No description'}</span>
                       </td>
                       <td className="px-3.5 py-3 border-b border-[var(--border)] whitespace-nowrap">
-                        {sizeLabel ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--primary)]/10 text-[var(--primary)]">
-                            Needs size · {sizeLabel}{c.sizeInherited ? ' (from parent)' : ''}
-                          </span>
-                        ) : (
-                          <span className="text-xs text-subtle">—</span>
-                        )}
+                        <div className="flex flex-wrap gap-1">
+                          {sizeLabel && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--primary)]/10 text-[var(--primary)]">
+                              Needs size · {sizeLabel}{c.sizeInherited ? ' (from parent)' : ''}
+                            </span>
+                          )}
+                          {c.effectiveHasStones && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--primary)]/10 text-[var(--primary)]">
+                              Has stones{c.stonesInherited ? ' (from parent)' : ''}
+                            </span>
+                          )}
+                          {!sizeLabel && !c.effectiveHasStones && (
+                            <span className="text-xs text-subtle">—</span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3.5 py-3 border-b border-[var(--border)]">
                         <span

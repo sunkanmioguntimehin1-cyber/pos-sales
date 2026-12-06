@@ -5,7 +5,7 @@ import { branchesApi, Branch, CreateBranchData } from '@/lib/api';
 import { snapshotLists, patchLists, restoreLists } from './optimistic';
 import { useActiveBranchStore } from '@/store/activeBranchStore';
 
-export type { Branch, CreateBranchData } from '@/lib/api/branches';
+export type { Branch, CreateBranchData, BranchDashboard } from '@/lib/api/branches';
 
 const BRANCHES = ['branches'] as const;
 
@@ -67,10 +67,22 @@ export function useCreateBranch() {
     onMutate: async (newBranch) => {
       const previous = await snapshotLists<Branch>(queryClient, BRANCHES);
 
+      // Never spread the raw login input into the cache: it carries the
+      // password. The optimistic branch shows the login email/status only,
+      // in the same shape the API returns.
+      const { login, ...branchFields } = newBranch;
       patchLists<Branch>(queryClient, BRANCHES, (old) => [
         ...old,
         {
-          ...newBranch,
+          ...branchFields,
+          login: login
+            ? {
+                staffId: '',
+                email: login.email,
+                status: login.enabled === false ? 'inactive' : 'active',
+                enabled: login.enabled !== false,
+              }
+            : null,
           id: `temp-${Date.now()}`,
           isDefault: false,
           type: 'branch',
@@ -102,9 +114,29 @@ export function useUpdateBranch() {
     onMutate: async ({ branchId, data }) => {
       const previous = await snapshotLists<Branch>(queryClient, BRANCHES);
 
+      // Same rule as create: the login password must not land in the cache.
+      const { login, ...branchFields } = data;
       patchLists<Branch>(queryClient, BRANCHES, (old) =>
         old.map((branch) =>
-          branch.id === branchId ? { ...branch, ...data } : branch
+          branch.id === branchId
+            ? {
+                ...branch,
+                ...branchFields,
+                login: login
+                  ? {
+                      staffId: branch.login?.staffId ?? '',
+                      email: login.email,
+                      status:
+                        login.enabled === undefined
+                          ? branch.login?.status ?? 'active'
+                          : login.enabled
+                            ? 'active'
+                            : 'inactive',
+                      enabled: login.enabled ?? branch.login?.enabled ?? true,
+                    }
+                  : branch.login,
+              }
+            : branch
         )
       );
 
@@ -145,5 +177,14 @@ export function useDeleteBranch() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: BRANCHES });
     },
+  });
+}
+
+
+export function useBranchDashboard(branchId: string | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ['branch-dashboard', branchId],
+    queryFn: () => branchesApi.getDashboard(branchId as string),
+    enabled: enabled && !!branchId,
   });
 }

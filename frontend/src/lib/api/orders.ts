@@ -131,8 +131,32 @@ export function getOrderBranchName(order: Pick<Order, 'branchId'>): string | und
   return nameOf(order.branchId);
 }
 
+/**
+ * Completed-sale totals for the Sales summary header, computed server-side
+ * over the whole filtered set (not just the visible page). The payment
+ * breakdown sums recorded payments[] legs net of cash change, falling back
+ * to the legacy paymentMethod label for pre-Pass-A orders ('other' when
+ * the label names no known method).
+ */
+export interface OrderSummary {
+  revenue: number;
+  transactions: number;
+  averageBasket: number;
+  byPaymentMethod: { method: 'cash' | 'transfer' | 'pos' | 'other'; amount: number; legs: number }[];
+}
+
 export type OrderListParams = {
-  status?: string; branchId?: string; customerId?: string; startDate?: string; endDate?: string;
+  status?: string;
+  branchId?: string;
+  customerId?: string;
+  startDate?: string;
+  endDate?: string;
+  /** 'cash' | 'transfer' | 'pos'; matches payments[] legs or the legacy label. */
+  paymentMethod?: string;
+  /** Matches order number, customer name, or item product name. */
+  search?: string;
+  /** Ask the backend for the completed-sale summary alongside the list. */
+  summary?: boolean;
 } & PaginationParams;
 
 function ordersQuery(params?: OrderListParams): string {
@@ -142,6 +166,9 @@ function ordersQuery(params?: OrderListParams): string {
   if (params?.customerId) searchParams.set('customerId', params.customerId);
   if (params?.startDate) searchParams.set('startDate', params.startDate);
   if (params?.endDate) searchParams.set('endDate', params.endDate);
+  if (params?.paymentMethod) searchParams.set('paymentMethod', params.paymentMethod);
+  if (params?.search) searchParams.set('search', params.search);
+  if (params?.summary) searchParams.set('summary', '1');
   appendPagination(searchParams, params);
   const query = searchParams.toString();
   return `/api/orders${query ? `?${query}` : ''}`;
@@ -151,10 +178,10 @@ export const ordersApi = {
   getAll: (params?: OrderListParams) =>
     api.get<{ orders: Order[]; pagination?: PaginationMeta }>(ordersQuery(params)).then(res => res.data.orders),
 
-  /** Same list, with the pagination metadata the pager UI needs. */
-  getAllPaged: (params?: OrderListParams): Promise<PagedResult<Order>> =>
-    api.get<{ orders: Order[]; pagination?: PaginationMeta }>(ordersQuery(params))
-      .then(res => toPagedResult(res.data.orders, res.data.pagination, params)),
+  /** Same list, with the pagination metadata (and optional summary) the Sales UI needs. */
+  getAllPaged: (params?: OrderListParams): Promise<PagedResult<Order> & { summary?: OrderSummary }> =>
+    api.get<{ orders: Order[]; pagination?: PaginationMeta; summary?: OrderSummary }>(ordersQuery(params))
+      .then(res => ({ ...toPagedResult(res.data.orders, res.data.pagination, params), summary: res.data.summary })),
   
   getById: (orderId: string) => 
     api.get<{ order: Order }>(`/api/orders/${orderId}`).then(res => res.data.order),

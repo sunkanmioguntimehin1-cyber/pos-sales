@@ -3,6 +3,78 @@ import { appendPagination, toPagedResult, type PaginationMeta, type PaginationPa
 
 export type SizeProfile = 'none' | 'ring' | 'custom';
 
+/** Stone types a main/side stone can be; '' = slot off / not chosen yet. */
+export type StoneType = 'diamond' | 'cubic-zirconia' | 'moissanite' | 'other';
+
+export interface ProductStone {
+  enabled: boolean;
+  /** Valid StoneType when enabled; '' when disabled. */
+  type: StoneType | '';
+  /** Free text: carat / clarity / colour / count; names an 'other' stone. */
+  details: string;
+}
+
+/** Main/side stones, recorded only in categories with hasStones on. */
+export interface ProductStones {
+  mainStone: ProductStone;
+  sideStone: ProductStone;
+}
+
+export const STONE_TYPE_OPTIONS: { id: StoneType; label: string }[] = [
+  { id: 'diamond', label: 'Diamond' },
+  { id: 'cubic-zirconia', label: 'Cubic Zirconia' },
+  { id: 'moissanite', label: 'Moissanite' },
+  { id: 'other', label: 'Other' },
+];
+
+export function stoneTypeLabel(type: StoneType | '' | undefined): string {
+  return STONE_TYPE_OPTIONS.find(o => o.id === type)?.label ?? '';
+}
+
+/** Fresh both-slots-off value (factory, so callers never share a mutable). */
+export function emptyProductStones(): ProductStones {
+  return {
+    mainStone: { enabled: false, type: '', details: '' },
+    sideStone: { enabled: false, type: '', details: '' },
+  };
+}
+
+/** Defensive normalisation for stored/legacy payloads missing stones. */
+export function normalizeProductStones(raw: Partial<ProductStones> | undefined | null): ProductStones {
+  const stones = emptyProductStones();
+  for (const key of ['mainStone', 'sideStone'] as const) {
+    const slot = raw?.[key];
+    if (slot?.enabled && STONE_TYPE_OPTIONS.some(o => o.id === slot.type)) {
+      stones[key] = { enabled: true, type: slot.type, details: slot.details ?? '' };
+    }
+  }
+  return stones;
+}
+
+export interface EnabledStone {
+  key: 'mainStone' | 'sideStone';
+  /** 'Main stone' / 'Side stone'. */
+  label: string;
+  typeLabel: string;
+  details: string;
+}
+
+/** Enabled slots only, for list chips / view panel / CSV. */
+export function enabledStones(stones: Partial<ProductStones> | undefined | null): EnabledStone[] {
+  const normalized = normalizeProductStones(stones);
+  return ([
+    ['mainStone', 'Main stone'],
+    ['sideStone', 'Side stone'],
+  ] as const)
+    .filter(([key]) => normalized[key].enabled)
+    .map(([key, label]) => ({
+      key,
+      label,
+      typeLabel: stoneTypeLabel(normalized[key].type),
+      details: normalized[key].details,
+    }));
+}
+
 export interface PopulatedCategory {
   _id: string;
   id: string;
@@ -11,6 +83,7 @@ export interface PopulatedCategory {
   parentId?: string | null;
   requiresSize?: boolean;
   sizeProfile?: SizeProfile;
+  hasStones?: boolean;
 }
 
 export interface ProductSizeStock {
@@ -35,6 +108,8 @@ export interface Product {
    * head-office targets from the stock breakdown, not from this cache.
    */
   sizeStocks?: ProductSizeStock[];
+  /** Main/side stones; both disabled when the category has no stones. */
+  stones?: ProductStones;
   colour?: string;
   price: number;
   costPrice?: number;
@@ -103,6 +178,12 @@ export interface CreateProductData {
    * Send [] + sex '' for a product in a category that does not use sizes.
    */
   sizeStocks?: ProductSizeStock[];
+  /**
+   * Main/side stones. Send enabled slots only for a category with
+   * stones enabled (the backend rejects them elsewhere, like sizes);
+   * send both disabled to clear. Each slot is optional.
+   */
+  stones?: ProductStones;
   colour?: string;
   price: number;
   costPrice?: number;
@@ -141,6 +222,12 @@ export interface Category {
   requiresSize: boolean;
   /** 'ring' = female 5-10 / male 7-15; 'custom' = free-form size labels. */
   sizeProfile: SizeProfile;
+  /**
+   * Products in this category may record main/side stones (e.g.
+   * Jewellery › Rings). Inherited parent → child like requiresSize;
+   * stones stay optional per product.
+   */
+  hasStones: boolean;
 }
 
 export interface CreateCategoryData {
@@ -150,6 +237,7 @@ export interface CreateCategoryData {
   parentId?: string | null;
   requiresSize?: boolean;
   sizeProfile?: SizeProfile;
+  hasStones?: boolean;
 }
 
 export type UpdateCategoryData = Partial<CreateCategoryData>;
@@ -162,7 +250,8 @@ function normalizeCategory(raw: Partial<Category> & { id: string; name: string; 
   const sizeProfile: SizeProfile = !requiresSize
     ? 'none'
     : raw.sizeProfile === 'ring' || raw.sizeProfile === 'custom' ? raw.sizeProfile : 'custom';
-  return { ...raw, parentId, requiresSize, sizeProfile } as Category;
+  const hasStones = raw.hasStones === true;
+  return { ...raw, parentId, requiresSize, sizeProfile, hasStones } as Category;
 }
 
 /** Top-level categories (incl. orphans whose parent is missing), name-sorted. */
@@ -229,6 +318,28 @@ export function effectiveSizeRequirement(
 export function sizeProfileLabel(category: Pick<Category, 'requiresSize' | 'sizeProfile'>): string | null {
   if (!category.requiresSize) return null;
   return category.sizeProfile === 'ring' ? 'Ring sizes' : 'Custom sizes';
+}
+
+export interface EffectiveStoneRequirement {
+  hasStones: boolean;
+  /** True when the stone rule comes from the parent category. */
+  inherited: boolean;
+}
+
+/**
+ * A subcategory inherits its parent's stone rule when it does not
+ * declare its own (mirrors the backend, and requiresSize exactly —
+ * plain boolean, so a child cannot opt out of a parent's rule).
+ */
+export function effectiveStoneRequirement(
+  categories: Category[],
+  category: Category | undefined,
+): EffectiveStoneRequirement {
+  if (!category) return { hasStones: false, inherited: false };
+  if (category.hasStones) return { hasStones: true, inherited: false };
+  const parent = category.parentId ? categories.find(c => c.id === category.parentId) : undefined;
+  if (parent?.hasStones) return { hasStones: true, inherited: true };
+  return { hasStones: false, inherited: false };
 }
 
 /** A product is sized when it carries per-size stock rows. */

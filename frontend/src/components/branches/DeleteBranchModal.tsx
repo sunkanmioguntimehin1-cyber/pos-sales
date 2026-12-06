@@ -51,6 +51,13 @@ export function DeleteBranchModal({ isOpen, onClose, onDelete, branch }: DeleteB
         <p className="text-[12px] text-subtle">
           This action cannot be undone. All branch data will be permanently removed.
         </p>
+        {branch.login?.email && (
+          <p className="text-[12px] text-subtle mt-2">
+            This branch has a login ({branch.login.email}). Deletion is blocked
+            while staff — including the branch login — are assigned here;
+            reassign or remove them on the Staff screen first.
+          </p>
+        )}
       </div>
     </Modal>
   );

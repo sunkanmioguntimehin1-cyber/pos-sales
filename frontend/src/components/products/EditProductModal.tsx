@@ -2,9 +2,9 @@
 import { useState, useEffect, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { Modal } from '@/components/ui/Modal';
-import { ProductForm, ProductFormData, parseLegacySize, cleanSizeStocks, deriveSizeLabel, sizeSelectionError } from './ProductForm';
+import { ProductForm, ProductFormData, parseLegacySize, cleanSizeStocks, deriveSizeLabel, sizeSelectionError, cleanStones, stoneSelectionError } from './ProductForm';
 import { useCategories, useProductStock } from '@/lib/hooks';
-import { Product, getProductCategoryId, productsApi, effectiveSizeRequirement, topLevelCategories } from '@/lib/api/products';
+import { Product, getProductCategoryId, productsApi, effectiveSizeRequirement, effectiveStoneRequirement, topLevelCategories, emptyProductStones, normalizeProductStones, type ProductStones } from '@/lib/api/products';
 import { generateUniqueBarcode, barcodeFormatError } from '@/lib/utils/barcode';
 
 interface EditProductFormData {
@@ -14,6 +14,8 @@ interface EditProductFormData {
   size: string;
   sex?: '' | 'female' | 'male';
   sizeStocks?: { size: string; quantity: number }[];
+  /** Both disabled unless the subcategory has stones enabled (clears stored stones). */
+  stones: ProductStones;
   colour: string;
   barcode: string;
   sellingPrice: number;
@@ -56,6 +58,7 @@ const defaultFormData: ProductFormData = {
   size: '',
   sex: '',
   sizeStocks: [],
+  stones: emptyProductStones(),
   colour: '',
   sellingPrice: '',
   cost: '',
@@ -161,6 +164,7 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
         size: product.size || '',
         sex,
         sizeStocks,
+        stones: normalizeProductStones(product.stones),
         colour: product.colour || '',
         sellingPrice: product.price.toString(),
         cost: (product.costPrice || 0).toString(),
@@ -249,6 +253,12 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
       });
       hasErrors = true;
     }
+    const stoneError = stoneSelectionError(
+      effectiveStoneRequirement(categories, chosen).hasStones, data);
+    if (stoneError) {
+      setError('stones', { type: 'manual', message: stoneError });
+      hasErrors = true;
+    }
     const requirement = sizeRequirementFor(data.category);
     const sizeError = sizeSelectionError(requirement, data);
     if (sizeError) {
@@ -313,6 +323,11 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
       // removing sizes from a sized product and we surface that below.
       const sizeStocks = isSized ? cleanSizeStocks(formData.sizeStocks) : [];
       const sex = isSized && requirement.sizeProfile === 'ring' ? formData.sex : '';
+      // Non-stone category: explicitly clear, mirroring sizeStocks: [].
+      const stones = effectiveStoneRequirement(
+        categories, categories.find(c => c.id === formData.category)).hasStones
+        ? cleanStones(formData.stones)
+        : emptyProductStones();
 
       await onUpdate(product.id, {
         // Reuse the code shown in the form rather than generating a second one.
@@ -322,6 +337,7 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
         size: isSized ? deriveSizeLabel(sex, sizeStocks) : '',
         sex,
         sizeStocks,
+        stones,
         colour: formData.colour.trim(),
         barcode: barcodeValue,
         sellingPrice,

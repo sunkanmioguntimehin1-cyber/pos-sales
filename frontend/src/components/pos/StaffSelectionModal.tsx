@@ -10,6 +10,9 @@ interface StaffSelectionModalProps {
   onClose: () => void;
   onSelect: (staff: Staff) => void;
   staffList: Staff[];
+  /** Selling branch: only its staff may be verified for this sale. */
+  branchId?: string;
+  branchName?: string;
 }
 
 const roleColors: Record<string, string> = {
@@ -24,7 +27,7 @@ const roleLabels: Record<string, string> = {
   cashier: 'Cashier',
 };
 
-export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList }: StaffSelectionModalProps) {
+export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, branchId, branchName }: StaffSelectionModalProps) {
   const [selectedStaff, setSelectedStaff] = useState<Staff | null>(null);
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
@@ -62,7 +65,7 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList }: St
     }
 
     try {
-      await verifyPin.mutateAsync({ staffId: selectedStaff.id, pin });
+      await verifyPin.mutateAsync({ staffId: selectedStaff.id, pin, branchId });
       onSelect(selectedStaff);
       reset();
       onClose();
@@ -80,7 +83,9 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList }: St
     onClose();
   };
 
-  const activeStaff = staffList.filter(s => s.status === 'active');
+  // Branch logins have no passcode and never sell; only active staff of
+  // this branch are selectable.
+  const activeStaff = staffList.filter(s => s.status === 'active' && s.role !== 'branch');
   const noPasscode = !!selectedStaff && selectedStaff.hasPin === false;
   const canConfirm =
     !!selectedStaff && selectedStaff.hasPin !== false && /^\d{4,6}$/.test(pin) && !verifyPin.isPending;
@@ -126,7 +131,9 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList }: St
           </label>
           <div className="bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg overflow-hidden">
             {activeStaff.length === 0 ? (
-              <div className="p-4 text-center text-[13px] text-subtle">No active staff members found</div>
+              <div className="p-4 text-center text-[13px] text-subtle">
+                No active staff assigned to {branchName || 'this branch'} yet — add or move staff to this branch before selling.
+              </div>
             ) : (
               activeStaff.map(staff => (
                 <button
