@@ -38,6 +38,7 @@ import {
 } from '@/lib/hooks';
 import { useCan } from '@/lib/auth/can';
 import { printReceipt } from '@/lib/utils/printReceipt';
+import { computeSaleTotals } from '@/lib/utils/tax';
 import { formatMoney } from '@/lib/utils/currency';
 import {
   ALL_CATEGORIES,
@@ -76,7 +77,8 @@ export function POSTerminalScreen() {
   });
   const { data: store, isLoading: isLoadingStore } = useStore();
   const { has } = useCan();
-  // Discounts and waiving tax need manager approval (enforced server-side too).
+  // Discounts and switching tax on (when prices exclude tax) need manager
+  // approval (enforced server-side too). See lib/utils/tax.ts.
   const canDiscount = has('pos:discount');
   const createOrder = useCreateOrder();
   const createCustomer = useCreateCustomer();
@@ -121,7 +123,10 @@ export function POSTerminalScreen() {
 
   const [stage, setStage] = useState<PosStage>('sell');
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [taxEnabled, setTaxEnabled] = useState(true);
+  // Tax toggle starts OFF for every sale. It only does anything when
+  // selling prices exclude tax; when they include it, the toggle is
+  // disabled and the tax portion is extracted for the receipt instead.
+  const [taxEnabled, setTaxEnabled] = useState(false);
   const [discountEnabled, setDiscountEnabled] = useState(false);
   const [search, setSearch] = useState('');
   const [activeCat, setActiveCat] = useState<string>(ALL_CATEGORIES);
@@ -203,7 +208,7 @@ export function POSTerminalScreen() {
     setSplitLines([]);
     setSelectedBankId(null);
     setSelectedTerminalId(null);
-    setTaxEnabled(true);
+    setTaxEnabled(false);
     setDiscountEnabled(false);
     setCompletedSaleData(null);
     checkoutKeyRef.current = null;
@@ -216,28 +221,37 @@ export function POSTerminalScreen() {
   const taxRate = store?.settings?.tax?.rate ?? 8.25;
   const taxIncluded = store?.settings?.tax?.includedInPrice ?? false;
   const discountRate = store?.settings?.discount?.rate ?? 0;
-  const subtotal = useMemo(() => cart.reduce((sum, item) => sum + item.price * item.qty, 0), [cart]);
-  // Only products flagged taxable contribute tax. Read via `!== false` so any
-  // legacy product without the flag still counts as taxable.
-  const taxableSubtotal = useMemo(
-    () => cart.reduce((sum, item) => sum + (item.taxable !== false ? item.price * item.qty : 0), 0),
-    [cart],
-  );
-  // When tax is included in the price it is the portion already inside the
-  // subtotal; otherwise it is charged on top of the taxable goods only. The
-  // cashier can switch tax off for the whole sale with the toggle at checkout.
-  const tax = !(taxEnabled || !canDiscount)
-    ? 0
-    : taxIncluded
-      ? taxableSubtotal * (taxRate / (100 + taxRate))
-      : taxableSubtotal * (taxRate / 100);
-  const grossTotal = taxIncluded ? subtotal : subtotal + tax;
-  // The discount is a percentage of the tax-inclusive total: the admin sets the
-  // rate, the cashier only decides whether to give it. Tax is left untouched.
-  const { discountAmount, total } = useMemo(() => {
-    const discount = discountEnabled && canDiscount ? round2(grossTotal * (discountRate / 100)) : 0;
-    return { discountAmount: discount, total: round2(grossTotal - discount) };
-  }, [discountEnabled, canDiscount, grossTotal, discountRate]);
+  // Money in kobo, mirroring the server exactly (unit price rounded to
+  // kobo, then × quantity) so the total the cashier collects is the total
+  // the server validates payments against. Only products flagged taxable
+  // contribute tax; `!== false` keeps legacy products without the flag
+  // taxable, same as the server.
+  const { subtotal, tax, discountAmount, total } = useMemo(() => {
+    let subtotalKobo = 0;
+    let taxableKobo = 0;
+    for (const item of cart) {
+      const lineKobo = toKobo(item.price) * item.qty;
+      subtotalKobo += lineKobo;
+      if (item.taxable !== false) taxableKobo += lineKobo;
+    }
+    const totals = computeSaleTotals({
+      subtotalKobo,
+      taxableKobo,
+      taxRate,
+      taxIncluded,
+      // Without pos:discount the toggle is disabled and stays off; the
+      // server rejects a switched-on tax from such a cashier anyway.
+      taxEnabled: taxEnabled && canDiscount,
+      discountRate,
+      applyDiscount: discountEnabled && canDiscount,
+    });
+    return {
+      subtotal: subtotalKobo / 100,
+      tax: totals.taxKobo / 100,
+      discountAmount: totals.discountKobo / 100,
+      total: totals.totalKobo / 100,
+    };
+  }, [cart, taxRate, taxIncluded, taxEnabled, canDiscount, discountRate, discountEnabled]);
   const totalItems = cart.reduce((sum, item) => sum + item.qty, 0);
   const cashNum = parseFloat(cashInput || '0');
   const change = cashNum - total;
@@ -364,7 +378,10 @@ export function POSTerminalScreen() {
       items: cart.map((item) => ({ productId: item.id, quantity: item.qty })),
       payments: buildPaymentLines(),
       applyDiscount: discountEnabled && canDiscount,
-      taxEnabled: taxEnabled || !canDiscount,
+      // Intent only, and only meaningful when prices exclude tax: in
+      // included mode the server extracts/records the tax portion and
+      // ignores this either way, so send the honest off.
+      taxEnabled: !taxIncluded && taxEnabled && canDiscount,
       staffId: staff.id,
       customerId: selectedCustomer?.id,
       branchId: activeBranch?.id,
@@ -391,6 +408,10 @@ export function POSTerminalScreen() {
         staffName: staff.name,
         subtotal: order.subtotal,
         tax: order.tax,
+        // Server snapshot of the rate/mode behind `tax` (fall back to
+        // current Settings only for orders saved before the snapshot).
+        taxRate: order.taxRate ?? taxRate,
+        taxIncluded: order.taxIncluded ?? taxIncluded,
         discount: order.discount ?? 0,
         discountRate: order.discountRate ?? 0,
         total: order.total,
@@ -507,8 +528,8 @@ export function POSTerminalScreen() {
       lines: completedSaleData.lines,
       subtotal: completedSaleData.subtotal,
       tax: completedSaleData.tax,
-      taxRate,
-      taxIncluded,
+      taxRate: completedSaleData.taxRate,
+      taxIncluded: completedSaleData.taxIncluded,
       discount: completedSaleData.discount,
       discountRate: completedSaleData.discountRate,
       total: completedSaleData.total,
@@ -746,8 +767,8 @@ export function POSTerminalScreen() {
         subtotal={completedSaleData?.subtotal ?? subtotal}
         discount={completedSaleData?.discount ?? discountAmount}
         discountRate={completedSaleData?.discountRate ?? (discountEnabled && canDiscount ? discountRate : 0)}
-        taxRate={taxRate}
-        taxIncluded={taxIncluded}
+        taxRate={completedSaleData?.taxRate ?? taxRate}
+        taxIncluded={completedSaleData?.taxIncluded ?? taxIncluded}
         paymentMethod={completedSaleData?.paymentMethod || ''}
         staffName={completedSaleData?.staffName || ''}
         orderNumber={completedSaleData?.orderNumber}

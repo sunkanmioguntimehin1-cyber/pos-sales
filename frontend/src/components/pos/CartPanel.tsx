@@ -14,6 +14,7 @@ import {
   IconXCircle,
 } from '@/components/ui/Icons';
 import { formatMoney } from '@/lib/utils/currency';
+import { taxLabel } from '@/lib/utils/tax';
 import type { CartItem, Customer, Product } from './types';
 
 const tierBadge: Record<string, string> = {
@@ -97,8 +98,15 @@ export function CartPanel({
     );
   });
 
-  const taxIsOn = taxEnabled || !canDiscount;
+  // The toggle only adds tax on top when selling prices exclude it, and it
+  // starts off. When prices include tax it is disabled (off): the tax
+  // portion is already in the selling price and is shown, never added.
+  const taxIsOn = !taxIncluded && taxEnabled && canDiscount;
+  const taxToggleDisabled = taxIncluded || !canDiscount;
   const discountIsOn = discountEnabled && canDiscount;
+  // Receipt identity: included mode shows the ex-tax subtotal, then the
+  // included tax brings it back to the selling-price subtotal.
+  const displaySubtotal = taxIncluded ? Math.round((subtotal - tax) * 100) / 100 : subtotal;
 
   const panelShape =
     variant === 'fullscreen'
@@ -338,26 +346,28 @@ export function CartPanel({
       <div className="flex-shrink-0 border-t border-[var(--border)] bg-[var(--surface-2)] p-4">
         <div className="flex flex-col gap-1.5">
           <div className="flex justify-between text-[12.5px] text-muted">
-            <span>Subtotal</span>
-            <span className="tabular-nums">{formatMoney(subtotal)}</span>
+            <span>{taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal'}</span>
+            <span className="tabular-nums">{formatMoney(displaySubtotal)}</span>
           </div>
 
           <div className="flex items-center justify-between text-[12.5px] text-muted">
             <span className="flex items-center gap-2">
-              Tax ({taxRate.toFixed(2)}%){taxIncluded ? ' · included' : ''}
+              {taxLabel(taxRate, taxIncluded)}
               <button
                 type="button"
                 role="switch"
                 aria-checked={taxIsOn}
-                aria-label="Charge tax on this sale"
-                disabled={!canDiscount}
+                aria-label="Add tax on top of this sale"
+                disabled={taxToggleDisabled}
                 onClick={onToggleTax}
                 title={
-                  !canDiscount
-                    ? 'Manager approval required to waive tax'
-                    : taxEnabled
-                      ? 'Turn tax off for this sale'
-                      : 'Turn tax on for this sale'
+                  taxIncluded
+                    ? 'Prices include tax — the tax portion is shown here and on the receipt, never added on top'
+                    : !canDiscount
+                      ? 'Manager approval (pos:discount) required to add tax'
+                      : taxEnabled
+                        ? 'Turn tax off for this sale'
+                        : 'Add tax on top of this sale'
                 }
                 className={`relative h-5 w-9 flex-shrink-0 rounded-full transition-all disabled:cursor-not-allowed disabled:opacity-40 ${
                   taxIsOn ? 'bg-[var(--success)]' : 'bg-[var(--border-strong)]'
@@ -417,9 +427,16 @@ export function CartPanel({
             </span>
           </div>
 
+          {taxIncluded && cart.length > 0 && (
+            <div className="text-[10.5px] leading-relaxed text-subtle">
+              Prices include tax — the customer pays the selling price; the tax
+              portion above is shown on the receipt, not added on top.
+            </div>
+          )}
           {!canDiscount && cart.length > 0 && (
             <div className="text-[10.5px] leading-relaxed text-subtle">
-              Manager approval (pos:discount) is required to apply a discount or waive tax.
+              Manager approval (pos:discount) is required to apply a discount
+              {taxIncluded ? '.' : ' or add tax.'}
             </div>
           )}
         </div>

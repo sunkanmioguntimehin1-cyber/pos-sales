@@ -67,6 +67,8 @@ export function OrderDetailPanel({ isOpen, onClose, order }: OrderDetailPanelPro
       })),
       subtotal: order.subtotal,
       tax: order.tax,
+      taxRate: order.taxRate,
+      taxIncluded: order.taxIncluded,
       discount: order.discount ?? 0,
       discountRate: order.discountRate ?? 0,
       total: order.total,
@@ -151,11 +153,11 @@ export function OrderDetailPanel({ isOpen, onClose, order }: OrderDetailPanelPro
           <div className="p-4">
           <div className="ml-auto flex w-full max-w-[280px] flex-col gap-1.5">
             <div className="flex justify-between text-[13px] text-muted">
-              <span>Subtotal</span>
-              <span className="tabular-nums">{currency(order.subtotal)}</span>
+              <span>{order.taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal'}</span>
+              <span className="tabular-nums">{currency(order.taxIncluded ? order.subtotal - order.tax : order.subtotal)}</span>
             </div>
             <div className="flex justify-between text-[13px] text-muted">
-              <span>Tax</span>
+              <span>Tax{order.taxRate !== undefined ? ` (${order.taxRate}%${order.taxIncluded ? ' included' : ''})` : ''}</span>
               <span className="tabular-nums">{currency(order.tax)}</span>
             </div>
             {!!order.discount && order.discount > 0 && (

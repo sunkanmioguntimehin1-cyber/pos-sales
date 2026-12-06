@@ -236,8 +236,16 @@ export function normalizePaymentMethods(
 }
 
 export interface StoreTaxConfig {
+  /** Tax rate (%). */
   rate: number;
   number: string;
+  /**
+   * "Selling prices include tax": the customer pays the selling price and
+   * the tax portion inside it is extracted for the receipt/order, never
+   * added on top (POS tax toggle disabled). When false, the POS toggle
+   * starts off (no tax) and switching it on adds tax on top. New stores
+   * default to true server-side; existing stores keep their stored value.
+   */
   includedInPrice: boolean;
 }
 

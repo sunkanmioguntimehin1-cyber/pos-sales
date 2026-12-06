@@ -6,7 +6,15 @@ const transferItemSchema = new Schema({
   // Denormalised so a historical transfer still names what moved even if the
   // product is later renamed or deleted.
   productName: { type: String, required: true },
-  quantity: { type: Number, required: true, min: 1 },
+  quantity: {
+    type: Number,
+    required: true,
+    min: 1,
+    validate: {
+      validator: Number.isInteger,
+      message: 'Transfer quantity must be a whole number of units',
+    },
+  },
 }, { _id: false });
 
 /**
@@ -21,7 +29,14 @@ const stockTransferSchema = new Schema(
   {
     fromBranchId: { type: Schema.Types.ObjectId, ref: 'Branch', required: true },
     toBranchId: { type: Schema.Types.ObjectId, ref: 'Branch', required: true },
-    items: { type: [transferItemSchema], required: true },
+    items: {
+      type: [transferItemSchema],
+      required: true,
+      validate: {
+        validator: (items) => Array.isArray(items) && items.length > 0,
+        message: 'A transfer needs at least one item',
+      },
+    },
     // 'pending' is written BEFORE any stock moves (record-first): a crash
     // mid-transfer leaves a visible pending record to reconcile instead of
     // relocated stock with no evidence, and it never claims success.
@@ -29,10 +44,15 @@ const stockTransferSchema = new Schema(
     status: {
       type: String,
       enum: ['pending', 'completed', 'cancelled', 'failed'],
-      default: 'completed',
+      // Record-first: a transfer only earns 'completed' after its stock
+      // has moved and been logged. Defaulting to 'completed' would let any
+      // create path that forgets the status claim a movement that may
+      // never have happened.
+      default: 'pending',
     },
     staffId: { type: Schema.Types.ObjectId, ref: 'Staff' },
-    notes: { type: String, trim: true },
+    // Bounded: the note is copied onto every movement-log row.
+    notes: { type: String, trim: true, maxlength: 500 },
     /**
      * Client-generated UUID, one per submit attempt. A repeat request with
      * the same key (double-tap, network retry) returns the original

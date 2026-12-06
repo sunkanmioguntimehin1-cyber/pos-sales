@@ -1,11 +1,11 @@
 export { useLogin, useLogout, useForgotPassword, useVerifyResetToken, useResetPassword } from './useAuth';
 export { useStore, useUpdateStore } from './useStore';
-export { useStaff, useStaffPaged, useStaffById, useCreateStaff, useUpdateStaff, useDeleteStaff, useVerifyPin, useSetMyPin, useChangeMyPassword, type Staff } from './useStaff';
+export { useStaff, useStaffPaged, useStaffById, useCreateStaff, useUpdateStaff, useDeleteStaff, useVerifyPin, useResetStaffPin, useSetMyPin, useChangeMyPassword, type Staff } from './useStaff';
 export { useRoles, useCreateRole, useUpdateRole, useDeleteRole, type Role, type PermissionKey } from './useRoles';
 export {
   useProducts, useProductsPaged, useProduct, useProductStock, useCreateProduct, useUpdateProduct, useDeleteProduct, useAdjustStock, useSetStockTarget,
   useCategories, useCreateCategory, useUpdateCategory, useDeleteCategory,
-  type Product, type Category, type ProductStockLevel,
+  type Product, type Category, type ProductStockLevel, type StockReceiveReason,
   getProductCategoryName, getProductCategoryId,
 } from './useProducts';
 export {

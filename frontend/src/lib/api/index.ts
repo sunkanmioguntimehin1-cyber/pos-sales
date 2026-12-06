@@ -8,7 +8,7 @@ export {
 } from './roles';
 export {
   productsApi, type Product, type Category, type CreateProductData, type PopulatedCategory, type ProductListParams,
-  type ProductStockLevel, type ProductStockBreakdown,
+  type ProductStockLevel, type ProductStockBreakdown, type StockReceiveReason,
   getProductCategoryName, getProductCategoryId,
 } from './products';
 export {

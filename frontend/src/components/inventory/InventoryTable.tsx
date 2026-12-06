@@ -8,7 +8,8 @@ import { SectionBar } from '@/components/shared/SectionBar';
 interface InventoryTableProps {
   inventory: InventoryItem[];
   logs: StockLog[];
-  onAddInventory: () => void;
+  /** Opens Add Stock (receive units of an existing product into a store). */
+  onReceiveStock: () => void;
   onAdjustStock: () => void;
   onViewHistory: (item: InventoryItem) => void;
   onPrint: (item: InventoryItem) => void;
@@ -40,13 +41,14 @@ const stockBadge = (s: string, onHand?: number) => {
   return <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--danger-soft)] text-[var(--danger)]">Out of stock</span>;
 };
 
-export function InventoryTable({ inventory, logs, onAddInventory, onAdjustStock, onViewHistory, onPrint, onExport, onHandLabel = 'On Hand', adjustDisabledReason, showTotal = true }: InventoryTableProps) {
+export function InventoryTable({ inventory, logs, onReceiveStock, onAdjustStock, onViewHistory, onPrint, onExport, onHandLabel = 'On Hand', adjustDisabledReason, showTotal = true }: InventoryTableProps) {
   const [tab, setTab] = useState<'stock' | 'logs'>('stock');
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('All');
   const { has } = useCan();
+  // Adjusting and receiving stock are the same responsibility (and the same
+  // backend permission); creating products is not done from Inventory.
   const canAdjust = has('stock:manage');
-  const canAdd = has('products:manage');
 
   // Real categories off the loaded products. The old list was hardcoded
   // ('Electronics', 'Cases', …) and matched against the product *name*, so
@@ -124,12 +126,12 @@ export function InventoryTable({ inventory, logs, onAddInventory, onAdjustStock,
                 <IconDownload size={12} /> Export XLS
               </button>
             )}
-            {canAdd && (
+            {canAdjust && (
               <button
-                onClick={onAddInventory}
+                onClick={onReceiveStock}
                 className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
               >
-                <IconPlus size={12} /> Add Inventory
+                <IconPlus size={12} /> Add Stock
               </button>
             )}
           </>

@@ -1,7 +1,19 @@
 import api from './axios';
 
+export interface PopulatedProductRef {
+  _id: string;
+  id: string;
+  name: string;
+  sku?: string;
+}
+
 export interface TransferItem {
-  productId: string;
+  /**
+   * Populated (`name`, `sku`) by the list, detail and create responses;
+   * a raw id string only if the product has since been deleted — in which
+   * case `productName` still names what moved.
+   */
+  productId: string | PopulatedProductRef | null;
   productName: string;
   quantity: number;
 }
@@ -19,13 +31,15 @@ export interface PopulatedStaffRef {
   name: string;
 }
 
+export type TransferStatus = 'pending' | 'completed' | 'cancelled' | 'failed';
+
 export interface StockTransfer {
   id: string;
   _id?: string;
   fromBranchId: string | PopulatedBranchRef;
   toBranchId: string | PopulatedBranchRef;
   items: TransferItem[];
-  status: 'pending' | 'completed' | 'cancelled' | 'failed';
+  status: TransferStatus;
   staffId?: string | PopulatedStaffRef | null;
   notes?: string;
   createdAt: string;
@@ -37,11 +51,12 @@ export interface CreateTransferData {
   items: { productId: string; productName?: string; quantity: number }[];
   notes?: string;
   /**
-   * Client-generated UUID, one per submit attempt. The server records it
-   * with the transfer; a repeat submit with the same key (double-tap,
-   * network retry) returns the original transfer instead of moving the
-   * stock again. Attribution is taken from the signed-in user server-side,
-   * so there is deliberately no staffId here to forge.
+   * Client-generated UUID, one per modal open. The server records it with
+   * the transfer; a repeat submit with the same key (double-tap, network
+   * retry, a failed submit corrected and resent) returns the original
+   * transfer instead of moving the stock again. Attribution is taken from
+   * the signed-in user server-side, so there is deliberately no staffId
+   * here to forge.
    */
   idempotencyKey?: string;
 }
@@ -71,16 +86,39 @@ export function getTransferCounterparty(transfer: StockTransfer, branchId: strin
   return isOutgoing ? getTransferToName(transfer) : getTransferFromName(transfer);
 }
 
+/** Short human handle, matching the movement log's ref (`TRF-1A2B3C4D`). */
+export function getTransferRef(transfer: Pick<StockTransfer, 'id' | '_id'>): string {
+  return `TRF-${String(transfer.id ?? transfer._id ?? '').slice(0, 8).toUpperCase()}`;
+}
+
+export interface TransferListResult {
+  transfers: StockTransfer[];
+  /** Full match count, so the UI can flag when only the latest page shows. */
+  total: number;
+}
+
 export const transfersApi = {
-  getAll: (params?: { branchId?: string; startDate?: string; endDate?: string; limit?: number }) => {
+  getAll: (params?: {
+    branchId?: string;
+    status?: TransferStatus;
+    startDate?: string;
+    endDate?: string;
+    limit?: number;
+  }): Promise<TransferListResult> => {
     const searchParams = new URLSearchParams();
     if (params?.branchId) searchParams.set('branchId', params.branchId);
+    if (params?.status) searchParams.set('status', params.status);
     if (params?.startDate) searchParams.set('startDate', params.startDate);
     if (params?.endDate) searchParams.set('endDate', params.endDate);
     if (params?.limit !== undefined) searchParams.set('limit', String(params.limit));
     const query = searchParams.toString();
-    return api.get<{ transfers: StockTransfer[] }>(`/api/transfers${query ? `?${query}` : ''}`)
-      .then(res => res.data.transfers);
+    return api
+      .get<TransferListResult>(`/api/transfers${query ? `?${query}` : ''}`)
+      .then((res) => ({
+        transfers: res.data.transfers ?? [],
+        // Older backends returned no total; the page itself is the floor.
+        total: res.data.total ?? res.data.transfers?.length ?? 0,
+      }));
   },
 
   getById: (transferId: string) =>

@@ -24,7 +24,7 @@ export interface PermissionDefinition {
 
 export const ALL_PERMISSIONS: PermissionDefinition[] = [
   { key: 'pos', label: 'Ring up sales (use the POS)' },
-  { key: 'pos:discount', label: 'Apply discounts / waive tax at POS' },
+  { key: 'pos:discount', label: 'Apply discounts / add tax at POS' },
   { key: 'pos:any-branch', label: 'Sell from any branch (not just your assigned branch)' },
   { key: 'products:view', label: 'View products and categories' },
   { key: 'products:manage', label: 'Create, edit and delete products and categories' },

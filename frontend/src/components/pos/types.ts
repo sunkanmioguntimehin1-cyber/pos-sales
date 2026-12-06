@@ -28,6 +28,9 @@ export interface CompletedSale {
   // till's own arithmetic, so what the customer sees is what was saved.
   subtotal: number;
   tax: number;
+  /** Snapshot of the store tax rate (%) / included-in-price mode at sale time. */
+  taxRate: number;
+  taxIncluded: boolean;
   discount: number;
   discountRate: number;
   total: number;

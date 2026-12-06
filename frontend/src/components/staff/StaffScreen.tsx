@@ -1,11 +1,12 @@
 'use client';
 import { useState, useMemo } from 'react';
-import { IconPlus, IconSearch, IconEdit, IconEye, IconTrash, IconStore } from '@/components/ui/Icons';
+import { IconPlus, IconSearch, IconEdit, IconEye, IconTrash, IconStore, IconLock } from '@/components/ui/Icons';
 import { StaffFormData } from './types';
 import { AddStaffModal } from './AddStaffModal';
 import { EditStaffModal } from './EditStaffModal';
 import { ViewStaffPanel } from './ViewStaffPanel';
 import { DeleteStaffModal } from './DeleteStaffModal';
+import { ResetStaffPinModal } from './ResetStaffPinModal';
 import { SkeletonTable } from '@/components/ui/Skeleton';
 import { useStaffPaged, useCreateStaff, useUpdateStaff, useDeleteStaff, useRoles, Staff } from '@/lib/hooks';
 import { SectionBar } from '@/components/shared/SectionBar';
@@ -47,6 +48,7 @@ export function StaffScreen() {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [selectedStaff, setSelectedStaff] = useState<Staff | null>(null);
   const [viewPanelStaff, setViewPanelStaff] = useState<Staff | null>(null);
+  const [pinStaff, setPinStaff] = useState<Staff | null>(null);
 
   const { has } = useCan();
   const canManage = has('staff:manage');
@@ -239,6 +241,22 @@ export function StaffScreen() {
                         </button>
                         {canManage && (
                           <>
+                            {/* Labelled, not icon-only: this is the forgotten-
+                                passcode recovery path, so it has to be
+                                findable. "Set" when they have no passcode
+                                yet, "Reset" when replacing one. The backend
+                                re-checks staff:manage and refuses anyone
+                                whose role outranks the caller. */}
+                            <button
+                              onClick={() => setPinStaff(member)}
+                              className="h-7 flex items-center gap-1 px-2 rounded-md text-[11px] font-semibold text-muted hover:text-[var(--warning)] hover:bg-[var(--warning-soft)] transition-all whitespace-nowrap"
+                              title={member.hasPin === false
+                                ? `Set a POS passcode for ${member.name}`
+                                : `Reset ${member.name}'s POS passcode`}
+                            >
+                              <IconLock size={12} />
+                              {member.hasPin === false ? 'Set passcode' : 'Reset passcode'}
+                            </button>
                             <button
                               onClick={() => {
                                 setSelectedStaff(member);
@@ -299,6 +317,13 @@ export function StaffScreen() {
         isOpen={!!viewPanelStaff}
         onClose={() => setViewPanelStaff(null)}
         staff={viewPanelStaff}
+      />
+
+      <ResetStaffPinModal
+        key={pinStaff?.id ?? 'none'}
+        isOpen={!!pinStaff}
+        onClose={() => setPinStaff(null)}
+        staff={pinStaff}
       />
 
       <DeleteStaffModal

@@ -49,7 +49,15 @@ const storeSchema = new Schema(
       tax: {
         rate: { type: Number, default: 8.25, min: 0, max: 100 },
         number: { type: String, trim: true, default: '' },
-        includedInPrice: { type: Boolean, default: false },
+        /**
+         * "Selling prices include tax" (Settings → Tax Settings). Default
+         * true for NEW stores only: most shops price tax-inclusively, so the
+         * customer pays the selling price and the tax portion inside it is
+         * extracted for the receipt/order, never added on top. Existing
+         * stores keep whatever value is stored on their document — this
+         * default never rewrites them; an admin flips it in Settings.
+         */
+        includedInPrice: { type: Boolean, default: true },
       },
       /**
        * The store-wide discount the till may apply to a sale. Set by the admin

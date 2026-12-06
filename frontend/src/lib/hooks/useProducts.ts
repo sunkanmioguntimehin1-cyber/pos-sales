@@ -1,10 +1,10 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { productsApi, Product, CreateProductData, Category } from '@/lib/api';
+import { productsApi, Product, CreateProductData, Category, StockReceiveReason } from '@/lib/api';
 import { snapshotLists, patchLists, restoreLists } from './optimistic';
 import { MOVEMENTS_KEY } from './useStockMovements';
 
-export type { Product, Category, CreateProductData, ProductStockLevel } from '@/lib/api/products';
+export type { Product, Category, CreateProductData, ProductStockLevel, StockReceiveReason } from '@/lib/api/products';
 export { getProductCategoryName, getProductCategoryId } from '@/lib/api/products';
 
 const PRODUCTS = ['products'] as const;
@@ -142,14 +142,18 @@ export function useAdjustStock() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ productId, adjustment, type, branchId }: {
+    mutationFn: ({ productId, adjustment, type, branchId, reason, note }: {
       productId: string;
       adjustment: number;
       type?: 'set' | 'adjust';
       branchId?: string;
-    }) => productsApi.adjustStock(productId, adjustment, type, branchId),
-    onSuccess: () => {
-      toast.success('Stock adjusted successfully!');
+      /** Add Stock only: why units are coming in; recorded on the Movement Log. */
+      reason?: StockReceiveReason;
+      /** Optional Movement Log note (supplier, delivery ref, adjustment reason). */
+      note?: string;
+    }) => productsApi.adjustStock(productId, adjustment, type, branchId, { reason, note }),
+    onSuccess: (_data, variables) => {
+      toast.success(variables.reason ? 'Stock received successfully!' : 'Stock adjusted successfully!');
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['products'] });

@@ -1,3 +1,7 @@
+import type { StockReceiveReason } from '@/lib/api/products';
+
+export type { StockReceiveReason };
+
 export interface InventoryItem {
   id: string;
   productCode: string;
@@ -69,26 +73,26 @@ export const ADJUSTMENT_TYPE_OPTIONS: { value: Exclude<StockAdjustmentType, 'tra
 ];
 
 /**
- * Mirrors the product schema. The old form had colour/size/location/reserved
- * fields with no backing columns, so they were dropped rather than silently
- * discarded on save.
+ * Add Stock (receive) form. Inventory never creates products — a product is
+ * created once under Products → Add Product, and stock is then received
+ * against it here, per branch. The old "Add Inventory" form re-asked for
+ * name/code/price and created a second product, splitting one item's stock
+ * across duplicates.
  */
-export interface InventoryFormData {
-  productCodeType: 'auto' | 'manual';
-  productCode: string;
-  name: string;
-  price: string;
-  costPrice: string;
-  onHand: string;
-  reorder: string;
+export interface ReceiveStockFormData {
+  /** Existing product id — never a name/code typed freehand. */
+  productId: string;
+  /** The single branch/store the units are received into. */
+  branchId: string;
+  /** Positive whole units to add. */
+  quantity: number;
+  reason: StockReceiveReason;
+  /** Optional Movement Log note, e.g. supplier name or delivery reference. */
+  note?: string;
 }
 
-export const emptyInventoryFormData: InventoryFormData = {
-  productCodeType: 'auto',
-  productCode: '',
-  name: '',
-  price: '',
-  costPrice: '0',
-  onHand: '',
-  reorder: '',
-};
+export const RECEIVE_REASON_OPTIONS: { value: StockReceiveReason; label: string; hint: string }[] = [
+  { value: 'supplier_delivery', label: 'Supplier delivery', hint: 'New stock arriving from a supplier' },
+  { value: 'opening_stock', label: 'Opening stock', hint: 'First stock for this product at this store' },
+  { value: 'correction', label: 'Correction (found stock)', hint: 'Units found that the count had missed' },
+];
