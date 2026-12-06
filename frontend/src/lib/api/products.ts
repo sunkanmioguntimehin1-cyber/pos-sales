@@ -141,6 +141,18 @@ export const productsApi = {
   
   getById: (productId: string) => 
     api.get<{ product: Product }>(`/api/products/${productId}`).then(res => res.data.product),
+
+  /**
+   * Exact-barcode catalogue lookup, used by the Add/Edit product forms to
+   * catch a duplicate barcode before submitting. The list endpoint's
+   * `search` is a substring/regex match over name/SKU/barcode, so results
+   * are filtered to an exact barcode match here. This is a courtesy check
+   * only — the backend unique index + 409 remains the real enforcement.
+   */
+  findByBarcode: (barcode: string): Promise<Product | null> =>
+    productsApi
+      .getAll({ search: barcode.trim(), limit: 1000 })
+      .then((products) => products.find((p) => p.barcode === barcode.trim()) ?? null),
   
   create: (data: CreateProductData) => 
     api.post<{ product: Product }>('/api/products', data).then(res => res.data.product),

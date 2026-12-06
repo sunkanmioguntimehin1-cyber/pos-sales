@@ -63,6 +63,7 @@ interface UpdateProductFormData {
   description: string;
   size: string;
   colour: string;
+  barcode: string;
   sellingPrice: number;
   cost?: number;
   overheadCost?: number;
@@ -113,7 +114,7 @@ export function ProductsScreen() {
     p.name.toLowerCase().includes(search.toLowerCase())
   );
 
-  const handleAddProduct = (productData: AddProductFormData) => {
+  const handleAddProduct = async (productData: AddProductFormData) => {
     const data: CreateProductData = {
       name: productData.name,
       sku: productData.productCode,
@@ -131,15 +132,23 @@ export function ProductsScreen() {
       taxable: productData.taxable,
       image: productData.image,
     };
-    createProduct.mutate(data);
+    // mutateAsync so the Add modal can react to a duplicate-barcode 409
+    // (auto-regenerate / inline error) instead of closing on failure.
+    const created = await createProduct.mutateAsync(data);
+    // Show the saved product straight away: confirms the stored barcode
+    // and puts "Print label" one click from the Add flow.
+    setSelectedProduct(created);
+    setIsViewPanelOpen(true);
+    return created;
   };
 
-  const handleUpdateProduct = (productId: string, productData: UpdateProductFormData) => {
-    updateProduct.mutate({
+  const handleUpdateProduct = async (productId: string, productData: UpdateProductFormData) => {
+    return updateProduct.mutateAsync({
       productId,
       data: {
         name: productData.name,
         sku: productData.productCode,
+        barcode: productData.barcode,
         description: productData.description,
         size: productData.size,
         colour: productData.colour,
