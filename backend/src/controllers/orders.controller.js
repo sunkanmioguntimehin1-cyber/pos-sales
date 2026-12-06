@@ -140,6 +140,27 @@ export async function getOrders(req, res) {
  * figure (unit prices, subtotal, tax, discount, total, customer spend) is
  * recomputed here from real product prices and store Settings, in kobo.
  * Client-sent unitPrice/subtotal/tax/total/discount amounts are ignored.
+ *
+ * Tax semantics (Settings → Tax Settings: rate + "Selling prices include
+ * tax", i.e. `settings.tax.includedInPrice`):
+ *  - Included in price: the customer pays the selling price; tax is NEVER
+ *    added on top and can never be waived at the till. The tax portion
+ *    inside the taxable lines, taxable × rate/(100+rate) in kobo, is
+ *    extracted and recorded on the order (with rate + included flag
+ *    snapshotted) so the receipt can show the ex-tax subtotal and the
+ *    "Tax (rate% included)" amount. The POS tax toggle is disabled in
+ *    this mode and `taxEnabled` intent is ignored either way.
+ *  - Not included: the POS tax toggle starts OFF, so the default sale has
+ *    no tax (recorded/shown as ₦0). Switching it on (`taxEnabled: true`)
+ *    adds tax on top of the taxable lines at the store rate. That is a
+ *    deviation from the shop's configured default, so it needs the
+ *    `pos:discount` permission, judged against the server tax amount.
+ *  - Discount interaction (both modes): the store discount is a
+ *    percentage of the tax-inclusive gross (selling subtotal when tax is
+ *    included, subtotal + added tax when it is not) and does not change
+ *    the recorded tax amount. Receipt identity, included mode:
+ *    (subtotal − tax) + tax − discount = total; excluded mode:
+ *    subtotal + tax − discount = total. The till mirrors this in kobo.
  */
 
 const toKobo = (naira) => Math.round(Number(naira) * 100);
@@ -180,7 +201,7 @@ function checkoutFingerprint({ lines, payments, customerId, branchId, staffId, a
     branchId: branchId ? String(branchId) : '',
     staffId: staffId ? String(staffId) : '',
     applyDiscount: Boolean(applyDiscount),
-    taxEnabled: taxEnabled !== false,
+    taxEnabled: Boolean(taxEnabled),
   });
   return crypto.createHash('sha256').update(canonical).digest('hex');
 }
@@ -238,11 +259,14 @@ export async function createOrder(req, res) {
     }));
 
     // Discount/tax intent. Explicit booleans are the contract; legacy
-    // discount/discountRate/tax fields are read as intent only (their
-    // amounts are never trusted) so an old till still gets gated correctly.
+    // discount/discountRate fields are read as intent only (their amounts
+    // are never trusted) so an old till still gets gated correctly. Tax is
+    // OFF unless explicitly switched on: `taxEnabled: true` only has an
+    // effect when selling prices exclude tax (see header). A legacy
+    // client-sent `tax` amount is money, not intent, and is ignored.
     const applyDiscount =
       body.applyDiscount === true || Number(body.discount) > 0 || Number(body.discountRate) > 0;
-    const taxWaivedIntent = body.taxEnabled === false;
+    const taxEnabledIntent = body.taxEnabled === true;
 
     // Payment lines shape (amounts validated against the server total below).
     if (!Array.isArray(body.payments) || body.payments.length === 0) {
@@ -310,6 +334,19 @@ export async function createOrder(req, res) {
       }
     }
 
+    // Store settings drive tax, discount and which payment methods exist.
+    // Loaded before the idempotency fingerprint so the fingerprint carries
+    // the *effective* tax intent: in included-in-price mode the toggle is
+    // meaningless, so a retry with it flipped is still the same sale.
+    const store = await Store.findOne().select('name settings').lean();
+    const taxSettings = store?.settings?.tax ?? {};
+    const taxRate = Number.isFinite(Number(taxSettings.rate)) ? Number(taxSettings.rate) : 8.25;
+    const taxIncluded = taxSettings.includedInPrice === true;
+    const storeDiscountRate = Number.isFinite(Number(store?.settings?.discount?.rate))
+      ? Math.min(Math.max(Number(store.settings.discount.rate), 0), 100)
+      : 0;
+    const payConfig = presentPaymentMethods(store?.settings?.paymentMethods);
+
     fingerprint = checkoutFingerprint({
       lines: requestedLines,
       payments: rawPayments,
@@ -317,7 +354,7 @@ export async function createOrder(req, res) {
       branchId: sourceBranchId,
       staffId: attributedStaffId,
       applyDiscount,
-      taxEnabled: !taxWaivedIntent,
+      taxEnabled: !taxIncluded && taxEnabledIntent,
     });
 
     // Idempotent replay: return the original order without touching stock
@@ -333,16 +370,6 @@ export async function createOrder(req, res) {
         return;
       }
     }
-
-    // Store settings drive tax, discount and which payment methods exist.
-    const store = await Store.findOne().select('name settings').lean();
-    const taxSettings = store?.settings?.tax ?? {};
-    const taxRate = Number.isFinite(Number(taxSettings.rate)) ? Number(taxSettings.rate) : 8.25;
-    const taxIncluded = taxSettings.includedInPrice === true;
-    const storeDiscountRate = Number.isFinite(Number(store?.settings?.discount?.rate))
-      ? Math.min(Math.max(Number(store.settings.discount.rate), 0), 100)
-      : 0;
-    const payConfig = presentPaymentMethods(store?.settings?.paymentMethods);
 
     // VALIDATION + PRICING PASS — no writes. Products are loaded server-side;
     // unknown/inactive products are rejected, prices come from the database.
@@ -388,33 +415,37 @@ export async function createOrder(req, res) {
       }
     }
 
-    // Server money, in kobo. Tax mirrors the till: included-in-price extracts
-    // the tax portion of taxable lines, otherwise it is charged on top.
-    // Discount is the store rate on the tax-inclusive gross. Tax is left
-    // untouched by the discount (existing behaviour).
-    const expectedTaxKobo =
+    // Server money, in kobo (see the tax semantics in the header comment).
+    // Included-in-price always extracts and records the tax portion of the
+    // taxable lines and never changes what the customer pays, whatever
+    // `taxEnabled` says; excluded prices add tax on top only when the till
+    // explicitly switched it on. Discount is the store rate on the
+    // tax-inclusive gross and leaves the recorded tax untouched.
+    const taxKobo =
       taxRate > 0 && taxableKobo > 0
-        ? Math.round(taxIncluded ? taxableKobo * (taxRate / (100 + taxRate)) : taxableKobo * (taxRate / 100))
+        ? taxIncluded
+          ? Math.round(taxableKobo * (taxRate / (100 + taxRate)))
+          : taxEnabledIntent
+            ? Math.round(taxableKobo * (taxRate / 100))
+            : 0
         : 0;
-    // Legacy tills signalled tax-off by sending tax: 0. Honour that as intent
-    // only when tax would actually be due; explicit taxEnabled wins.
-    const taxWaived =
-      taxWaivedIntent ||
-      (body.taxEnabled === undefined && body.tax !== undefined && Number(body.tax) === 0 && expectedTaxKobo > 0);
-    const taxKobo = taxWaived ? 0 : expectedTaxKobo;
     const grossKobo = taxIncluded ? subtotalKobo : subtotalKobo + taxKobo;
     const discountKobo = applyDiscount ? Math.round(grossKobo * (storeDiscountRate / 100)) : 0;
     const totalKobo = grossKobo - discountKobo;
     serverTotal = fromKobo(totalKobo);
 
-    // Manager gate, judged against server amounts: applying a discount or
-    // waiving tax that would otherwise be due needs pos:discount on the
-    // signed-in user (PIN attribution cannot confer it).
-    if ((applyDiscount || (taxWaived && expectedTaxKobo > 0)) && !callerPermissions.includes('pos:discount')) {
+    // Manager gate, judged against server amounts: applying a discount, or
+    // switching tax on when selling prices exclude it (deviating from the
+    // shop's configured no-tax default), needs pos:discount on the
+    // signed-in user (PIN attribution cannot confer it). In
+    // included-in-price mode there is no tax deviation to gate: the tax
+    // portion is always recorded and the total never moves.
+    const taxSwitchedOn = !taxIncluded && taxEnabledIntent && taxKobo > 0;
+    if ((applyDiscount || taxSwitchedOn) && !callerPermissions.includes('pos:discount')) {
       res.status(403).json({
         error: applyDiscount
           ? 'Insufficient permissions — applying a discount requires pos:discount'
-          : 'Insufficient permissions — waiving tax requires pos:discount',
+          : 'Insufficient permissions — adding tax at the POS requires pos:discount',
       });
       return;
     }
@@ -521,6 +552,10 @@ export async function createOrder(req, res) {
       items: lines,
       subtotal: fromKobo(subtotalKobo),
       tax: fromKobo(taxKobo),
+      // Snapshot for reprints: the rate/mode that produced `tax`, so a
+      // later Settings change cannot rewrite this receipt.
+      taxRate,
+      taxIncluded,
       discount: fromKobo(discountKobo),
       discountRate: applyDiscount ? storeDiscountRate : 0,
       total: serverTotal,
@@ -675,8 +710,10 @@ export async function emailOrderReceipt(req, res) {
         to: recipient,
         storeName: store?.name || 'My Store',
         order,
-        taxRate: store?.settings?.tax?.rate,
-        taxIncluded: store?.settings?.tax?.includedInPrice === true,
+        // The order's own tax snapshot wins; current Settings are only a
+        // fallback for orders placed before the snapshot existed.
+        taxRate: order.taxRate ?? store?.settings?.tax?.rate,
+        taxIncluded: order.taxIncluded ?? (store?.settings?.tax?.includedInPrice === true),
       });
     } catch (mailError) {
       console.error(`Receipt email failed for order ${order.orderNumber}:`, mailError.message);

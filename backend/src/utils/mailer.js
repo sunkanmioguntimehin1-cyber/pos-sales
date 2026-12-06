@@ -130,7 +130,7 @@ export async function sendReceiptEmail({ to, storeName, order, taxRate, taxInclu
     : [order.paymentMethod || 'Payment recorded at till'];
 
   const totalsLines = [
-    `Subtotal: ${formatNaira(order.subtotal)}`,
+    `${taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal'}: ${formatNaira(taxIncluded ? order.subtotal - order.tax : order.subtotal)}`,
     `Tax${taxRate !== undefined ? ` (${Number(taxRate).toFixed(2)}%${taxIncluded ? ', included' : ''})` : ''}: ${formatNaira(order.tax)}`,
     ...(order.discount > 0 ? [`Discount: -${formatNaira(order.discount)}`] : []),
     `Total: ${formatNaira(order.total)}`,
@@ -171,7 +171,7 @@ export async function sendReceiptEmail({ to, storeName, order, taxRate, taxInclu
       </table>
       <hr style="border:none;border-top:1px solid #e5e7eb;margin:12px 0;">
       <table style="width:100%;border-collapse:collapse;font-size:14px;">
-        ${row('Subtotal', formatNaira(order.subtotal))}
+        ${row(taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal', formatNaira(taxIncluded ? order.subtotal - order.tax : order.subtotal))}
         ${row(`Tax${taxRate !== undefined ? ` (${Number(taxRate).toFixed(2)}%${taxIncluded ? ', included' : ''})` : ''}`, formatNaira(order.tax))}
         ${order.discount > 0 ? row('Discount', `-${formatNaira(order.discount)}`) : ''}
         ${row('Total', formatNaira(order.total), true)}

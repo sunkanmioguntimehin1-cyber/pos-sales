@@ -42,7 +42,16 @@ export interface Order {
   orderNumber: string;
   items: OrderItem[];
   subtotal: number;
+  /**
+   * Recorded tax amount: the portion inside the selling prices when
+   * `taxIncluded`, otherwise tax added on top (₦0 when the POS toggle
+   * was off, which is the default).
+   */
   tax: number;
+  /** Tax rate (%) snapshot at sale time; absent on pre-snapshot orders. */
+  taxRate?: number;
+  /** Whether selling prices included tax at sale time; absent on old orders. */
+  taxIncluded?: boolean;
   /** Amount deducted from the tax-inclusive total. */
   discount?: number;
   /** The store discount rate (%) that produced `discount`. */
@@ -83,7 +92,13 @@ export interface CreateOrderData {
   }[];
   /** Apply the store-configured discount rate (needs pos:discount). */
   applyDiscount?: boolean;
-  /** false waives tax for this sale (needs pos:discount when tax is due). */
+  /**
+   * Add tax on top for this sale. Only meaningful when selling prices
+   * exclude tax (Settings → Tax Settings); the toggle starts off, and
+   * switching it on needs pos:discount. When prices include tax the
+   * server ignores this, extracts the tax portion for the receipt, and
+   * never adds tax on top.
+   */
   taxEnabled?: boolean;
   /** One UUID per checkout attempt; retries reuse it, a new sale mints one. */
   idempotencyKey?: string;

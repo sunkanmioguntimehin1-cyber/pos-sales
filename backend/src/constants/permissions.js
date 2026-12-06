@@ -11,7 +11,7 @@ export const PERMISSIONS = {
   // Manager-level: giving money back at the till (a discount, or switching
   // tax off for a sale) needs more trust than ringing the sale up. Enforced
   // server-side in createOrder against the signed-in user's token.
-  'pos:discount': 'Apply discounts / waive tax at POS',
+  'pos:discount': 'Apply discounts / add tax at POS',
   // Selling from a location other than the branch on your staff record.
   // Without it the POS is locked to the assigned branch (enforced server-side
   // in createOrder and mirrored by the LocationSwitcher); managers/admins

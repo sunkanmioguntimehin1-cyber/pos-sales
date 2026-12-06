@@ -1,4 +1,5 @@
 import { formatMoney } from './currency';
+import { taxLabel } from './tax';
 
 export interface ReceiptLine {
   name: string;
@@ -16,9 +17,19 @@ export interface ReceiptData {
   staffName?: string;
   paymentMethod?: string;
   lines: ReceiptLine[];
+  /** Selling-price subtotal (tax-inclusive when `taxIncluded`). */
   subtotal: number;
+  /** Recorded tax amount: extracted portion when included, added tax or ₦0 when not. */
   tax: number;
+  /** Rate (%) snapshot from the order; omit only for legacy reprints. */
   taxRate?: number;
+  /**
+   * True when selling prices include tax: the receipt then shows the
+   * ex-tax subtotal and "Tax (rate% included)", and the total is the
+   * selling price (less any discount) — tax is never added on top.
+   * Omit only for legacy callers; it is then inferred from the totals
+   * identity (see below).
+   */
   taxIncluded?: boolean;
   discount?: number;
   discountRate?: number;
@@ -62,7 +73,20 @@ export function printReceipt(data: ReceiptData): boolean {
     )
     .join('');
 
-  const taxLabel = `Tax${data.taxRate !== undefined ? ` (${data.taxRate.toFixed(2)}%)` : ''}${data.taxIncluded ? ' incl.' : ''}`;
+  // Legacy callers (order-history reprint) may not pass the tax snapshot.
+  // Infer the mode from the totals identity: included tax leaves
+  // total = subtotal − discount, added tax makes
+  // total = subtotal + tax − discount. With ₦0 tax both hold and the
+  // plain "Tax ₦0.00" row is honest either way.
+  const discount = data.discount ?? 0;
+  const taxIncluded =
+    data.taxIncluded ??
+    (data.tax > 0 &&
+      Math.abs(data.subtotal - discount - data.total) <
+        Math.abs(data.subtotal + data.tax - discount - data.total));
+  const displaySubtotal = taxIncluded
+    ? Math.round((data.subtotal - data.tax) * 100) / 100
+    : data.subtotal;
   const meta = [
     data.orderNumber ? row('Order', data.orderNumber) : '',
     row('Date', new Date().toLocaleString()),
@@ -87,8 +111,8 @@ export function printReceipt(data: ReceiptData): boolean {
   <div class="rule"></div>
   ${lines || '<div>No items</div>'}
   <div class="rule"></div>
-  ${row('Subtotal', formatMoney(data.subtotal))}
-  ${row(taxLabel, formatMoney(data.tax))}
+  ${row(taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal', formatMoney(displaySubtotal))}
+  ${row(taxLabel(data.taxRate, taxIncluded), formatMoney(data.tax))}
   ${data.discount && data.discount > 0 ? row(`Discount${data.discountRate ? ` (${data.discountRate.toFixed(2)}%)` : ''}`, `-${formatMoney(data.discount)}`) : ''}
   ${row('Total', formatMoney(data.total), true)}
   ${data.cashReceived !== undefined ? row('Cash received', formatMoney(data.cashReceived)) : ''}

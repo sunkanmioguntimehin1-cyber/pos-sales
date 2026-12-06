@@ -833,10 +833,22 @@ export async function setProductStockTarget(req, res) {
   }
 }
 
+/**
+ * Why stock is being received (Inventory → Add Stock). Each reason maps onto
+ * an existing Movement Log type — deliveries and opening stock are receives,
+ * found stock is a correction — and names the log entry's ref, so the log
+ * says where the units came from instead of a bare "Manual adjustment".
+ */
+const RECEIVE_REASONS = {
+  supplier_delivery: { logType: 'receive', ref: 'Supplier delivery' },
+  opening_stock: { logType: 'receive', ref: 'Opening stock' },
+  correction: { logType: 'correction', ref: 'Count correction' },
+};
+
 export async function adjustStock(req, res) {
   try {
     const { productId } = req.params;
-    const { adjustment, type, branchId } = req.body;
+    const { adjustment, type, branchId, reason, note: rawNote } = req.body;
 
     if (adjustment === undefined) {
       res.status(400).json({ error: 'Adjustment amount required' });
@@ -845,6 +857,24 @@ export async function adjustStock(req, res) {
 
     if (type !== undefined && type !== 'set' && type !== 'adjust') {
       res.status(400).json({ error: "type must be 'set' or 'adjust'" });
+      return;
+    }
+
+    // Optional free-text note for the Movement Log (supplier name, delivery
+    // ref, …). Bounded so the log stays a log, not a document store.
+    let userNote;
+    if (rawNote !== undefined && rawNote !== null && rawNote !== '') {
+      if (typeof rawNote !== 'string' || rawNote.trim().length > 500) {
+        res.status(400).json({ error: 'Note must be text of at most 500 characters' });
+        return;
+      }
+      userNote = rawNote.trim() || undefined;
+    }
+
+    if (reason !== undefined && !Object.hasOwn(RECEIVE_REASONS, reason)) {
+      res.status(400).json({
+        error: `reason must be one of: ${Object.keys(RECEIVE_REASONS).join(', ')}`,
+      });
       return;
     }
 
@@ -859,6 +889,14 @@ export async function adjustStock(req, res) {
           ? 'Adjustment must be a non-negative integer'
           : 'Adjustment must be a non-zero integer',
       });
+      return;
+    }
+
+    // A receive reason only describes units coming in. Accepting one on a
+    // write-off or an absolute count would let the log claim a delivery
+    // that never happened.
+    if (reason !== undefined && (type === 'set' || amount <= 0)) {
+      res.status(400).json({ error: 'reason only applies when adding stock' });
       return;
     }
 
@@ -905,10 +943,15 @@ export async function adjustStock(req, res) {
 
     // A zero delta is a no-op and would only clutter the log.
     if (delta !== 0) {
-      const logType = type === 'set' ? 'correction' : (amount > 0 ? 'receive' : 'damage');
-      const note = type === 'set'
+      const receiveReason = reason !== undefined ? RECEIVE_REASONS[reason] : undefined;
+      const logType = receiveReason
+        ? receiveReason.logType
+        : type === 'set' ? 'correction' : (amount > 0 ? 'receive' : 'damage');
+      const defaultNote = type === 'set'
         ? `Count correction from ${before} to ${amount}`
-        : (amount > 0 ? `Restocked +${amount}` : `Written off ${Math.abs(amount)}`);
+        : receiveReason
+          ? `${receiveReason.ref} +${amount}`
+          : (amount > 0 ? `Restocked +${amount}` : `Written off ${Math.abs(amount)}`);
       try {
         await recordMovements([{
           productId,
@@ -917,8 +960,10 @@ export async function adjustStock(req, res) {
           quantity: delta,
           source: 'adjust',
           sourceId: product._id,
-          ref: 'Manual adjustment',
-          note,
+          ref: receiveReason ? receiveReason.ref : 'Manual adjustment',
+          // The caller's note (e.g. "Dangote truck, waybill 123") is the
+          // useful detail; the generated note is only the fallback.
+          note: userNote ?? defaultNote,
           staffId: req.user?.userId,
         }]);
       } catch (error) {

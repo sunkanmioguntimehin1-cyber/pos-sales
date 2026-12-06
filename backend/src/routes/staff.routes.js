@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getStaff, getStaffMember, createStaff, updateStaff, deleteStaff, verifyPin, setMyPin, changeMyPassword } from '../controllers/staff.controller.js';
+import { getStaff, getStaffMember, createStaff, updateStaff, resetStaffPin, deleteStaff, verifyPin, setMyPin, changeMyPassword } from '../controllers/staff.controller.js';
 import { authMiddleware, requirePermission, requireAnyPermission } from '../middleware/auth.middleware.js';
 
 const router = Router();
@@ -18,6 +18,11 @@ router.put('/me/pin', setMyPin);
 router.put('/me/password', changeMyPassword);
 router.get('/:staffId', requirePermission('staff:view'), getStaffMember);
 router.put('/:staffId', requirePermission('staff:manage'), updateStaff);
+// Admin set/reset of a POS passcode (forgotten, or never set). No current
+// passcode needed — `staff:manage` plus the controller's role ceiling (you
+// cannot reset someone who outranks you; resetting yourself is allowed) are
+// the authority. Declared after `/me/pin` so "me" is never read as an id.
+router.put('/:staffId/pin', requirePermission('staff:manage'), resetStaffPin);
 router.delete('/:staffId', requirePermission('staff:manage'), deleteStaff);
 
 export default router;

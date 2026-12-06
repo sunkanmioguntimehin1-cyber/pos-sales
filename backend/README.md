@@ -285,6 +285,23 @@ restore before you need one; an untested backup is a hope, not a backup.
   prices and store Settings (tax rate / included-in-price, discount rate).
   Unknown or inactive products are rejected. The response order carries the
   server lines/totals/payments, and the receipt shows those.
+- Tax (Settings → Tax Settings: rate + "Selling prices include tax",
+  `settings.tax.includedInPrice`; new stores default to included, existing
+  stores keep their stored value):
+  - **Included in price** — the customer pays the selling price; tax is
+    never added on top and cannot be waived at the till (`taxEnabled` is
+    ignored, POS toggle disabled). The tax portion inside the taxable
+    lines, `taxable × rate/(100+rate)` in kobo, is extracted and recorded
+    on the order with `taxRate`/`taxIncluded` snapshotted, so receipts show
+    the ex-tax subtotal and "Tax (rate% included)" amount and reprints stay
+    truthful after Settings change. E.g. ₦107.50 at 7.5% included records
+    ₦7.50 tax, ₦100.00 ex-tax, ₦107.50 total.
+  - **Not included** — the POS tax toggle starts off, so the default sale
+    records/shows ₦0 tax. `taxEnabled: true` adds tax on top of the taxable
+    lines at the store rate.
+  - The store discount is a percentage of the tax-inclusive gross and does
+    not change the recorded tax amount (included: `(subtotal − tax) + tax
+    − discount = total`; excluded: `subtotal + tax − discount = total`).
 - `payments[]` lines are `{ method: cash|transfer|pos, amount, bankId?,
   terminalId?, reference? }`, validated against the server total: amounts
   > 0, transfer/POS must name a currently-enabled configured bank/terminal
@@ -294,9 +311,12 @@ restore before you need one; an untested backup is a hope, not a backup.
   lines must cover the total exactly apart from cash change. The stored
   `paymentMethod` label is generated server-side from these lines. Orders
   placed before Pass A have no `payments[]` and keep their old label.
-- `applyDiscount: true`, or `taxEnabled: false` when tax would be due,
-  requires the signed-in user to hold `pos:discount` — otherwise 403 and
-  nothing is written. PIN attribution does not confer this.
+- `applyDiscount: true`, or `taxEnabled: true` when selling prices exclude
+  tax and tax would actually be added (deviating from the shop's no-tax
+  default), requires the signed-in user to hold `pos:discount` — otherwise
+  403 and nothing is written, judged against the server tax amount. PIN
+  attribution does not confer this. In included-in-price mode there is no
+  tax deviation to gate.
 - `idempotencyKey` (one UUID per checkout attempt): a retry with the same
   key + same payload returns the original order (200,
   `idempotentReplay: true`) without moving stock or customer totals again;

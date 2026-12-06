@@ -503,6 +503,9 @@ function SecuritySettings() {
       <div className={hintCls} style={hintStyle}>
         This passcode is personal to you and required to complete a sale at the
         POS. Choose 4 to 6 digits you will remember.
+        {hasPin
+          ? " Changing it here needs your current passcode — if you have forgotten it, ask someone who manages staff to reset it for you from Staff management (Reset passcode)."
+          : " You have not set one yet, so you cannot complete a sale until you create it here or someone who manages staff sets one for you from Staff management."}
       </div>
       {pinError && (
         <div className="text-[12px] text-[var(--danger)] font-medium mb-4">{pinError}</div>
@@ -715,7 +718,8 @@ export function SettingsScreen() {
               className="text-xs mb-5"
               style={{ color: "var(--text-muted)" }}
             >
-              Configure tax rates and calculations
+              Set the tax rate and whether your selling prices already
+              include tax. The receipt always shows the tax amount.
             </div>
             <SectionBar title="Tax" className="mb-4" />
             <div className="grid grid-cols-2 gap-3.5 mb-5">
@@ -724,7 +728,7 @@ export function SettingsScreen() {
                   className={formLabelCls}
                   style={{ color: "var(--text-subtle)" }}
                 >
-                  Default Tax Rate (%)
+                  Tax Rate (%)
                 </label>
                 <input
                   type="number"
@@ -757,7 +761,7 @@ export function SettingsScreen() {
                   className={formLabelCls}
                   style={{ color: "var(--text-subtle)" }}
                 >
-                  Tax Included in Price
+                  Selling Prices Include Tax
                 </label>
                 <select
                   value={taxIncludedInPrice ? 'Yes' : 'No'}
@@ -765,10 +769,18 @@ export function SettingsScreen() {
                   className={inputCls}
                   style={selectStyle}
                 >
-                  <option value="Yes">Yes</option>
-                  <option value="No">No</option>
+                  <option value="Yes">Yes — tax is already in the selling price</option>
+                  <option value="No">No — tax is added at the POS when switched on</option>
                 </select>
               </div>
+            </div>
+            <div
+              className="text-xs mb-5 leading-relaxed"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {taxIncludedInPrice
+                ? "Customers pay the selling price — tax is never added on top. The tax portion inside the price is worked out for you and shown on the receipt as “Tax (rate% included)”, and the POS tax toggle is disabled."
+                : "Selling prices exclude tax. The POS tax toggle starts off, so a normal sale charges no tax; switching it on (manager permission: pos:discount) adds tax on top at the rate above, and the receipt shows the amount."}
             </div>
             <div
               className="pt-4 border-t flex justify-end"

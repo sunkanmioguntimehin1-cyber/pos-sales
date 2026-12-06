@@ -88,6 +88,13 @@ export interface CreateProductData {
   taxable?: boolean;
 }
 
+/**
+ * Why units are being added to a branch (Inventory → Add Stock). Mirrors the
+ * backend's accepted reasons; each maps server-side onto an existing
+ * Movement Log type (`receive`, or `correction` for found stock).
+ */
+export type StockReceiveReason = 'supplier_delivery' | 'opening_stock' | 'correction';
+
 export interface Category {
   id: string;
   name: string;
@@ -163,11 +170,22 @@ export const productsApi = {
   delete: (productId: string) => 
     api.delete<{ message: string }>(`/api/products/${productId}`).then(res => res.data),
   
-  /** `branchId` defaults server-side to the head office when omitted. */
-  adjustStock: (productId: string, adjustment: number, type?: 'set' | 'adjust', branchId?: string) =>
+  /**
+   * `branchId` defaults server-side to the head office when omitted.
+   * `options.reason` (Add Stock only, positive adjustments) and
+   * `options.note` land on the Movement Log entry; the backend validates
+   * both and maps the reason onto its log type/ref.
+   */
+  adjustStock: (
+    productId: string,
+    adjustment: number,
+    type?: 'set' | 'adjust',
+    branchId?: string,
+    options?: { reason?: StockReceiveReason; note?: string },
+  ) =>
     api.post<{ product: Product }>(
       `/api/products/${productId}/stock`,
-      { adjustment, type, branchId }
+      { adjustment, type, branchId, reason: options?.reason, note: options?.note }
     ).then(res => res.data.product),
 
   /**

@@ -7,6 +7,7 @@ import { Customer, CartItem } from './types';
 import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
 import { formatMoney } from '@/lib/utils/currency';
 import { printReceipt } from '@/lib/utils/printReceipt';
+import { taxLabel } from '@/lib/utils/tax';
 import { useStore, useEmailReceipt } from '@/lib/hooks';
 
 interface ReceiptModalProps {
@@ -111,11 +112,13 @@ export function ReceiptModal({ isOpen, onClose, customer, cart, lines, orderId, 
           ))}
           <div className="mt-3 border-t border-[var(--border)] pt-3">
             <div className="flex justify-between text-[12px] text-muted">
-              <span>Subtotal</span>
-              <span className="tabular-nums">{formatMoney(subtotal)}</span>
+              <span>{taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal'}</span>
+              <span className="tabular-nums">
+                {formatMoney(taxIncluded ? Math.round((subtotal - tax) * 100) / 100 : subtotal)}
+              </span>
             </div>
             <div className="flex justify-between text-[12px] text-muted">
-              <span>Tax ({taxRate.toFixed(2)}%){taxIncluded ? ' · included' : ''}</span>
+              <span>{taxLabel(taxRate, taxIncluded)}</span>
               <span className="tabular-nums">{formatMoney(tax)}</span>
             </div>
             {discount > 0 && (

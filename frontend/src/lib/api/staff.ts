@@ -88,6 +88,17 @@ export const staffApi = {
       { staffId, pin }
     ).then(res => res.data),
 
+  /**
+   * Admin set/reset of a staff member's POS passcode (`staff:manage`, and the
+   * backend refuses anyone whose role outranks the caller). No current
+   * passcode is sent — this is the forgotten-passcode recovery path. The
+   * response is the public staff record (`hasPin: true`); the PIN/hash are
+   * never returned.
+   */
+  resetPin: (staffId: string, pin: string) =>
+    api.put<{ success: boolean; staff: Staff }>(`/api/staff/${staffId}/pin`, { pin })
+      .then(res => res.data),
+
   /** Set the signed-in user's own POS passcode. `currentPin` is required when one already exists. */
   setMyPin: (data: { pin: string; currentPin?: string }) =>
     api.put<{ success: boolean }>('/api/staff/me/pin', data).then(res => res.data),

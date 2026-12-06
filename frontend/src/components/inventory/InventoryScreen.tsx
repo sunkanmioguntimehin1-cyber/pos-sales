@@ -2,13 +2,13 @@
 import { useState, useMemo } from 'react';
 import { IconStore, IconAlertTriangle, IconDownload } from '@/components/ui/Icons';
 import api from '@/lib/api/axios';
-import { InventoryItem, StockAdjustmentFormData, StockLog } from './types';
+import { InventoryItem, ReceiveStockFormData, StockAdjustmentFormData, StockLog } from './types';
 import { InventoryTable } from './InventoryTable';
 import { StockAdjustmentForm } from './StockAdjustmentForm';
-import { AddInventoryModal } from './AddInventoryModal';
+import { ReceiveStockModal } from './ReceiveStockModal';
 import { SidePanel } from '@/components/ui/SidePanel';
 import { StockHistoryPanel } from './StockHistoryPanel';
-import { useProductsPaged, useStockMovements, useAdjustStock, useSetStockTarget, useCreateProduct, useBranches, getProductCategoryName } from '@/lib/hooks';
+import { useProductsPaged, useStockMovements, useAdjustStock, useSetStockTarget, useBranches, getProductCategoryName } from '@/lib/hooks';
 import { SectionBar } from '@/components/shared/SectionBar';
 import { Pagination } from '@/components/shared/Pagination';
 import toast from 'react-hot-toast';
@@ -30,7 +30,6 @@ function slugifyStoreName(name: string | undefined): string {
 
 export function InventoryScreen() {
   const { has } = useCan();
-  const canViewCost = has('products:cost');
   // The backend gates the inventory export behind stock:manage. The export
   // control stays visible without it — disabled, with the reason shown —
   // instead of vanishing and leaving the user to guess it exists.
@@ -85,7 +84,6 @@ export function InventoryScreen() {
   const pagination = paged?.pagination ?? { page, limit: 25, total: products.length, pages: 1 };
   const adjustStock = useAdjustStock();
   const setStockTarget = useSetStockTarget();
-  const createProduct = useCreateProduct();
 
   // The Movement Log scoped to the same location as the table: "All locations"
   // reads company-wide, a single branch reads just that shelf. The Movements
@@ -106,7 +104,7 @@ export function InventoryScreen() {
     note: m.note,
   })), [movements]);
 
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false);
   const [isAdjustPanelOpen, setIsAdjustPanelOpen] = useState(false);
   const [historyItem, setHistoryItem] = useState<InventoryItem | null>(null);
 
@@ -202,32 +200,35 @@ export function InventoryScreen() {
       });
     }
 
-    await adjustStock.mutateAsync(
-      { productId: target.id, adjustment, type, branchId: selectedBranch?.id }
-    );
+    await adjustStock.mutateAsync({
+      productId: target.id,
+      adjustment,
+      type,
+      branchId: selectedBranch?.id,
+      // The form's Reason/Note used to be collected and dropped; it now
+      // lands on the Movement Log entry.
+      note: data.note?.trim() || undefined,
+    });
 
     setIsAdjustPanelOpen(false);
   };
 
-  /** "Add Inventory" creates a real product; fields with no schema column are not collected. */
-  const handleAddInventory = async (item: {
-    productCode: string;
-    name: string;
-    price: number;
-    costPrice?: number;
-    onHand: number;
-    reorder: number;
-  }) => {
-    // Awaited by the modal, which closes only when this resolves — a
-    // duplicate SKU (409) now keeps the form open with the error toasted
-    // instead of closing as if the product had been created.
-    await createProduct.mutateAsync({
-      name: item.name,
-      sku: item.productCode,
-      price: item.price,
-      costPrice: item.costPrice,
-      stock: item.onHand,
-      lowStockThreshold: item.reorder,
+  /**
+   * Add Stock receives units of an existing product into one branch — it
+   * never creates a product (that is Products → Add Product, once). Goes
+   * through the same movement-logged adjustment path as Adjust Stock, with
+   * the reason/note recorded on the log entry. Awaited by the modal, which
+   * closes only when this resolves and shows the error otherwise.
+   * `stock:manage` is enforced by the backend route and gates the button.
+   */
+  const handleReceiveStock = async (data: ReceiveStockFormData) => {
+    await adjustStock.mutateAsync({
+      productId: data.productId,
+      adjustment: data.quantity,
+      type: 'adjust',
+      branchId: data.branchId,
+      reason: data.reason,
+      note: data.note,
     });
   };
 
@@ -464,7 +465,7 @@ export function InventoryScreen() {
       <InventoryTable
         inventory={inventory}
         logs={stockLogs}
-        onAddInventory={() => setIsAddModalOpen(true)}
+        onReceiveStock={() => setIsReceiveModalOpen(true)}
         onAdjustStock={() => setIsAdjustPanelOpen(true)}
         onViewHistory={handleViewHistory}
         onPrint={handlePrint}
@@ -485,11 +486,12 @@ export function InventoryScreen() {
         />
       </div>
 
-      <AddInventoryModal
-        isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
-        canViewCost={canViewCost}
-        onAdd={handleAddInventory}
+      <ReceiveStockModal
+        isOpen={isReceiveModalOpen}
+        onClose={() => setIsReceiveModalOpen(false)}
+        branches={branches}
+        defaultBranchId={selectedBranch?.id ?? headOffice?.id ?? branches[0]?.id}
+        onReceive={handleReceiveStock}
       />
 
       <SidePanel

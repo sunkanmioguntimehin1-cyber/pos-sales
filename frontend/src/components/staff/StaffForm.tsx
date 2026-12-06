@@ -168,14 +168,17 @@ export function StaffForm({ control, errors, isEdit }: StaffFormProps) {
           name="pin"
           control={control}
           rules={{
-            minLength: { value: 4, message: 'PIN must be at least 4 digits' },
-            maxLength: { value: 6, message: 'PIN must be at most 6 digits' },
+            // Digits only, matching the backend: a lettered PIN saved here
+            // could never be typed on the POS passcode pad.
+            pattern: { value: /^\d{4,6}$/, message: 'PIN must be 4 to 6 digits' },
           }}
           render={({ field }) => (
             <>
               <input
                 {...field}
                 type="password"
+                inputMode="numeric"
+                autoComplete="off"
                 maxLength={6}
                 className={errors.pin ? inputErrorCls : inputCls}
                 placeholder={isEdit ? "Enter new PIN or leave blank" : "Enter 4-6 digit PIN (optional)"}

@@ -44,7 +44,20 @@ const orderSchema = new Schema(
     orderNumber: { type: String, required: true, unique: true },
     items: { type: [orderItemSchema], required: true },
     subtotal: { type: Number, required: true, min: 0 },
+    /**
+     * Tax recorded on this sale, computed server-side in kobo. When
+     * `taxIncluded` is true this is the tax portion already inside the
+     * selling prices (extracted, never added on top, so `total` is the
+     * selling-price subtotal less any discount); when false it is tax
+     * added on top at the till, or 0 when the POS tax toggle was off.
+     * `taxRate` (%) and `taxIncluded` snapshot the store Settings at sale
+     * time so reprints/receipt emails stay truthful after Settings change.
+     * No defaults: orders placed before the snapshot existed leave them
+     * unset and readers fall back to current Settings.
+     */
     tax: { type: Number, default: 0, min: 0 },
+    taxRate: { type: Number, min: 0, max: 100 },
+    taxIncluded: { type: Boolean },
     /**
      * Discount actually given on this sale: the amount deducted from the
      * tax-inclusive total, plus the store rate (%) that produced it. Stored so

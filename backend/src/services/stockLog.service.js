@@ -170,7 +170,11 @@ export async function getMovements({ productId, branchId, type, startDate, endDa
  * mid-backfill cannot double-log the transfers processed before it.
  */
 export async function backfillTransferLogs() {
-  const transfers = await StockTransfer.find().select('_id fromBranchId toBranchId items staffId notes').lean();
+  // Only completed (or legacy status-less) transfers actually moved stock;
+  // pending/failed/cancelled must never gain phantom log rows.
+  const transfers = await StockTransfer.find({
+    $or: [{ status: 'completed' }, { status: { $exists: false } }],
+  }).select('_id fromBranchId toBranchId items staffId notes').lean();
   if (transfers.length === 0) return 0;
 
   const logged = await StockLog.find(
