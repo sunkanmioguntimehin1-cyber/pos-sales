@@ -22,6 +22,7 @@ export const IconSearch      = (p: IconProps) => <I {...p}><circle cx="11" cy="1
 export const IconBell        = (p: IconProps) => <I {...p}><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></I>;
 export const IconChevronDown = (p: IconProps) => <I {...p}><path d="M6 9l6 6 6-6"/></I>;
 export const IconChevronRight= (p: IconProps) => <I {...p}><path d="M9 18l6-6-6-6"/></I>;
+export const IconChevronLeft = (p: IconProps) => <I {...p}><path d="M15 18l-6-6 6-6"/></I>;
 export const IconPlus        = (p: IconProps) => <I {...p}><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></I>;
 export const IconMinus       = (p: IconProps) => <I {...p}><line x1="5" y1="12" x2="19" y2="12"/></I>;
 export const IconTrash       = (p: IconProps) => <I {...p}><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></I>;
@@ -36,6 +37,10 @@ export const IconAlertTriangle=(p: IconProps) => <I {...p}><path d="M10.29 3.86L
 export const IconCheck       = (p: IconProps) => <I {...p}><polyline points="20 6 9 17 4 12"/></I>;
 export const IconX           = (p: IconProps) => <I {...p}><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></I>;
 export const IconCreditCard  = (p: IconProps) => <I {...p}><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></I>;
+export const IconBanknotes   = (p: IconProps) => <I {...p}><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></I>;
+export const IconBank        = (p: IconProps) => <I {...p}><path d="M3 21h18M4 18h16M5 18V9M9.5 18V9M14.5 18V9M19 18V9M3 9l9-5 9 5H3z"/></I>;
+export const IconSplit       = (p: IconProps) => <I {...p}><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M13 8h1M13 16h1"/></I>;
+export const IconBackspace   = (p: IconProps) => <I {...p}><path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/><line x1="18" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="18" y2="15"/></I>;
 export const IconDollar      = (p: IconProps) => <I {...p}><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></I>;
 export const IconPackage     = (p: IconProps) => <I {...p}><line x1="16.5" y1="9.4" x2="7.5" y2="4.21"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></I>;
 export const IconStore       = (p: IconProps) => <I {...p}><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></I>;

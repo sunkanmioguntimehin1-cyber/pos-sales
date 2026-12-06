@@ -12,6 +12,28 @@ export type BranchStock = ProductStockLevel;
 
 export type PaymentMethod = 'cash' | 'transfer' | 'pos';
 
+/** The three POS experiences: building a sale, paying for it, and the receipt. */
+export type PosStage = 'sell' | 'checkout' | 'success';
+
+/** The tender chosen on the checkout screen. */
+export type PayView = PaymentMethod | 'split';
+
+/** Figures captured from the server after a sale is created. */
+export interface CompletedSale {
+  orderId: string;
+  orderNumber: string;
+  paymentMethod: string;
+  staffName: string;
+  // Server-computed figures/lines — the receipt shows these, not the
+  // till's own arithmetic, so what the customer sees is what was saved.
+  subtotal: number;
+  tax: number;
+  discount: number;
+  discountRate: number;
+  total: number;
+  lines: { name: string; quantity: number; unitPrice: number; totalPrice: number }[];
+}
+
 /**
  * Banks and POS terminals are configured by the shop in
  * Settings → Payment Methods — there are no hardcoded/default banks.
