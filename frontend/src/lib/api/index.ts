@@ -12,7 +12,7 @@ export {
   getProductCategoryName, getProductCategoryId,
 } from './products';
 export {
-  ordersApi, type Order, type CreateOrderData, type OrderItem, type OrderListParams,
+  ordersApi, type Order, type CreateOrderData, type OrderItem, type OrderListParams, type OrderPayment,
   type PopulatedCustomerRef, type PopulatedNameRef,
   getOrderCustomerName, getOrderStaffName, getOrderBranchName,
 } from './orders';

@@ -31,12 +31,14 @@ cp .env.example .env
 | `PORT`            | `5000`              | Local dev uses `5001` because macOS AirPlay Receiver holds `5000`.        |
 | `MONGODB_URI`     | _empty_             | Atlas connection string. **Required** unless `USE_MEMORY_DB=true`; if set but unreachable, the server refuses to start. |
 | `USE_MEMORY_DB`   | `false`             | Set `true` to explicitly use the throwaway in-memory database (local dev only). |
-| `FRONTEND_URL`    | _empty_             | Comma-separated list of allowed CORS origins.                             |
+| `FRONTEND_URL`    | _empty_             | Comma-separated CORS origins; the **first** is also the origin password-reset links point at. |
 | `JWT_SECRET`      | _empty_             | **Required for a real deployment.**                                      |
 | `ADMIN_EMAIL`     | `admin@example.com` | Email of the seeded admin. The seed is keyed on this, not on role.       |
 | `ADMIN_PASSWORD`  | `password`          | Password of the seeded admin. **Change before your first run.** Applied only at creation. |
 | `ADMIN_NAME`      | `Admin`             | Display name for the seeded admin.                                        |
-| `NODE_ENV`        | `dev`               |                                                                          |
+| `NODE_ENV`        | `dev`               | `production` disables dev-only email logging and requires real email config. |
+| `RESEND_API_KEY`  | _empty_             | Resend API key for password-reset + receipt email. Empty = email off (honest errors, no fake sends). |
+| `MAIL_FROM`       | `RetailCore POS <onboarding@resend.dev>` | Sender. See [Email](#email-resend) — the default sender only reaches your own Resend account email. |
 
 ## Running
 
@@ -102,6 +104,39 @@ The in-memory database is **wiped on every restart**, which includes product,
 category, staff, customer, order and branch data. It exists for local
 development only — use `npm run dev:memory` and expect to lose your data.
 
+## Email (Resend)
+
+Password-reset email and manual customer receipt email go through
+[Resend](https://resend.com); the free tier is enough for one shop.
+Configuration is environment-only (`RESEND_API_KEY`, `MAIL_FROM` — see
+`.env.example`); no key ever lives in code.
+
+Free-tier reality:
+
+- With the default sender `onboarding@resend.dev`, Resend only delivers to
+  **your own Resend account email address**. That is enough to test
+  forgot-password for yourself, but not to email staff or customers.
+- To email anyone, verify a domain in Resend (Domains → Add domain, add
+  the DNS records it shows), then set `MAIL_FROM` to an address on that
+  domain, e.g. `MAIL_FROM=My Shop <receipts@mydomain.com>`.
+- Free-tier daily/monthly volume limits apply. Receipt email is therefore
+  **manual-send only** (button on the receipt / order), never automatic on
+  every sale.
+
+Behaviour when email is not configured (`RESEND_API_KEY` empty):
+
+- Production: forgot-password and receipt email return a clear 503 saying
+  email is not set up. Nothing pretends to have sent.
+- Local development: forgot-password logs the reset link to the server
+  console so the flow can be tested end to end. Reset links are **never**
+  logged in production.
+
+Forgot/reset-password is enumeration-safe (same response whether or not
+the email has an account), rate-limited (forgot: 5/15 min per IP+email and
+20/15 min per IP; reset/verify: 10/15 min per IP), tokens are SHA-256
+hashed at rest, expire in 1 hour, and are claimed atomically so a link
+works exactly once even under concurrent submits.
+
 ## Backups
 
 There is no backup code in this repo; backups are an operations task against
@@ -157,7 +192,7 @@ restore before you need one; an untested backup is a hope, not a backup.
   Mongoose `ValidationError`/`CastError` to 400, duplicate keys to 409, and
   oversized bodies to 413.
 - Request bodies are limited to 6 MB.
-- Only `/api/auth/login` and `/api/health` are public. Everything else needs
+- Only `/api/health` and the auth login/forgot/reset endpoints are public. Everything else needs
   a bearer token, and most routes additionally require a named permission
   from the caller's role (permissions ride in the JWT; see
   `src/constants/permissions.js` for the catalogue).
@@ -184,6 +219,9 @@ restore before you need one; an untested backup is a hope, not a backup.
 | Method | Path  | Auth | Description |
 | ------ | ----- | ---- | ----------- |
 | POST   | `/login` | public | `{ email, password }` → `{ token, user: { id, email, name, role } }` |
+| POST   | `/forgot-password` | public, rate-limited | `{ email }` → always the same generic message (enumeration-safe). Emails a 1-hour single-use reset link via Resend. |
+| GET    | `/reset-password/verify?token=` | public, rate-limited | `{ valid }` for the reset page. |
+| POST   | `/reset-password` | public, rate-limited | `{ token, password }` (min 6 chars). Token claimed atomically — exactly one concurrent reset can succeed. |
 | GET    | `/me`    | bearer | Same `{ id, email, name, role }` shape as login |
 
 ### Store — `/api/store` (bearer)
@@ -234,36 +272,51 @@ restore before you need one; an untested backup is a hope, not a backup.
 | GET    | `/`                 | `orders:view`. Filters: `status`, `branchId`, `customerId`, `startDate`, `endDate` (ISO dates), `page`, `limit`. |
 | POST   | `/`                 | `pos`. See below. |
 | GET    | `/:orderId`         | `orders:view`. Single order with `customerId`, `staffId`, `branchId` populated. |
+| POST   | `/:orderId/email-receipt` | `pos`, rate-limited. `{ email? }` — emails the saved receipt via Resend (customer email on file if omitted). Failure never affects the sale. |
 | PUT    | `/:orderId/status`  | `orders:manage`. `{ status }` — see the status machine below. |
 
-`POST /api/orders`:
+`POST /api/orders` (Pass A — server-priced):
 
-- `items[]` requires `productId`, `productName`, `quantity` (positive
-  integer), `unitPrice`, `totalPrice`.
-- `subtotal`, `tax`, `total` are required; `tax` defaults to `0`.
-- `staffId` falls back to the authenticated user's id when omitted, so the
-  POS screen can attribute a sale to the cashier who rang it up.
-- `customerId` and `branchId` are optional; stock is drawn from `branchId`
-  (default head office).
-- A `discount`/`discountRate` above zero, or tax waived/reduced below what
-  the store settings produce for the taxable lines (the till sends `tax: 0`
-  when tax is switched off; fallback rate 8.25%), requires the signed-in
-  user to hold `pos:discount` — otherwise 403 and nothing is written. PIN
-  attribution does not confer this; it is checked against the caller's token.
-- `status` is not accepted on create; it defaults to `completed`. Use
-  `PUT /:orderId/status` to change it.
-- Every referenced product is loaded and its per-location stock validated
-  **before** anything is written. Decrements are conditional atomic updates
-  (no oversell); any failure after the first decrement — customer update,
-  order save — compensates by crediting stock back and reversing the
-  customer credit. (No MongoDB transaction: the standalone in-memory dev
-  database has no replica set.)
-- On success the customer's `totalSpent`, `visitCount` and `lastVisit` are
-  updated, and the sale is written to the movement log. If that log write
-  fails after a verified retry, the sale stands and the 201 response carries
-  a `warnings` array instead of failing silently.
-- Order numbers are `ORD-YYYYMMDD-XXXXXX`; a duplicate key collision retries
-  with a fresh number.
+- The till sends **intent only**: `items[]` of `{ productId, quantity }`
+  (positive integer), `payments[]`, `applyDiscount`, `taxEnabled`,
+  `idempotencyKey`, plus optional `staffId` (PIN attribution), `customerId`,
+  `branchId`, `notes`. Client-sent prices/totals are ignored.
+- Every money figure is recomputed server-side in kobo from real product
+  prices and store Settings (tax rate / included-in-price, discount rate).
+  Unknown or inactive products are rejected. The response order carries the
+  server lines/totals/payments, and the receipt shows those.
+- `payments[]` lines are `{ method: cash|transfer|pos, amount, bankId?,
+  terminalId?, reference? }`, validated against the server total: amounts
+  > 0, transfer/POS must name a currently-enabled configured bank/terminal
+  (names snapshotted from Settings), duplicate lines are summed against
+  the shrinking remaining balance, transfer/POS never overpay, only a
+  final cash line may overpay (excess recorded as `changeDue`), and the
+  lines must cover the total exactly apart from cash change. The stored
+  `paymentMethod` label is generated server-side from these lines. Orders
+  placed before Pass A have no `payments[]` and keep their old label.
+- `applyDiscount: true`, or `taxEnabled: false` when tax would be due,
+  requires the signed-in user to hold `pos:discount` — otherwise 403 and
+  nothing is written. PIN attribution does not confer this.
+- `idempotencyKey` (one UUID per checkout attempt): a retry with the same
+  key + same payload returns the original order (200,
+  `idempotentReplay: true`) without moving stock or customer totals again;
+  the same key with a different payload is a 409. Unique sparse index,
+  same pattern as transfers.
+- `staffId` falls back to the authenticated user's id when omitted.
+  `customerId`/`branchId` are optional; stock is drawn from `branchId`
+  (default head office), subject to the `pos:any-branch` location lock.
+- `status` is not accepted on create; it defaults to `completed`.
+- Per-location stock is validated **before** anything is written.
+  Decrements are conditional atomic updates (no oversell); any failure
+  after the first decrement compensates by crediting stock back and
+  reversing the customer credit at the server total. (No MongoDB
+  transaction: the standalone in-memory dev database has no replica set.)
+- On success the customer's `totalSpent` (server total), `visitCount` and
+  `lastVisit` are updated, and the sale is written to the movement log. If
+  that log write fails after a verified retry, the sale stands and the 201
+  response carries a `warnings` array.
+- Order numbers are `ORD-YYYYMMDD-XXXXXX`; a duplicate key collision
+  retries with a fresh number.
 
 Order status machine (`PUT /:orderId/status`):
 
@@ -335,7 +388,6 @@ them, or are deliberately out of scope for a single shop:
 - Multi-tenancy / SaaS billing (one shop, multiple branches, per deployment)
 - Product image storage backend (images are inline base64 on the product;
   the list endpoint excludes them, the detail endpoint returns them)
-- Email delivery (receipt "send" is frontend-only)
 - Server-side sales reports (the Reports screen is computed client-side from
   the orders list — page through it with `?page=&limit=`)
 - Offline mode
