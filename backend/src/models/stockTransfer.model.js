@@ -6,6 +6,8 @@ const transferItemSchema = new Schema({
   // Denormalised so a historical transfer still names what moved even if the
   // product is later renamed or deleted.
   productName: { type: String, required: true },
+  // Size moved; '' for unsized products.
+  size: { type: String, trim: true, default: '' },
   quantity: {
     type: Number,
     required: true,

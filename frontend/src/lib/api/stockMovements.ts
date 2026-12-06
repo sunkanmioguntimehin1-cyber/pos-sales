@@ -14,6 +14,10 @@ export interface StockMovement {
   _id?: string;
   productId: string;
   productName: string;
+  /** Size that moved for sized products; ''/absent when unsized. */
+  size?: string;
+  /** Size range the size belongs to; ''/absent when unsized. */
+  sex?: '' | 'female' | 'male';
   type: StockMovementType;
   /** Signed: positive units entered `branchId`, negative left it. */
   quantity: number;

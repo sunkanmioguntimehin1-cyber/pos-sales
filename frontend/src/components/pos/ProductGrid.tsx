@@ -2,7 +2,13 @@
 import { IconInfo, IconPackage, IconSearch } from '@/components/ui/Icons';
 import { getProductCategoryName } from '@/lib/hooks';
 import { formatMoney } from '@/lib/utils/currency';
-import type { CartItem, Product } from './types';
+import {
+  isSizedProduct,
+  sexLabel,
+  totalSizeStock,
+  type CartItem,
+  type Product,
+} from './types';
 
 interface ProductGridProps {
   products: Product[];
@@ -34,10 +40,26 @@ export function ProductGrid({ products, cart, isLoading, onAdd, onInfo }: Produc
 
       {!isLoading &&
         products.map((product) => {
-          const inCart = cart.find((item) => item.id === product.id);
-          const outOfStock = product.stock <= 0;
-          const lowStock = !outOfStock && product.stock <= (product.lowStockThreshold ?? 10);
-          const atLimit = !!inCart && inCart.qty >= product.stock;
+          const sized = isSizedProduct(product);
+          // Sized stock is the sum of the branch's per-size quantities;
+          // the card shows that total plus how many sizes it spans.
+          const stock = sized ? totalSizeStock(product) : product.stock;
+          const cartLines = cart.filter((item) => item.id === product.id);
+          const inCartQty = cartLines.reduce((sum, item) => sum + item.qty, 0);
+          const outOfStock = stock <= 0;
+          const lowStock = !outOfStock && stock <= (product.lowStockThreshold ?? 10);
+          // Sized: only "max" once every size is fully in the sale.
+          const atLimit = sized
+            ? stock > 0 &&
+              (product.sizeStocks ?? []).every(
+                (entry) =>
+                  (cartLines.find((item) => item.selectedSize === entry.size)?.qty ?? 0) >=
+                  entry.quantity,
+              )
+            : inCartQty > 0 && inCartQty >= stock;
+          const sizeRange = sized
+            ? `${sexLabel(product.sex) ? `${sexLabel(product.sex)} ` : ''}sizes ${(product.sizeStocks ?? []).map((entry) => entry.size).join(', ')}`
+            : '';
 
           return (
             <div
@@ -46,13 +68,19 @@ export function ProductGrid({ products, cart, isLoading, onAdd, onInfo }: Produc
                 outOfStock
                   ? 'border-[var(--border)] opacity-60'
                   : 'border-[var(--border)] hover:-translate-y-0.5 hover:border-[var(--primary)] hover:shadow-[var(--shadow-sm)]'
-              } ${inCart ? 'border-[color-mix(in_srgb,var(--primary)_45%,transparent)]' : ''}`}
+              } ${inCartQty > 0 ? 'border-[color-mix(in_srgb,var(--primary)_45%,transparent)]' : ''}`}
             >
               <button
                 type="button"
                 onClick={() => onAdd(product)}
                 disabled={outOfStock}
-                title={outOfStock ? `${product.name} is out of stock at this location` : `Add ${product.name} to sale`}
+                title={
+                  outOfStock
+                    ? `${product.name} is out of stock at this location`
+                    : sized
+                      ? `Choose a size for ${product.name}`
+                      : `Add ${product.name} to sale`
+                }
                 className="flex flex-1 flex-col text-left disabled:cursor-not-allowed"
               >
                 <div className="relative aspect-[4/3] w-full overflow-hidden bg-[var(--input-bg)]">
@@ -69,9 +97,9 @@ export function ProductGrid({ products, cart, isLoading, onAdd, onInfo }: Produc
                     </div>
                   )}
 
-                  {inCart && (
+                  {inCartQty > 0 && (
                     <span className="absolute right-2 top-2 z-10 flex h-[22px] min-w-[22px] items-center justify-center rounded-full bg-[var(--primary)] px-1 text-[11px] font-extrabold text-white shadow-sm">
-                      {inCart.qty}
+                      {inCartQty}
                     </span>
                   )}
 
@@ -89,6 +117,14 @@ export function ProductGrid({ products, cart, isLoading, onAdd, onInfo }: Produc
                   <div className="mt-1 truncate font-mono text-[10px] text-subtle">
                     {product.sku || getProductCategoryName(product)}
                   </div>
+                  {sized && (
+                    <div
+                      className="mt-1.5 inline-flex max-w-full items-center truncate rounded-md bg-[var(--primary-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--primary)]"
+                      title={sizeRange}
+                    >
+                      {sizeRange}
+                    </div>
+                  )}
 
                   <div className="mt-auto pt-2.5">
                     <div className="text-[15px] font-extrabold tabular-nums text-[var(--primary)]">
@@ -114,9 +150,7 @@ export function ProductGrid({ products, cart, isLoading, onAdd, onInfo }: Produc
                       />
                       {outOfStock
                         ? 'Out of stock'
-                        : lowStock
-                          ? `${product.stock} left`
-                          : `${product.stock} in stock`}
+                        : `${stock} ${lowStock ? 'left' : 'in stock'}${sized ? ` · ${(product.sizeStocks ?? []).length} sizes` : ''}`}
                     </div>
                     {atLimit && !outOfStock && (
                       <div className="mt-1 text-[10px] font-semibold text-[var(--warning)]">

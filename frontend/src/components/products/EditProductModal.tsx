@@ -1,9 +1,10 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { Modal } from '@/components/ui/Modal';
-import { ProductForm, ProductFormData, parseLegacySize } from './ProductForm';
-import { Product, getProductCategoryId, productsApi } from '@/lib/api/products';
+import { ProductForm, ProductFormData, parseLegacySize, cleanSizeStocks, deriveSizeLabel, sizeSelectionError } from './ProductForm';
+import { useCategories, useProductStock } from '@/lib/hooks';
+import { Product, getProductCategoryId, productsApi, effectiveSizeRequirement } from '@/lib/api/products';
 import { generateUniqueBarcode, barcodeFormatError } from '@/lib/utils/barcode';
 
 interface EditProductFormData {
@@ -19,8 +20,9 @@ interface EditProductFormData {
   cost?: number;
   overheadCost?: number;
   operatingCost?: number;
-  stock: number;
-  categoryId?: string;
+  /** Omitted for sized products: head-office target qty is per size. */
+  stock?: number;
+  categoryId?: string | null;
   isActive?: boolean;
   image?: string;
 }
@@ -40,8 +42,8 @@ interface EditProductModalProps {
 
 /** Extracts HTTP status + server message from an axios-style error. */
 function apiError(error: unknown): { status?: number; message?: string } {
-  const err = error as { response?: { status?: number; data?: { error?: string } } };
-  return { status: err?.response?.status, message: err?.response?.data?.error };
+  const err = error as { response?: { status?: number; data?: { error?: string; message?: string } } };
+  return { status: err?.response?.status, message: err?.response?.data?.error || err?.response?.data?.message };
 }
 
 const defaultFormData: ProductFormData = {
@@ -76,6 +78,18 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
   const [barcodeError, setBarcodeError] = useState<string | null>(null);
   const [barcodeNotice, setBarcodeNotice] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const { data: categories = [] } = useCategories();
+  // Edit quantities are head-office targets, but product.sizeStocks/stock
+  // are company-wide totals — seed the real HQ figures from the breakdown.
+  const stockQuery = useProductStock(isOpen && product ? product.id : null);
+  const stockLevels = stockQuery.data?.stockLevels;
+  const hqRows = (stockLevels ?? []).filter(l => l.branchType === 'head_office');
+  const headOfficeStock = stockLevels
+    ? (hqRows.find(l => !l.size)?.quantity ?? (stockLevels.length === 0 ? (product?.stock ?? 0) : 0))
+    : undefined;
+  const quantitiesLoading = isOpen && !!product && (stockQuery.isLoading || stockQuery.isFetching);
+  const quantitiesError = isOpen && !!product && stockQuery.isError;
   
   const {
     control,
@@ -84,12 +98,40 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
     watch,
     setValue,
     setError,
-    formState: { errors },
+    clearErrors,
+    formState: { errors, dirtyFields },
   } = useForm<ProductFormData>({
     defaultValues: defaultFormData,
   });
 
   const productCodeType = watch('productCodeType');
+  const dirtyRef = useRef(dirtyFields);
+  dirtyRef.current = dirtyFields;
+
+  useEffect(() => {
+    if (!isOpen || !product || !stockLevels) return;
+    if (stockLevels.length === 0) return; // no rows: totals already sit at HQ
+    // Never overwrite quantities the user has already typed.
+    if (dirtyRef.current.sizeStocks || dirtyRef.current.stock) return;
+    const hq = stockLevels.filter(l => l.branchType === 'head_office');
+    const knownSizes = cleanSizeStocks(product.sizeStocks).map(r => r.size);
+    for (const row of hq) {
+      if (row.size && !knownSizes.includes(row.size)) knownSizes.push(row.size);
+    }
+    if (knownSizes.length > 0) {
+      setValue('sizeStocks', knownSizes.map(size => ({
+        size,
+        quantity: hq.find(l => l.size === size)?.quantity ?? 0,
+      })));
+      const total = knownSizes.reduce(
+        (sum, size) => sum + (hq.find(l => l.size === size)?.quantity ?? 0), 0);
+      setValue('stock', String(total));
+    } else {
+      setValue('stock', String(hq.find(l => !l.size)?.quantity ?? 0));
+    }
+    // Reseed only when a different product's breakdown lands.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, product?.id, stockQuery.data]);
 
   useEffect(() => {
     if (productCodeType === 'auto') {
@@ -99,11 +141,15 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
 
   useEffect(() => {
     if (product) {
-      const hasSizeStocks = (product.sex === 'female' || product.sex === 'male')
-        && Array.isArray(product.sizeStocks)
-        && product.sizeStocks.length > 0;
-      const sex = hasSizeStocks ? (product.sex as 'female' | 'male') : '';
-      const sizeStocks = hasSizeStocks ? (product.sizeStocks || []) : [];
+      // Sized = size rows present (custom sizes have no sex). Legacy
+      // products may only carry a "Female 7, 8" size string; parse that
+      // into rows so their sizes are not silently dropped on edit.
+      const storedRows = cleanSizeStocks(product.sizeStocks);
+      const legacy = storedRows.length === 0 ? parseLegacySize(product.size || '') : null;
+      const sizeStocks = storedRows.length > 0 ? storedRows : (legacy?.sizeStocks ?? []);
+      const sex = storedRows.length > 0
+        ? (product.sex === 'female' || product.sex === 'male' ? product.sex : '')
+        : (legacy?.sex ?? '');
 
       reset({
         productCodeType: 'manual',
@@ -131,6 +177,7 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
       // generated EAN-13 (saved only if the user saves the edit).
       setBarcode(product.barcode || generateUniqueBarcode());
       setBarcodeError(null);
+      setSubmitError(null);
       setBarcodeNotice(product.barcode ? null : 'No barcode was stored for this product — one has been generated.');
     }
   }, [product, reset]);
@@ -145,6 +192,24 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
     setBarcode((current) => generateUniqueBarcode([current.trim()]));
     setBarcodeError(null);
     setBarcodeNotice('New barcode generated — it replaces the stored one when you save.');
+  };
+
+  const wasSized = !!product &&
+    ((product.sizeStocks?.length ?? 0) > 0 || parseLegacySize(product.size || '').sizeStocks.length > 0);
+
+  /** Effective size rule for a category id, incl. legacy sized products. */
+  const sizeRequirementFor = (categoryId: string) => {
+    const category = categories.find(c => c.id === categoryId);
+    const effective = effectiveSizeRequirement(categories, category);
+    if (effective.requiresSize) return effective;
+    if (wasSized && categoryId === (getProductCategoryId(product as Product) || '')) {
+      return {
+        requiresSize: true,
+        sizeProfile: (product?.sex ? 'ring' : 'custom') as 'ring' | 'custom',
+        inherited: false,
+      };
+    }
+    return effective;
   };
 
   const validateForm = (data: ProductFormData): boolean => {
@@ -162,7 +227,21 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
       setError('cost', { type: 'manual', message: 'Valid cost is required' });
       hasErrors = true;
     }
-    if (!data.stock || parseInt(data.stock) < 0) {
+    const requirement = sizeRequirementFor(data.category);
+    const sizeError = sizeSelectionError(requirement, data);
+    if (sizeError) {
+      setError('sizeStocks', { type: 'manual', message: sizeError });
+      hasErrors = true;
+    } else if (
+      requirement.requiresSize && !wasSized && headOfficeStock !== undefined &&
+      cleanSizeStocks(data.sizeStocks).reduce((sum, r) => sum + r.quantity, 0) !== headOfficeStock
+    ) {
+      setError('sizeStocks', {
+        type: 'manual',
+        message: `Size quantities must add up to the current head-office quantity (${headOfficeStock}) to convert this product to per-size stock.`,
+      });
+      hasErrors = true;
+    } else if (!requirement.requiresSize && (!data.stock || parseInt(data.stock) < 0)) {
       setError('stock', { type: 'manual', message: 'Valid stock is required' });
       hasErrors = true;
     }
@@ -187,6 +266,7 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
     const overheadCost = parseFloat(formData.overheadCost);
     const operatingCost = parseFloat(formData.operatingCost);
 
+    setSubmitError(null);
     setIsSubmitting(true);
     try {
       // Courtesy clash check (excluding this product) so a duplicate is
@@ -203,18 +283,22 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
         }
       }
 
-      const sizeStocks = (formData.sex === 'female' || formData.sex === 'male')
-        ? (formData.sizeStocks || []).map((entry) => ({ size: String(entry.size), quantity: Math.max(0, Math.floor(Number(entry.quantity) || 0)) }))
-        : undefined;
-      const computedStock = sizeStocks ? sizeStocks.reduce((sum, entry) => sum + entry.quantity, 0) : stock;
+      const requirement = sizeRequirementFor(formData.category);
+      const isSized = requirement.requiresSize;
+      // Sized: sizeStocks are the head-office target qty per size (server
+      // logs the delta), so no plain stock is sent. Non-sized (incl. moving
+      // a sized product here): explicitly clear sizes — the server rejects
+      // removing sizes from a sized product and we surface that below.
+      const sizeStocks = isSized ? cleanSizeStocks(formData.sizeStocks) : [];
+      const sex = isSized && requirement.sizeProfile === 'ring' ? formData.sex : '';
 
       await onUpdate(product.id, {
         // Reuse the code shown in the form rather than generating a second one.
         productCode: formData.productCode.trim() || generateProductCode(),
         name: formData.name,
         description: formData.description.trim(),
-        size: formData.size.trim(),
-        sex: (formData.sex === 'female' || formData.sex === 'male') ? formData.sex : '',
+        size: isSized ? deriveSizeLabel(sex, sizeStocks) : '',
+        sex,
         sizeStocks,
         colour: formData.colour.trim(),
         barcode: barcodeValue,
@@ -222,8 +306,8 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
         cost: canViewCost ? cost : undefined,
         overheadCost: canViewCost && !Number.isNaN(overheadCost) ? overheadCost : undefined,
         operatingCost: canViewCost && !Number.isNaN(operatingCost) ? operatingCost : undefined,
-        stock: computedStock,
-        categoryId: formData.category || undefined,
+        stock: isSized ? undefined : stock,
+        categoryId: formData.category || null,
         isActive: formData.status !== 'inactive',
         image: imagePreview || undefined,
       });
@@ -233,9 +317,11 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
       const { status, message } = apiError(error);
       if (status === 409 && /barcode/i.test(message ?? '')) {
         setBarcodeError(message ?? 'That barcode is already in use');
+      } else {
+        // e.g. category change that would remove sizes: keep the form open
+        // with the user's input and show the server's reason.
+        setSubmitError(message ?? 'Could not save this product. Please try again.');
       }
-      // Other failures are already toasted by the API interceptor; keep
-      // the form open with the user's input intact.
     } finally {
       setIsSubmitting(false);
     }
@@ -247,6 +333,7 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
     setBarcode('');
     setBarcodeError(null);
     setBarcodeNotice(null);
+    setSubmitError(null);
     onClose();
   };
 
@@ -266,20 +353,43 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
           </button>
           <button
             onClick={handleSubmit(onSubmit)}
-            disabled={isSubmitting}
+            disabled={isSubmitting || quantitiesLoading || quantitiesError}
             className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {isSubmitting ? 'Saving…' : 'Save Changes'}
+            {isSubmitting ? 'Saving…' : quantitiesLoading ? 'Loading quantities…' : 'Save Changes'}
           </button>
         </>
       }
     >
+      {product && quantitiesLoading && (
+        <div className="mb-4 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 py-2.5 text-[12px] text-muted">
+          Loading head-office quantities…
+        </div>
+      )}
+      {product && quantitiesError && (
+        <div className="mb-4 rounded-lg border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[var(--danger-soft)] px-3 py-2.5 text-[12px] text-[var(--danger)] flex items-center justify-between gap-3">
+          <span>Could not load head-office quantities, so saving is paused to avoid overwriting stock with company-wide totals.</span>
+          <button
+            type="button"
+            onClick={() => stockQuery.refetch()}
+            className="h-8 px-3 shrink-0 bg-[var(--surface-2)] border border-[var(--border-strong)] text-[var(--text)] rounded-lg text-[12px] font-semibold transition-all"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+      {product && submitError && (
+        <div className="mb-4 rounded-lg border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[var(--danger-soft)] px-3 py-2.5 text-[12px] text-[var(--danger)]">
+          {submitError}
+        </div>
+      )}
       {product && (
         <ProductForm
           key={product.id}
           control={control}
           errors={errors}
           setValue={setValue}
+          clearErrors={clearErrors}
           imagePreview={imagePreview}
           setImagePreview={setImagePreview}
           isEdit
@@ -289,6 +399,10 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
           onRegenerateBarcode={handleRegenerateBarcode}
           barcodeError={barcodeError}
           barcodeNotice={barcodeNotice}
+          wasSized={wasSized}
+          totalStock={product.totalStock ?? product.stock}
+          originalCategoryId={getProductCategoryId(product) || ''}
+          headOfficeStock={headOfficeStock}
         />
       )}
     </Modal>

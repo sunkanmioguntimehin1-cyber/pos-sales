@@ -24,6 +24,17 @@ function generateOrderNumber() {
 /** Money is stored with at most 2 decimals to avoid float noise in the schema. */
 const round2 = (value) => Math.round(value * 100) / 100;
 
+/** Normalises a payload size: '' = unsized; null = malformed type/value. */
+function normalizeSizeInput(value) {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const size = String(value).trim();
+  return size.length <= 50 ? size : null;
+}
+
+/** Display label, e.g. "Ring (Size 7)"; unsized lines stay plain. */
+const sizedLabel = (name, size) => (size ? `${name} (Size ${size})` : name);
+
 /**
  * Credits units back to the location they were taken from.
  *
@@ -44,6 +55,7 @@ async function restoreItemsToLocation(items, fallbackBranchId) {
       failures.push({
         productId: String(item.productId),
         branchId: null,
+        size: item.size || '',
         quantity: item.quantity,
         error: 'No location recorded for this line',
       });
@@ -53,7 +65,7 @@ async function restoreItemsToLocation(items, fallbackBranchId) {
     let lastError = null;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        await adjustLocationStock(item.productId, branchId, item.quantity);
+        await adjustLocationStock(item.productId, branchId, item.quantity, { size: item.size || '' });
         lastError = null;
         break;
       } catch (error) {
@@ -68,6 +80,7 @@ async function restoreItemsToLocation(items, fallbackBranchId) {
       failures.push({
         productId: String(item.productId),
         branchId: String(branchId),
+        size: item.size || '',
         quantity: item.quantity,
         error: lastError.message,
       });
@@ -192,8 +205,8 @@ function paymentLabel(payments, changeDue) {
 function checkoutFingerprint({ lines, payments, customerId, branchId, staffId, applyDiscount, taxEnabled }) {
   const canonical = JSON.stringify({
     items: [...lines]
-      .map((l) => [String(l.productId), l.quantity])
-      .sort((a, b) => a[0].localeCompare(b[0])),
+      .map((l) => [String(l.productId), l.size || '', l.quantity])
+      .sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1])),
     payments: payments.map((p) => [
       p.method, toKobo(p.amount), p.bankId || '', p.terminalId || '', p.reference || '',
     ]),
@@ -239,24 +252,26 @@ export async function createOrder(req, res) {
       return;
     }
 
-    // Lines: productId + positive-integer quantity only. Duplicate product
-    // lines are merged so stock, pricing and the stored order agree.
-    const quantityByProduct = new Map();
+    // Lines: productId + positive-integer quantity + optional size.
+    // Duplicate lines merge by product AND size (two sizes of one product
+    // are distinct stock rows) so stock, pricing and the stored order agree.
+    const quantityByProductSize = new Map();
     for (const item of items) {
       const quantity = parsePositiveInteger(item?.quantity);
-      if (!item?.productId || quantity === null) {
+      const size = normalizeSizeInput(item?.size);
+      if (!item?.productId || quantity === null || size === null) {
         res.status(400).json({
-          error: 'Each item needs a productId and a positive integer quantity',
+          error: 'Each item needs a productId, a positive integer quantity and, for sized products, a size',
         });
         return;
       }
       const id = String(item.productId);
-      quantityByProduct.set(id, (quantityByProduct.get(id) ?? 0) + quantity);
+      const key = `${id}|${size}`;
+      const existing = quantityByProductSize.get(key);
+      if (existing) existing.quantity += quantity;
+      else quantityByProductSize.set(key, { productId: id, size, quantity });
     }
-    const requestedLines = [...quantityByProduct.entries()].map(([productId, quantity]) => ({
-      productId,
-      quantity,
-    }));
+    const requestedLines = [...quantityByProductSize.values()];
 
     // Discount/tax intent. Explicit booleans are the contract; legacy
     // discount/discountRate fields are read as intent only (their amounts
@@ -377,7 +392,7 @@ export async function createOrder(req, res) {
     let subtotalKobo = 0;
     let taxableKobo = 0;
     for (const requested of requestedLines) {
-      const product = await Product.findById(requested.productId).select('name price taxable isActive').lean();
+      const product = await Product.findById(requested.productId).select('name price taxable isActive sizeStocks sex').lean();
       if (!product) {
         res.status(400).json({ error: `Product ${requested.productId} not found` });
         return;
@@ -386,10 +401,28 @@ export async function createOrder(req, res) {
         res.status(400).json({ error: `${product.name} is inactive and cannot be sold` });
         return;
       }
-      const available = await getLocationStock(product._id, sourceBranchId);
+      // Sized product (sizeStocks non-empty): a size from its list is
+      // required and stock lives on that size's row. Unsized product: a
+      // size is a client bug — reject rather than booking phantom stock.
+      const sizes = (product.sizeStocks || []).map((entry) => String(entry.size));
+      if (sizes.length > 0 && !sizes.includes(requested.size)) {
+        res.status(400).json({
+          error: requested.size
+            ? `${product.name} has no size "${requested.size}" — choose one of: ${sizes.join(', ')}`
+            : `${product.name} is sold by size — choose a size (${sizes.join(', ')})`,
+        });
+        return;
+      }
+      if (sizes.length === 0 && requested.size) {
+        res.status(400).json({
+          error: `${product.name} is not sold by size — remove the size "${requested.size}"`,
+        });
+        return;
+      }
+      const available = await getLocationStock(product._id, sourceBranchId, requested.size);
       if (available < requested.quantity) {
         res.status(400).json({
-          error: `Insufficient stock for ${product.name} at ${sourceBranch.name}: ${available} available, ${requested.quantity} requested`,
+          error: `Insufficient stock for ${sizedLabel(product.name, requested.size)} at ${sourceBranch.name}: ${available} available, ${requested.quantity} requested`,
         });
         return;
       }
@@ -400,6 +433,8 @@ export async function createOrder(req, res) {
       lines.push({
         productId: product._id,
         productName: product.name,
+        size: requested.size,
+        sex: product.sex || '',
         quantity: requested.quantity,
         unitPrice: fromKobo(unitPriceKobo),
         totalPrice: fromKobo(lineKobo),
@@ -532,7 +567,7 @@ export async function createOrder(req, res) {
     // (no Mongoose transaction: standalone in-memory Mongo has no replica
     // set; see previous behaviour, unchanged).
     for (const line of lines) {
-      await adjustLocationStock(line.productId, sourceBranchId, -line.quantity);
+      await adjustLocationStock(line.productId, sourceBranchId, -line.quantity, { size: line.size });
       deducted.push(line);
     }
 
@@ -599,6 +634,7 @@ export async function createOrder(req, res) {
         lines.map((line) => ({
           productId: line.productId,
           branchId: sourceBranchId,
+          size: line.size,
           type: 'sale',
           quantity: -line.quantity,
           source: 'order',
@@ -832,20 +868,21 @@ export async function updateOrderStatus(req, res) {
       const fallbackBranch = order.branchId?._id || order.branchId;
       const failures = await restoreItemsToLocation(order.items, fallbackBranch);
       const failedKeys = new Set(
-        failures.map((failure) => `${failure.productId}|${failure.branchId}`)
+        failures.map((failure) => `${failure.productId}|${failure.branchId}|${failure.size || ''}`)
       );
 
       // Log only what actually came back. A movement row for units that
       // never returned would make the ledger lie in the opposite direction.
       const restoredLines = order.items.filter((item) => {
         const branchId = item.locationId || fallbackBranch;
-        return branchId && !failedKeys.has(`${item.productId}|${branchId}`);
+        return branchId && !failedKeys.has(`${item.productId}|${branchId}|${item.size || ''}`);
       });
       try {
         await recordMovementsReliably(
           restoredLines.map((item) => ({
             productId: item.productId,
             branchId: item.locationId || fallbackBranch,
+            size: item.size || '',
             type: 'receive',
             quantity: item.quantity,
             source: 'order',

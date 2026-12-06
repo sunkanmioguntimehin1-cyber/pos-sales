@@ -22,6 +22,9 @@ const stockLogSchema = new Schema(
     // Denormalised so a historical entry still names what moved even if the
     // product is later renamed or deleted (same rationale as StockTransfer).
     productName: { type: String, required: true },
+    // Which size moved; '' for unsized products (and for entries written
+    // before per-size stock existed).
+    size: { type: String, trim: true, default: '' },
     type: {
       type: String,
       enum: ['sale', 'receive', 'damage', 'correction', 'transfer'],

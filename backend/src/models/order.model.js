@@ -4,6 +4,11 @@ import { applyIdVirtual } from './plugins/applyIdVirtual.js';
 const orderItemSchema = new Schema({
   productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
   productName: { type: String, required: true },
+  // Size sold; '' for unsized products. `sex` snapshots the product's
+  // ring sizing (female/male) at sale time so receipts stay truthful if
+  // the product is later re-categorised; '' for custom/unsized.
+  size: { type: String, trim: true, default: '' },
+  sex: { type: String, trim: true, enum: ['', 'female', 'male'], default: '' },
   quantity: { type: Number, required: true, min: 1 },
   unitPrice: { type: Number, required: true, min: 0 },
   totalPrice: { type: Number, required: true, min: 0 },

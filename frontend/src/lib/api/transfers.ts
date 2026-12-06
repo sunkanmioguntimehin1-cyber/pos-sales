@@ -16,6 +16,10 @@ export interface TransferItem {
   productId: string | PopulatedProductRef | null;
   productName: string;
   quantity: number;
+  /** Size moved for sized products; '' (or absent on old transfers) when unsized. */
+  size?: string;
+  /** Size range the size belongs to; ''/absent when unsized. */
+  sex?: '' | 'female' | 'male';
 }
 
 export interface PopulatedBranchRef {
@@ -48,7 +52,8 @@ export interface StockTransfer {
 export interface CreateTransferData {
   fromBranchId: string;
   toBranchId: string;
-  items: { productId: string; productName?: string; quantity: number }[];
+  /** `size` is the size being moved for sized products, '' for unsized ones. */
+  items: { productId: string; productName?: string; quantity: number; size: string }[];
   notes?: string;
   /**
    * Client-generated UUID, one per modal open. The server records it with

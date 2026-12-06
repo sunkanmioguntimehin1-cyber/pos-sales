@@ -6,6 +6,17 @@ export interface ReceiptLine {
   quantity: number;
   unitPrice: number;
   totalPrice: number;
+  /** Chosen size for sized products; ''/absent when unsized. */
+  size?: string;
+  /** Size range the size belongs to; ''/absent when unsized. */
+  sex?: '' | 'female' | 'male';
+}
+
+/** "Female · Size 42" for a sized line, '' for an unsized one. */
+export function receiptSizeLabel(line: Pick<ReceiptLine, 'size' | 'sex'>): string {
+  if (!line.size) return '';
+  const sex = line.sex ? `${line.sex[0].toUpperCase()}${line.sex.slice(1)} · ` : '';
+  return `${sex}Size ${line.size}`;
 }
 
 export interface ReceiptData {
@@ -64,7 +75,7 @@ export function printReceipt(data: ReceiptData): boolean {
     .map(
       (line) => `
         <div style="margin:6px 0">
-          <div style="font-weight:600">${escapeHtml(line.name)}</div>
+          <div style="font-weight:600">${escapeHtml(line.name)}${receiptSizeLabel(line) ? ` <span style="font-weight:400">(${escapeHtml(receiptSizeLabel(line))})</span>` : ''}</div>
           <div style="display:flex;justify-content:space-between;color:#333">
             <span>${line.quantity} x ${escapeHtml(formatMoney(line.unitPrice))}</span>
             <span>${escapeHtml(formatMoney(line.totalPrice))}</span>

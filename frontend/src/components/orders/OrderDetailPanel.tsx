@@ -16,6 +16,12 @@ const STATUS_BADGE_CLASS: Record<Order['status'], string> = {
 
 const currency = (value: number) => formatMoney(value);
 
+/** "Female · Size 42" for a sized order item, '' when unsized. */
+const itemSizeLabel = (item: { size?: string; sex?: string }): string =>
+  item.size
+    ? `${item.sex ? `${item.sex[0].toUpperCase()}${item.sex.slice(1)} · ` : ''}Size ${item.size}`
+    : '';
+
 function Field({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div>
@@ -64,6 +70,8 @@ export function OrderDetailPanel({ isOpen, onClose, order }: OrderDetailPanelPro
         quantity: item.quantity,
         unitPrice: item.unitPrice,
         totalPrice: item.totalPrice,
+        size: item.size ?? '',
+        sex: item.sex ?? '',
       })),
       subtotal: order.subtotal,
       tax: order.tax,
@@ -128,6 +136,7 @@ export function OrderDetailPanel({ isOpen, onClose, order }: OrderDetailPanelPro
               <thead>
                 <tr>
                   <th>Product</th>
+                  <th>Size</th>
                   <th className="text-right">Qty</th>
                   <th className="text-right">Unit price</th>
                   <th className="text-right">Amount</th>
@@ -135,8 +144,17 @@ export function OrderDetailPanel({ isOpen, onClose, order }: OrderDetailPanelPro
               </thead>
               <tbody>
                 {order.items.map((item, i) => (
-                  <tr key={`${item.productId}-${i}`}>
+                  <tr key={`${item.productId}-${item.size ?? ''}-${i}`}>
                     <td className="font-medium">{item.productName}</td>
+                    <td>
+                      {itemSizeLabel(item) ? (
+                        <span className="inline-flex rounded-md bg-[var(--primary-soft)] px-1.5 py-0.5 text-[10px] font-extrabold text-[var(--primary)]">
+                          {itemSizeLabel(item)}
+                        </span>
+                      ) : (
+                        <span className="text-subtle">—</span>
+                      )}
+                    </td>
                     <td className="text-right tabular-nums">{item.quantity}</td>
                     <td className="text-right tabular-nums">{currency(item.unitPrice)}</td>
                     <td className="text-right font-semibold tabular-nums">{currency(item.totalPrice)}</td>

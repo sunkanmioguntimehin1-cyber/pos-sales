@@ -19,8 +19,11 @@ function toObjectId(value) {
  * @param {Array<{
  *   productId: string, branchId: string, type: 'sale'|'receive'|'damage'|'correction'|'transfer',
  *   quantity: number, source: 'transfer'|'order'|'adjust'|'create', sourceId: string,
- *   fromBranchId?: string, toBranchId?: string, ref?: string, note?: string, staffId?: string
+ *   size?: string, fromBranchId?: string, toBranchId?: string, ref?: string, note?: string, staffId?: string
  * }>} entries
+ * `size` names which size moved (''/omitted = unsized). It is part of a
+ * movement's identity: one order selling size 7 and size 8 is two ledger
+ * rows, never one summed row that loses which shelf each unit left.
  */
 /**
  * Collapses entries that describe the same movement (same source document,
@@ -32,7 +35,10 @@ function toObjectId(value) {
 function aggregateEntries(entries) {
   const byKey = new Map();
   for (const entry of entries) {
-    const key = [entry.source, entry.sourceId, entry.productId, entry.branchId, entry.type].join('|');
+    const key = [
+      entry.source, entry.sourceId, entry.productId, entry.branchId, entry.type,
+      String(entry.size ?? '').trim(),
+    ].join('|');
     const existing = byKey.get(key);
     if (existing) {
       existing.quantity += entry.quantity;
@@ -70,6 +76,7 @@ export async function recordMovements(entries) {
     scoped.map((entry) => ({
       productId: toObjectId(entry.productId),
       productName: productNames.get(String(entry.productId)) || 'Unknown product',
+      size: String(entry.size ?? '').trim(),
       type: entry.type,
       quantity: Math.round(Number(entry.quantity) || 0),
       branchId: toObjectId(entry.branchId),
@@ -133,12 +140,22 @@ export async function recordMovementsReliably(entries) {
   }
 }
 
-function movementsFilter({ productId, branchId, type, startDate, endDate } = {}) {
+function movementsFilter({ productId, branchId, type, size, startDate, endDate } = {}) {
   const filter = {};
 
   if (productId) filter.productId = toObjectId(productId);
   if (branchId) filter.branchId = toObjectId(branchId);
   if (type && type !== 'all') filter.type = type;
+  // Optional size filter. '' means unsized movements — which includes
+  // entries written before the size field existed, hence the $or.
+  if (size !== undefined && size !== null) {
+    const wanted = String(size).trim();
+    if (wanted === '') {
+      filter.$or = [{ size: '' }, { size: { $exists: false } }, { size: null }];
+    } else {
+      filter.size = wanted;
+    }
+  }
 
   if (startDate || endDate) {
     filter.createdAt = {};
@@ -150,8 +167,8 @@ function movementsFilter({ productId, branchId, type, startDate, endDate } = {})
 }
 
 /** The Movement Log: newest first, limited like the other list endpoints. */
-export async function getMovements({ productId, branchId, type, startDate, endDate, limit } = {}) {
-  return StockLog.find(movementsFilter({ productId, branchId, type, startDate, endDate }))
+export async function getMovements({ productId, branchId, type, size, startDate, endDate, limit } = {}) {
+  return StockLog.find(movementsFilter({ productId, branchId, type, size, startDate, endDate }))
     .populate('branchId', 'name type')
     .populate('fromBranchId', 'name type')
     .populate('toBranchId', 'name type')
@@ -189,6 +206,7 @@ export async function backfillTransferLogs() {
     for (const item of transfer.items) {
       entries.push({
         productId: item.productId,
+        size: String(item.size ?? '').trim(),
         branchId: transfer.fromBranchId,
         type: 'transfer',
         quantity: -item.quantity,
@@ -202,6 +220,7 @@ export async function backfillTransferLogs() {
       });
       entries.push({
         productId: item.productId,
+        size: String(item.size ?? '').trim(),
         branchId: transfer.toBranchId,
         type: 'transfer',
         quantity: item.quantity,

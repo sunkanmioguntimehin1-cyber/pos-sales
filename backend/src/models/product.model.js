@@ -18,8 +18,12 @@ const productSchema = new Schema(
     size: { type: String, trim: true },
     // Captured at product creation: 'female' | 'male' | '' (custom/unspecified).
     sex: { type: String, trim: true, enum: ['', 'female', 'male'], default: '' },
-    // Optional per-size quantity breakdown. When present, total stock is the sum.
-    sizeStocks: { type: [sizeStockSchema], default: undefined },
+    // Per-size quantity breakdown: a CACHE of the per-branch Stock rows
+    // (the source of truth), reconciled on every stock write by
+    // stock.service.js. Non-empty means this is a sized product — its
+    // stock lives in sized Stock rows, one per branch+size, and these
+    // quantities are the company-wide sum per size. Empty = unsized.
+    sizeStocks: { type: [sizeStockSchema], default: [] },
     colour: { type: String, trim: true },
     price: { type: Number, required: true, min: 0 },
     costPrice: { type: Number, min: 0 },
@@ -73,6 +77,15 @@ productSchema.virtual('totalStock').get(function getTotalStock() {
  */
 productSchema.virtual('minQuantity').get(function getMinQuantity() {
   return this.$locals.minQuantity ?? this.lowStockThreshold ?? 0;
+});
+
+/**
+ * A product is sized exactly when it carries a per-size breakdown. This
+ * is the single definition every stock path keys off; the virtual keeps
+ * callers from re-deriving it (and disagreeing) inline.
+ */
+productSchema.virtual('isSized').get(function getIsSized() {
+  return Array.isArray(this.sizeStocks) && this.sizeStocks.length > 0;
 });
 
 applyIdVirtual(productSchema);

@@ -2,7 +2,7 @@
 import { IconStore, IconPackage } from '@/components/ui/Icons';
 import { SectionBar } from '@/components/shared/SectionBar';
 import { SidePanel } from '@/components/ui/SidePanel';
-import { Product } from './types';
+import { Product, isSizedProduct, sexLabel, totalSizeStock } from './types';
 import { getProductCategoryName, useProductStock } from '@/lib/hooks';
 
 interface ProductInfoPanelProps {
@@ -47,7 +47,7 @@ export function ProductInfoPanel({ isOpen, onClose, product, onAddToCart }: Prod
             onClick={() => { onAddToCart(product); onClose(); }}
             className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
           >
-            Add to Cart
+            {isSizedProduct(product) ? 'Choose Size' : 'Add to Cart'}
           </button>
         </>
       }
@@ -91,7 +91,9 @@ export function ProductInfoPanel({ isOpen, onClose, product, onAddToCart }: Prod
                 </div>
                 <div>
                   <div className="text-[10px] text-subtle uppercase">At This Location</div>
-                  <div className="text-[12px] text-[var(--text)] font-semibold">{product.stock}</div>
+                  <div className="text-[12px] text-[var(--text)] font-semibold">
+                    {isSizedProduct(product) ? totalSizeStock(product) : product.stock}
+                  </div>
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -117,6 +119,31 @@ export function ProductInfoPanel({ isOpen, onClose, product, onAddToCart }: Prod
             </div>
           </div>
         </div>
+
+        {isSizedProduct(product) && (
+          <div>
+            <div className="text-[10px] font-bold uppercase tracking-widest text-subtle mb-3">
+              {sexLabel(product.sex) ? `${sexLabel(product.sex)} sizes` : 'Sizes'} at this location
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(product.sizeStocks ?? []).map((entry) => (
+                <span
+                  key={entry.size}
+                  className={`rounded-lg border px-2.5 py-1.5 text-[12px] font-semibold tabular-nums ${
+                    entry.quantity <= 0
+                      ? 'border-[var(--border)] text-subtle line-through'
+                      : 'border-[var(--border-strong)] bg-[var(--surface-2)] text-[var(--text)]'
+                  }`}
+                >
+                  {entry.size}
+                  <span className="ml-1.5 text-[10.5px] font-bold text-subtle">
+                    {entry.quantity <= 0 ? 'out' : `${entry.quantity} left`}
+                  </span>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div>
           <div className="text-[10px] font-bold uppercase tracking-widest text-subtle mb-3 flex items-center gap-2">

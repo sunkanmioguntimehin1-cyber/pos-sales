@@ -7,6 +7,10 @@ export interface OrderItem {
   quantity: number;
   unitPrice: number;
   totalPrice: number;
+  /** Chosen size for sized products; '' (or absent on old orders) when unsized. */
+  size?: string;
+  /** Size range the size belongs to; ''/absent when unsized. */
+  sex?: '' | 'female' | 'male';
 }
 
 /** Shape the backend returns after `.populate('customerId', 'name email')`. */
@@ -81,7 +85,8 @@ export interface Order {
  * payment lines against its own total — client money figures are not sent.
  */
 export interface CreateOrderData {
-  items: { productId: string; quantity: number }[];
+  /** `size` is the chosen size for sized products, '' for unsized ones. */
+  items: { productId: string; quantity: number; size: string }[];
   /** One line per payment method; split sales send every line. */
   payments: {
     method: 'cash' | 'transfer' | 'pos';

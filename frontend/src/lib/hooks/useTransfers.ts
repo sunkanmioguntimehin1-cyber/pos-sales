@@ -4,7 +4,7 @@ import { transfersApi, CreateTransferData, TransferStatus } from '@/lib/api/tran
 import { toBranchQueryId } from '@/lib/utils/branchQuery';
 import { MOVEMENTS_KEY } from './useStockMovements';
 
-export type { StockTransfer, CreateTransferData, TransferStatus } from '@/lib/api/transfers';
+export type { StockTransfer, TransferItem, CreateTransferData, TransferStatus } from '@/lib/api/transfers';
 export {
   getTransferFromName, getTransferToName, getTransferStaffName, getTransferCounterparty,
   getTransferRef,

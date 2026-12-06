@@ -247,23 +247,38 @@ restore before you need one; an untested backup is a hope, not a backup.
 
 | Method | Path                     | Description |
 | ------ | ------------------------ | ----------- |
-| GET    | `/categories`            | `products:view`. |
-| POST   | `/categories`            | `products:manage`. `name` required. |
-| PUT    | `/categories/:categoryId`| `products:manage`. Allowlisted fields (`name`, `description`, `color`), validated. |
-| DELETE | `/categories/:categoryId`| `products:manage`. |
-| GET    | `/`                      | `products:view`. Filters: `category` (**an id**), `search`, `isActive`, `branchId` (re-scopes `stock` to that location), `page`, `limit`. The base64 `image` is **never** in the list (detail keeps it); `costPrice`/`overheadCost`/`operatingCost` only with `products:cost`. |
-| POST   | `/`                      | `products:manage`. `name`, `price` required; opening `stock` is booked into the head office and logged. Setting cost fields needs `products:cost`. |
-| GET    | `/export/inventory`      | `stock:manage`. XLSX export for `?branchId=` (bulk extraction, so not `stock:view`). |
-| GET    | `/movements`             | `stock:view`. The movement log: every recorded stock change, newest first. |
-| GET    | `/:productId`            | `products:view`. Single product incl. `image`, `categoryId` populated; cost fields only with `products:cost`. |
-| PUT    | `/:productId`            | `products:manage`. Partial update (allowlisted, validated). A `stock` value sets the head-office quantity and is movement-logged. |
-| DELETE | `/:productId`            | `products:manage`. Hard delete; remaining units are movement-logged per location first. |
-| GET    | `/:productId/stock`      | `stock:view`. Per-location stock breakdown. |
-| POST   | `/:productId/stock`      | `stock:manage`. `{ adjustment, type: 'set' \| 'adjust', branchId? }` — `set` treats `adjustment` as the absolute new count, `adjust` adds it (negative to remove). Integer quantities only; a named branch must exist. |
-| PUT    | `/:productId/stock/:branchId` | `stock:manage`. Set that location's minimum/target level. |
+| GET    | `/categories`            | `products:view`. Parent-then-children order; each carries `parentId`, `requiresSize`, `sizeProfile`. |
+| POST   | `/categories`            | `products:manage`. `name` required; optional `parentId` (top-level category only — two levels max), `requiresSize`, `sizeProfile` (`none` \| `ring` \| `custom`). |
+| PUT    | `/categories/:categoryId`| `products:manage`. Allowlisted fields (`name`, `description`, `color`, `parentId`, `requiresSize`, `sizeProfile`), validated. Changing the effective size requirement while products use the category is a 409. |
+| DELETE | `/categories/:categoryId`| `products:manage`. 409 while it has subcategories or products. |
+| GET    | `/`                      | `products:view`. Filters: `category` (**an id**; a parent includes its subcategories' products), `search`, `isActive`, `branchId` (re-scopes `stock`/`sizeStocks` to that location, `totalStock` stays company-wide), `page`, `limit`. The base64 `image` is **never** in the list (detail keeps it); `costPrice`/`overheadCost`/`operatingCost` only with `products:cost`. |
+| POST   | `/`                      | `products:manage`. `name`, `price` required; opening `stock` is booked into the head office and logged. In a size category, `sizeStocks` (opening HQ quantity per size) is required instead. Setting cost fields needs `products:cost`. |
+| GET    | `/export/inventory`      | `stock:manage`. XLSX export for `?branchId=` (or `all`): Product Name \| Product Code \| Size \| Qty, one row per product+size per store. |
+| GET    | `/movements`             | `stock:view`. The movement log: every recorded stock change (incl. `size`), newest first; optional `size` filter. |
+| GET    | `/:productId`            | `products:view`. Single product incl. `image`, `categoryId` populated; optional `branchId` re-scopes stock like the list; cost fields only with `products:cost`. |
+| PUT    | `/:productId`            | `products:manage`. Partial update (allowlisted, validated). A `stock` value sets the head-office quantity (unsized) and is movement-logged; for sized products `sizeStocks` sets head-office target quantities per size. |
+| DELETE | `/:productId`            | `products:manage`. Hard delete; remaining units are movement-logged per location+size first. |
+| GET    | `/:productId/stock`      | `stock:view`. Per-location, per-size stock breakdown. |
+| POST   | `/:productId/stock`      | `stock:manage`. `{ adjustment, type: 'set' \| 'adjust', branchId?, size?, reason?, note? }` — `set` treats `adjustment` as the absolute new count, `adjust` adds it (negative to remove). `size` is required (and must be a known size) for sized products, rejected for unsized. Integer quantities only; a named branch must exist. |
+| PUT    | `/:productId/stock/:branchId` | `stock:manage`. Set that location's (and size row's, via `size`) minimum/target level. |
 
 `/categories`, `/export/inventory` and `/movements` are registered before
 `/:productId` so they are not shadowed by the dynamic route.
+
+**Size-aware stock.** A category with `requiresSize` (inherited by its
+subcategories unless they declare their own) makes its products sized:
+stock lives in per-branch, per-size rows (`Stock.size`, `''` = unsized),
+which are the source of truth — `Product.stock` and the company-wide
+`Product.sizeStocks` cache are reconciled from the rows on every write.
+`sizeProfile: 'ring'` requires `sex` (`female` sizes 5–10, `male` 7–15,
+integers); `'custom'` takes free-form size labels with `sex: ''`.
+Order/transfer items and stock adjustments carry `size`; movement-log
+entries record it. Conversions are guarded: unsized→sized only when all
+units sit unsized at head office and the size split sums to them,
+sized→unsized (or removing a size) only at zero sized stock. On boot,
+legacy sized products holding an unsized HQ row are migrated to per-size
+rows when the quantities match exactly, and logged loudly (untouched)
+when they do not.
 
 ### Orders — `/api/orders`
 

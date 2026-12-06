@@ -1,7 +1,8 @@
 'use client';
+import { useMemo, useState } from 'react';
 import { IconArrowDown, IconArrowUp, IconHistory } from '@/components/ui/Icons';
 import { SectionBar } from '@/components/shared/SectionBar';
-import { InventoryItem, StockLog } from './types';
+import { InventoryItem, StockLog, isSizedItem, sexLabel, sizeLabel } from './types';
 
 interface StockHistoryPanelProps {
   product: InventoryItem;
@@ -45,6 +46,17 @@ export function StockHistoryPanel({ product, logs }: StockHistoryPanelProps) {
   // Matched by product id: two products can share a name (and historically
   // a SKU), and name-matching mixed their histories together.
   const productLogs = logs.filter((log) => log.productId === product.id);
+  // Sized products: let the history be narrowed to one size.
+  const [sizeFilter, setSizeFilter] = useState('all');
+  const logSizes = useMemo(
+    () =>
+      Array.from(
+        new Set(productLogs.map((log) => log.size).filter((size): size is string => !!size)),
+      ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+    [productLogs],
+  );
+  const visibleLogs =
+    sizeFilter === 'all' ? productLogs : productLogs.filter((log) => log.size === sizeFilter);
 
   return (
     <div className="flex flex-col gap-5">
@@ -64,20 +76,66 @@ export function StockHistoryPanel({ product, logs }: StockHistoryPanelProps) {
             <div className="text-lg font-extrabold text-[var(--success)]">{product.available}</div>
           </div>
         </div>
+        {isSizedItem(product) && (
+          <div className="mt-3">
+            <div className="text-[10px] text-subtle mb-1.5">
+              {sexLabel(product.sex) ? `${sexLabel(product.sex)} sizes` : 'Sizes'} on hand
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(product.sizeStocks ?? []).map((entry) => (
+                <span
+                  key={entry.size}
+                  title={`${sizeLabel(product.sex, entry.size)}: ${entry.quantity} on hand`}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold tabular-nums ${
+                    entry.quantity <= 0
+                      ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+                      : product.reorder > 0 && entry.quantity <= product.reorder
+                        ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
+                        : 'bg-[var(--card)] text-[var(--text)] border border-[var(--border)]'
+                  }`}
+                >
+                  {entry.size}
+                  <span className="font-extrabold">{entry.quantity}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <div>
-        <div className="text-[10px] font-bold uppercase tracking-widest text-subtle mb-3 flex items-center gap-2">
-          <IconHistory size={12} />
-          Movement History
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="text-[10px] font-bold uppercase tracking-widest text-subtle flex items-center gap-2">
+            <IconHistory size={12} />
+            Movement History
+          </div>
+          {logSizes.length > 0 && (
+            <select
+              value={sizeFilter}
+              onChange={(e) => setSizeFilter(e.target.value)}
+              aria-label="Filter movement history by size"
+              className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-2 text-[12px] font-semibold text-[var(--text)] outline-none focus:border-[var(--primary)]"
+            >
+              <option value="all">All sizes</option>
+              {logSizes.map((size) => (
+                <option key={size} value={size}>
+                  Size {size}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         {productLogs.length === 0 ? (
           <div className="text-center py-8 text-subtle text-[13px]">
             No movement history found for this product
           </div>
+        ) : visibleLogs.length === 0 ? (
+          <div className="text-center py-8 text-subtle text-[13px]">
+            No movements recorded for size {sizeFilter}
+          </div>
         ) : (
           <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl overflow-hidden">
-            {productLogs.map((log, index) => (
+            {visibleLogs.map((log) => (
               <div
                 key={log.id}
                 className="flex items-center gap-3 px-4 py-3 border-b border-[var(--border)] last:border-0"
@@ -86,7 +144,14 @@ export function StockHistoryPanel({ product, logs }: StockHistoryPanelProps) {
                   {logIcon(log.type)}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <div className="text-[13px] font-semibold text-[var(--text)]">{typeLabel(log.type)}</div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-semibold text-[var(--text)]">
+                    {typeLabel(log.type)}
+                    {log.size && (
+                      <span className="rounded-md bg-[var(--primary-soft)] px-1.5 py-px text-[9.5px] font-extrabold text-[var(--primary)]">
+                        {sizeLabel(log.sex, log.size)}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[11px] text-subtle mt-px">
                     {log.fromBranch && log.toBranch ? `${log.fromBranch} → ${log.toBranch} · ` : ''}{log.ref} · {log.user}
                   </div>
@@ -115,6 +180,15 @@ export function StockHistoryPanel({ product, logs }: StockHistoryPanelProps) {
             <div className="text-subtle">Category</div>
             <div className="text-[var(--text)]">{product.category}</div>
           </div>
+          {isSizedItem(product) && (
+            <div>
+              <div className="text-subtle">Sizes</div>
+              <div className="text-[var(--text)]">
+                {sexLabel(product.sex) ? `${sexLabel(product.sex)} ` : ''}
+                {(product.sizeStocks ?? []).map((entry) => entry.size).join(', ')}
+              </div>
+            </div>
+          )}
           <div>
             <div className="text-subtle">Reorder Point</div>
             <div className="text-[var(--text)]">{product.reorder}</div>

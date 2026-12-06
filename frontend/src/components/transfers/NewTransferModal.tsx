@@ -24,6 +24,29 @@ interface DraftLine {
   sku?: string;
   isActive: boolean;
   quantity: string;
+  /** Size being moved for sized products; '' for unsized ones. Lines are
+   * keyed by product + size, so one product can move in several sizes. */
+  size: string;
+  sex?: Product['sex'];
+  /** Per-size source quantities snapshotted when the line was added, so
+   * availability still reads correctly if a refetch drops the product. */
+  sizeStocks?: { size: string; quantity: number }[];
+}
+
+/** Identity of a draft line: one product in one size. */
+function lineKey(line: Pick<DraftLine, 'productId' | 'size'>): string {
+  return `${line.productId}::${line.size}`;
+}
+
+function isSized(product: Pick<Product, 'sizeStocks'>): boolean {
+  return Array.isArray(product.sizeStocks) && product.sizeStocks.length > 0;
+}
+
+/** "Female · Size 42" for a sized line, '' when unsized. */
+function sizeLabel(sex: Product['sex'], size: string): string {
+  if (!size) return '';
+  const label = sex ? `${sex[0].toUpperCase()}${sex.slice(1)} · ` : '';
+  return `${label}Size ${size}`;
 }
 
 const field =
@@ -145,11 +168,36 @@ export function NewTransferModal({ branches, defaultFromBranchId, onClose }: New
     () => new Map(sourceProducts.map((p) => [p.id, p.stock ?? 0])),
     [sourceProducts]
   );
+  const productAtSource = useMemo(
+    () => new Map(sourceProducts.map((p) => [p.id, p])),
+    [sourceProducts]
+  );
+
+  /**
+   * Units a line may move: the chosen size's quantity at the source for
+   * sized products (products are fetched scoped to the source, so
+   * `sizeStocks` are that shelf's per-size counts), the product total
+   * otherwise. Falls back to the line's snapshot if the product has
+   * since dropped out of the source list.
+   */
+  const availableFor = (line: DraftLine): number => {
+    const product = productAtSource.get(line.productId);
+    if (line.size) {
+      const stocks = product?.sizeStocks ?? line.sizeStocks ?? [];
+      return stocks.find((entry) => entry.size === line.size)?.quantity ?? 0;
+    }
+    return product?.stock ?? stockAtSource.get(line.productId) ?? 0;
+  };
 
   const pickerProducts = useMemo(() => {
     const term = productSearch.trim().toLowerCase();
     return sourceProducts
-      .filter((p) => (p.stock ?? 0) > 0)
+      .filter(
+        (p) =>
+          (isSized(p)
+            ? (p.sizeStocks ?? []).reduce((sum, entry) => sum + entry.quantity, 0)
+            : p.stock ?? 0) > 0,
+      )
       .filter(
         (p) =>
           !term ||
@@ -167,11 +215,14 @@ export function NewTransferModal({ branches, defaultFromBranchId, onClose }: New
   }, [sourceProducts, productSearch]);
 
   const lineError = (line: DraftLine): string | null => {
+    if (line.sizeStocks?.length && !line.size) return 'Choose which size to move.';
     const quantity = parseQuantity(line.quantity);
     if (quantity === null) return 'Enter a whole-number quantity of at least 1.';
-    const available = stockAtSource.get(line.productId) ?? 0;
+    const available = availableFor(line);
     if (quantity > available) {
-      return `Only ${available} available at ${fromBranch?.name ?? 'the source'} — reduce the quantity.`;
+      return `Only ${available}${
+        line.size ? ` of size ${line.size}` : ''
+      } available at ${fromBranch?.name ?? 'the source'} — reduce the quantity.`;
     }
     return null;
   };
@@ -198,7 +249,8 @@ export function NewTransferModal({ branches, defaultFromBranchId, onClose }: New
     }
     const parts = lines.map((line) => {
       const quantity = parseQuantity(line.quantity);
-      return `${quantity ?? '?'} × ${line.productName}`;
+      const label = sizeLabel(line.sex, line.size);
+      return `${quantity ?? '?'} × ${line.productName}${label ? ` (${label})` : ''}`;
     });
     const listed =
       parts.length <= 3
@@ -219,16 +271,53 @@ export function NewTransferModal({ branches, defaultFromBranchId, onClose }: New
     clearError();
   };
 
-  /** Adds a product, or bumps its line by one — never a duplicate line. */
+  /**
+   * Adds a product, or bumps its line by one — never a duplicate
+   * product+size line. A sized product starts on the first size with
+   * stock at the source that is not already a line (the size dropdown on
+   * the line can change it); tapping again adds the next size, and once
+   * every stocked size is a line it bumps the first of them.
+   */
   const addProduct = (product: Product) => {
     clearError();
     setLines((prev) => {
-      const existing = prev.find((line) => line.productId === product.id);
-      if (existing) {
-        const available = product.stock ?? 0;
+      if (!isSized(product)) {
+        const existing = prev.find((line) => line.productId === product.id && !line.size);
+        if (existing) {
+          const next = Math.min(
+            (parseQuantity(existing.quantity) ?? 0) + 1,
+            product.stock ?? 0,
+          );
+          return prev.map((line) =>
+            lineKey(line) === lineKey(existing) ? { ...line, quantity: String(next) } : line,
+          );
+        }
+        return [
+          ...prev,
+          {
+            productId: product.id,
+            productName: product.name,
+            sku: product.sku,
+            isActive: product.isActive,
+            quantity: '1',
+            size: '',
+          },
+        ];
+      }
+
+      const stocked = (product.sizeStocks ?? []).filter((entry) => entry.quantity > 0);
+      const nextSize = stocked.find(
+        (entry) =>
+          !prev.some((line) => line.productId === product.id && line.size === entry.size),
+      );
+      if (!nextSize) {
+        const existing = prev.find((line) => line.productId === product.id);
+        if (!existing) return prev;
+        const available =
+          stocked.find((entry) => entry.size === existing.size)?.quantity ?? 0;
         const next = Math.min((parseQuantity(existing.quantity) ?? 0) + 1, available);
         return prev.map((line) =>
-          line.productId === product.id ? { ...line, quantity: String(next) } : line
+          lineKey(line) === lineKey(existing) ? { ...line, quantity: String(next) } : line,
         );
       }
       return [
@@ -239,6 +328,9 @@ export function NewTransferModal({ branches, defaultFromBranchId, onClose }: New
           sku: product.sku,
           isActive: product.isActive,
           quantity: '1',
+          size: nextSize.size,
+          sex: product.sex,
+          sizeStocks: product.sizeStocks,
         },
       ];
     });
@@ -246,25 +338,54 @@ export function NewTransferModal({ branches, defaultFromBranchId, onClose }: New
     searchInputRef.current?.focus();
   };
 
-  const setLineQuantity = (productId: string, quantity: string) => {
+  const setLineQuantity = (key: string, quantity: string) => {
     clearError();
     setLines((prev) =>
-      prev.map((line) => (line.productId === productId ? { ...line, quantity } : line))
+      prev.map((line) => (lineKey(line) === key ? { ...line, quantity } : line)),
     );
   };
 
   const stepLineQuantity = (line: DraftLine, delta: number) => {
-    const available = stockAtSource.get(line.productId) ?? 0;
+    const available = availableFor(line);
     const next = Math.min(
       Math.max((parseQuantity(line.quantity) ?? 0) + delta, 1),
       Math.max(available, 1)
     );
-    setLineQuantity(line.productId, String(next));
+    setLineQuantity(lineKey(line), String(next));
   };
 
-  const removeLine = (productId: string) => {
+  /**
+   * Changing a line's size onto a size that already has a line merges
+   * the two quantities into that line (the merged total is then checked
+   * against that size's availability like any other line).
+   */
+  const setLineSize = (line: DraftLine, size: string) => {
     clearError();
-    setLines((prev) => prev.filter((line) => line.productId !== productId));
+    setLines((prev) => {
+      const duplicate = prev.find(
+        (entry) =>
+          entry.productId === line.productId && entry.size === size && lineKey(entry) !== lineKey(line),
+      );
+      if (!duplicate) {
+        return prev.map((entry) =>
+          lineKey(entry) === lineKey(line) ? { ...entry, size } : entry,
+        );
+      }
+      const merged =
+        (parseQuantity(duplicate.quantity) ?? 0) + (parseQuantity(line.quantity) ?? 0);
+      return prev
+        .filter((entry) => lineKey(entry) !== lineKey(line))
+        .map((entry) =>
+          lineKey(entry) === lineKey(duplicate)
+            ? { ...entry, quantity: String(Math.max(merged, 1)) }
+            : entry,
+        );
+    });
+  };
+
+  const removeLine = (key: string) => {
+    clearError();
+    setLines((prev) => prev.filter((line) => lineKey(line) !== key));
   };
 
   const handleClose = () => {
@@ -285,6 +406,7 @@ export function NewTransferModal({ branches, defaultFromBranchId, onClose }: New
           productId: line.productId,
           productName: line.productName,
           quantity: parseQuantity(line.quantity) as number,
+          size: line.size,
         })),
         notes: notes.trim() || undefined,
         idempotencyKey: idempotencyKeyRef.current,
@@ -470,7 +592,18 @@ export function NewTransferModal({ branches, defaultFromBranchId, onClose }: New
                     </div>
                   ) : (
                     pickerProducts.slice(0, 50).map((product) => {
-                      const added = lines.find((line) => line.productId === product.id);
+                      const addedLines = lines.filter((line) => line.productId === product.id);
+                      const addedQty = addedLines.reduce(
+                        (sum, line) => sum + (parseQuantity(line.quantity) ?? 0),
+                        0,
+                      );
+                      const sized = isSized(product);
+                      const totalAvailable = sized
+                        ? (product.sizeStocks ?? []).reduce(
+                            (sum, entry) => sum + entry.quantity,
+                            0,
+                          )
+                        : product.stock ?? 0;
                       return (
                         <button
                           key={product.id}
@@ -489,19 +622,27 @@ export function NewTransferModal({ branches, defaultFromBranchId, onClose }: New
                             <span className="block text-[11px] text-subtle truncate">
                               {[product.sku, product.barcode].filter(Boolean).join(' · ') ||
                                 'No SKU/barcode'}
-                              {added ? ' · tap to add one more' : ''}
+                              {sized
+                                ? ` · ${product.sex ? `${product.sex[0].toUpperCase()}${product.sex.slice(1)} ` : ''}sizes ${(product.sizeStocks ?? []).map((entry) => entry.size).join(', ')}`
+                                : ''}
+                              {addedLines.length > 0
+                                ? sized
+                                  ? ' · tap to add another size'
+                                  : ' · tap to add one more'
+                                : ''}
                             </span>
                           </span>
-                          {added ? (
+                          {addedLines.length > 0 ? (
                             <span
                               className="flex items-center gap-1 flex-shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
                               style={{ background: 'var(--primary)' }}
                             >
-                              <IconCheck size={11} /> ×{parseQuantity(added.quantity) ?? 0}
+                              <IconCheck size={11} /> ×{addedQty}
+                              {sized ? ` · ${addedLines.length} size${addedLines.length === 1 ? '' : 's'}` : ''}
                             </span>
                           ) : (
                             <span className="flex-shrink-0 rounded-full bg-[var(--surface-2)] border border-[var(--border)] px-2 py-0.5 text-[11px] font-semibold text-muted">
-                              {product.stock} available
+                              {totalAvailable} available{sized ? ` · ${(product.sizeStocks ?? []).length} sizes` : ''}
                             </span>
                           )}
                         </button>
@@ -528,12 +669,18 @@ export function NewTransferModal({ branches, defaultFromBranchId, onClose }: New
               </div>
             ) : (
               lines.map((line) => {
-                const available = stockAtSource.get(line.productId) ?? 0;
+                const available = availableFor(line);
                 const quantity = parseQuantity(line.quantity);
                 const error = lineError(line);
+                const sizedLine = !!line.sizeStocks?.length;
+                const sizeOptions =
+                  productAtSource.get(line.productId)?.sizeStocks ?? line.sizeStocks ?? [];
+                const lineName = line.size
+                  ? `${line.productName} (${sizeLabel(line.sex, line.size)})`
+                  : line.productName;
                 return (
                   <div
-                    key={line.productId}
+                    key={lineKey(line)}
                     className="rounded-xl border border-[var(--border)] px-3 py-2.5"
                     style={{ backgroundColor: 'var(--surface)' }}
                   >
@@ -547,17 +694,48 @@ export function NewTransferModal({ branches, defaultFromBranchId, onClose }: New
                         </div>
                         <div className="text-[11px] text-subtle">
                           {line.sku ? `${line.sku} · ` : ''}
-                          {available} available at {fromBranch?.name ?? 'source'}
+                          {available}
+                          {line.size ? ` of size ${line.size}` : ''} available at{' '}
+                          {fromBranch?.name ?? 'source'}
                           {quantity !== null && !error
                             ? ` · leaves ${available - quantity} behind`
                             : ''}
                         </div>
+                        {sizedLine && (
+                          <div className="mt-1.5 flex items-center gap-2">
+                            <label
+                              htmlFor={`transfer-size-${lineKey(line)}`}
+                              className="text-[11px] font-semibold text-muted"
+                            >
+                              Size{line.sex ? ` (${line.sex[0].toUpperCase()}${line.sex.slice(1)})` : ''}
+                            </label>
+                            <select
+                              id={`transfer-size-${lineKey(line)}`}
+                              className={`${field} h-8 w-auto px-2 text-[12px]`}
+                              value={line.size}
+                              disabled={formLocked}
+                              onChange={(e) => setLineSize(line, e.target.value)}
+                              aria-label={`Size of ${line.productName} to move`}
+                            >
+                              <option value="">Select size…</option>
+                              {sizeOptions.map((entry) => (
+                                <option
+                                  key={entry.size}
+                                  value={entry.size}
+                                  disabled={entry.quantity <= 0 && entry.size !== line.size}
+                                >
+                                  Size {entry.size} — {entry.quantity} available
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          aria-label={`Decrease quantity of ${line.productName}`}
+                          aria-label={`Decrease quantity of ${lineName}`}
                           disabled={formLocked || (quantity ?? 0) <= 1}
                           onClick={() => stepLineQuantity(line, -1)}
                           className="icon-btn icon-btn-sm disabled:opacity-40"
@@ -570,16 +748,16 @@ export function NewTransferModal({ branches, defaultFromBranchId, onClose }: New
                           min={1}
                           max={available}
                           step={1}
-                          aria-label={`Quantity of ${line.productName} to move`}
+                          aria-label={`Quantity of ${lineName} to move`}
                           aria-invalid={!!error}
                           disabled={formLocked}
                           className={`${field} w-[72px] px-2 text-center [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${error ? 'border-[var(--danger)]' : ''}`}
                           value={line.quantity}
-                          onChange={(e) => setLineQuantity(line.productId, e.target.value)}
+                          onChange={(e) => setLineQuantity(lineKey(line), e.target.value)}
                         />
                         <button
                           type="button"
-                          aria-label={`Increase quantity of ${line.productName}`}
+                          aria-label={`Increase quantity of ${lineName}`}
                           disabled={formLocked || (quantity ?? 0) >= available}
                           onClick={() => stepLineQuantity(line, 1)}
                           className="icon-btn icon-btn-sm disabled:opacity-40"
@@ -590,9 +768,9 @@ export function NewTransferModal({ branches, defaultFromBranchId, onClose }: New
 
                       <button
                         type="button"
-                        aria-label={`Remove ${line.productName} from transfer`}
+                        aria-label={`Remove ${lineName} from transfer`}
                         disabled={formLocked}
-                        onClick={() => removeLine(line.productId)}
+                        onClick={() => removeLine(lineKey(line))}
                         className="icon-btn icon-btn-sm flex-shrink-0 disabled:opacity-40"
                       >
                         <IconTrash size={13} />

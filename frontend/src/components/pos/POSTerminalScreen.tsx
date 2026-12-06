@@ -12,6 +12,7 @@ import { ProductGrid } from './ProductGrid';
 import { CartPanel } from './CartPanel';
 import { CheckoutView } from './checkout/CheckoutView';
 import { SaleSuccess } from './SaleSuccess';
+import { SizePickerModal } from './SizePickerModal';
 import {
   Product,
   CartItem,
@@ -20,6 +21,11 @@ import {
   PayView,
   PosStage,
   CompletedSale,
+  cartLineKey,
+  isSizedProduct,
+  sizeLabel,
+  sizeStockFor,
+  totalSizeStock,
   getEnabledBanks,
   getEnabledTerminals,
   normalizePaymentMethods,
@@ -134,6 +140,8 @@ export function POSTerminalScreen() {
   const [payView, setPayView] = useState<PayView>('cash');
   const [cashInput, setCashInput] = useState('');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  // Sized product waiting on a size choice (tap, scan or info-panel add).
+  const [sizePickerProduct, setSizePickerProduct] = useState<Product | null>(null);
   const [isProductPanelOpen, setIsProductPanelOpen] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [isAddCustomerOpen, setIsAddCustomerOpen] = useState(false);
@@ -163,34 +171,69 @@ export function POSTerminalScreen() {
     (activeCat === ALL_CATEGORIES || getProductCategoryId(product) === activeCat) &&
     (product.name.toLowerCase().includes(search.toLowerCase()) ||
       product.sku?.toLowerCase().includes(search.toLowerCase()) ||
-      product.barcode?.toLowerCase().includes(search.toLowerCase()))
+      product.barcode?.toLowerCase().includes(search.toLowerCase()) ||
+      (product.sex ? product.sex.includes(search.toLowerCase()) : false))
   );
 
   // Stock limits: never sell more than is on hand, and never sell an
   // out-of-stock product. The backend still validates, this just keeps
-  // the till from building a sale that cannot be completed.
-  const addItem = (product: Product) => {
-    const inCartQty = cart.find((item) => item.id === product.id)?.qty ?? 0;
-    if (inCartQty >= product.stock) {
-      toast.error(product.stock <= 0 ? `${product.name} is out of stock` : `Only ${product.stock} in stock`);
+  // the till from building a sale that cannot be completed. Sized
+  // products are limited per size: the same product in two sizes is two
+  // cart lines, each capped at that size's branch stock.
+  const addLine = (product: Product, size: string) => {
+    const sized = isSizedProduct(product);
+    const available = sized ? sizeStockFor(product, size) : product.stock;
+    const label = sized ? `${product.name} (${sizeLabel(product.sex, size)})` : product.name;
+    const inCartQty =
+      cart.find((item) => cartLineKey(item.id, item.selectedSize) === cartLineKey(product.id, size))
+        ?.qty ?? 0;
+    if (inCartQty >= available) {
+      toast.error(available <= 0 ? `${label} is out of stock` : `Only ${available} of ${label} in stock`);
       return;
     }
     setCart((prev) => {
-      const existing = prev.find((item) => item.id === product.id);
+      const existing = prev.find(
+        (item) => cartLineKey(item.id, item.selectedSize) === cartLineKey(product.id, size),
+      );
       return existing
-        ? prev.map((item) => (item.id === product.id ? { ...item, qty: item.qty + 1 } : item))
-        : [...prev, { ...product, qty: 1 }];
+        ? prev.map((item) =>
+            cartLineKey(item.id, item.selectedSize) === cartLineKey(product.id, size)
+              ? { ...item, qty: item.qty + 1 }
+              : item,
+          )
+        : [...prev, { ...product, qty: 1, selectedSize: size, sizeStock: available }];
     });
   };
 
-  const updateQty = (id: string, delta: number) => {
+  /**
+   * Entry point for tap, scan and the info panel: unsized products go
+   * straight into the sale as before; sized ones open the size picker
+   * first, so a size is never guessed.
+   */
+  const addItem = (product: Product) => {
+    if (isSizedProduct(product)) {
+      setSizePickerProduct(product);
+      return;
+    }
+    addLine(product, '');
+  };
+
+  const pickSize = (product: Product, size: string) => {
+    setSizePickerProduct(null);
+    addLine(product, size);
+  };
+
+  const updateQty = (lineKey: string, delta: number) => {
     setCart((prev) =>
       prev
         .map((item) => {
-          if (item.id !== id) return item;
+          if (cartLineKey(item.id, item.selectedSize) !== lineKey) return item;
           const next = item.qty + delta;
-          if (delta > 0 && next > item.stock) {
-            toast.error(`Only ${item.stock} in stock`);
+          if (delta > 0 && next > item.sizeStock) {
+            const label = item.selectedSize
+              ? `${item.name} (${sizeLabel(item.sex, item.selectedSize)})`
+              : item.name;
+            toast.error(`Only ${item.sizeStock} of ${label} in stock`);
             return item;
           }
           return { ...item, qty: Math.max(0, next) };
@@ -199,7 +242,10 @@ export function POSTerminalScreen() {
     );
   };
 
-  const removeItem = (id: string) => setCart((prev) => prev.filter((item) => item.id !== id));
+  const removeItem = (lineKey: string) =>
+    setCart((prev) =>
+      prev.filter((item) => cartLineKey(item.id, item.selectedSize) !== lineKey),
+    );
 
   const clearCart = () => {
     setCart([]);
@@ -211,6 +257,7 @@ export function POSTerminalScreen() {
     setTaxEnabled(false);
     setDiscountEnabled(false);
     setCompletedSaleData(null);
+    setSizePickerProduct(null);
     checkoutKeyRef.current = null;
     setIsReceiptModalOpen(false);
     setIsMobileCartOpen(false);
@@ -375,7 +422,7 @@ export function POSTerminalScreen() {
     // prices + store tax/discount settings and validates these payment
     // lines against its own total. No client money figures are sent.
     const payload = {
-      items: cart.map((item) => ({ productId: item.id, quantity: item.qty })),
+      items: cart.map((item) => ({ productId: item.id, quantity: item.qty, size: item.selectedSize })),
       payments: buildPaymentLines(),
       applyDiscount: discountEnabled && canDiscount,
       // Intent only, and only meaningful when prices exclude tax: in
@@ -420,6 +467,8 @@ export function POSTerminalScreen() {
           quantity: item.quantity,
           unitPrice: item.unitPrice,
           totalPrice: item.totalPrice,
+          size: item.size ?? '',
+          sex: item.sex ?? '',
         })),
       });
 
@@ -459,7 +508,8 @@ export function POSTerminalScreen() {
       (product) => (product.barcode === code || product.sku === code) && product.isActive !== false,
     );
     if (match) {
-      if (match.stock > 0) {
+      const available = isSizedProduct(match) ? totalSizeStock(match) : match.stock;
+      if (available > 0) {
         addItem(match);
         setSearch('');
       } else {
@@ -504,6 +554,8 @@ export function POSTerminalScreen() {
         quantity: item.qty,
         unitPrice: item.price,
         totalPrice: item.price * item.qty,
+        size: item.selectedSize,
+        sex: item.sex,
       })),
       subtotal,
       tax,
@@ -732,6 +784,14 @@ export function POSTerminalScreen() {
           onNewSale={handleNewSale}
         />
       )}
+
+      <SizePickerModal
+        product={sizePickerProduct}
+        cart={cart}
+        branchName={activeBranch?.name}
+        onClose={() => setSizePickerProduct(null)}
+        onPick={pickSize}
+      />
 
       <ProductInfoPanel
         isOpen={isProductPanelOpen}

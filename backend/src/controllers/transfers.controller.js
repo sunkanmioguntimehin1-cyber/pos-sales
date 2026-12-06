@@ -30,8 +30,19 @@ function canonicalId(value) {
   return value.toLowerCase();
 }
 
+/** Normalises a payload size: '' = unsized; null = malformed type/value. */
+function normalizeSizeInput(value) {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const size = String(value).trim();
+  return size.length <= 50 ? size : null;
+}
+
+/** Display label, e.g. "Ring (Size 7)"; unsized lines stay plain. */
+const sizedLabel = (name, size) => (size ? `${name} (Size ${size})` : name);
+
 /**
- * Collapses duplicate lines for the same product into one.
+ * Collapses duplicate lines for the same product+size into one.
  *
  * A request listing the same product twice would otherwise be validated line
  * by line — each passing on its own — and then the second line would fail
@@ -42,11 +53,14 @@ function normalizeItems(items) {
   const merged = new Map();
 
   for (const item of items) {
-    const existing = merged.get(item.productId);
+    // Two sizes of one product are distinct stock rows: merging across
+    // sizes would check/move the wrong shelf quantity.
+    const key = `${item.productId}|${item.size}`;
+    const existing = merged.get(key);
     if (existing) {
       existing.quantity += item.quantity;
     } else {
-      merged.set(item.productId, { productId: item.productId, quantity: item.quantity });
+      merged.set(key, { productId: item.productId, size: item.size, quantity: item.quantity });
     }
   }
 
@@ -158,10 +172,10 @@ function sameTransferPayload(transfer, { fromBranchId, toBranchId, lines }) {
   if (storedId(transfer.fromBranchId) !== fromBranchId) return false;
   if (storedId(transfer.toBranchId) !== toBranchId) return false;
   const stored = new Map(
-    transfer.items.map((item) => [storedId(item.productId), item.quantity])
+    transfer.items.map((item) => [`${storedId(item.productId)}|${item.size || ''}`, item.quantity])
   );
   if (stored.size !== lines.length) return false;
-  return lines.every((line) => stored.get(line.productId) === line.quantity);
+  return lines.every((line) => stored.get(`${line.productId}|${line.size}`) === line.quantity);
 }
 
 async function populateTransfer(transfer) {
@@ -241,13 +255,14 @@ export async function createTransfer(req, res) {
     for (const item of items) {
       const quantity = parsePositiveInteger(item?.quantity);
       const productId = canonicalId(item?.productId);
-      if (!productId || quantity === null) {
+      const size = normalizeSizeInput(item?.size);
+      if (!productId || quantity === null || size === null) {
         res.status(400).json({
-          error: 'Each item needs a productId and a positive integer quantity',
+          error: 'Each item needs a productId, a positive integer quantity and, for sized products, a size',
         });
         return;
       }
-      coercedItems.push({ productId, quantity });
+      coercedItems.push({ productId, size, quantity });
     }
     const lines = normalizeItems(coercedItems);
 
@@ -296,17 +311,37 @@ export async function createTransfer(req, res) {
     // to send them back to head office.
     const productNames = new Map();
     for (const line of lines) {
-      const product = await Product.findById(line.productId).select('name').lean();
+      const product = await Product.findById(line.productId).select('name sizeStocks').lean();
       if (!product) {
         res.status(400).json({ error: `Product ${line.productId} not found` });
         return;
       }
       productNames.set(String(line.productId), product.name);
 
-      const available = await getLocationStock(line.productId, fromBranchId);
+      // Sized product (sizeStocks non-empty): a size from its list is
+      // required, and availability is that size's row at the source.
+      // Unsized product: a size is a client bug — reject it rather than
+      // moving units onto a phantom sized row at the destination.
+      const sizes = (product.sizeStocks || []).map((entry) => String(entry.size));
+      if (sizes.length > 0 && !sizes.includes(line.size)) {
+        res.status(400).json({
+          error: line.size
+            ? `${product.name} has no size "${line.size}" — choose one of: ${sizes.join(', ')}`
+            : `${product.name} is stocked by size — choose a size (${sizes.join(', ')})`,
+        });
+        return;
+      }
+      if (sizes.length === 0 && line.size) {
+        res.status(400).json({
+          error: `${product.name} is not stocked by size — remove the size "${line.size}"`,
+        });
+        return;
+      }
+
+      const available = await getLocationStock(line.productId, fromBranchId, line.size);
       if (available < line.quantity) {
         res.status(400).json({
-          error: `Insufficient stock for ${product.name} at ${fromBranch.name}: ${available} available, ${line.quantity} requested`,
+          error: `Insufficient stock for ${sizedLabel(product.name, line.size)} at ${fromBranch.name}: ${available} available, ${line.quantity} requested`,
         });
         return;
       }
@@ -329,6 +364,7 @@ export async function createTransfer(req, res) {
           // Server-resolved name snapshot — a client-supplied productName
           // is never trusted for the historical record.
           productName: productNames.get(line.productId) || 'Unknown product',
+          size: line.size,
           quantity: line.quantity,
         })),
         status: 'pending',
@@ -369,6 +405,7 @@ export async function createTransfer(req, res) {
           fromBranchId,
           toBranchId,
           quantity: line.quantity,
+          size: line.size,
         });
         moved.push(line);
       }
@@ -381,6 +418,7 @@ export async function createTransfer(req, res) {
           {
             productId: line.productId,
             branchId: fromBranchId,
+            size: line.size,
             type: 'transfer',
             quantity: -line.quantity,
             source: 'transfer',
@@ -394,6 +432,7 @@ export async function createTransfer(req, res) {
           {
             productId: line.productId,
             branchId: toBranchId,
+            size: line.size,
             type: 'transfer',
             quantity: line.quantity,
             source: 'transfer',
@@ -415,6 +454,7 @@ export async function createTransfer(req, res) {
             fromBranchId: toBranchId,
             toBranchId: fromBranchId,
             quantity: line.quantity,
+            size: line.size,
           });
         } catch (rollbackError) {
           rollbackFailed = true;
@@ -468,7 +508,7 @@ export async function createTransfer(req, res) {
       } else if (error instanceof InsufficientStockError) {
         const productName = productNames.get(String(error.productId).toLowerCase());
         message =
-          `Insufficient stock${productName ? ` for ${productName}` : ''} at ${fromBranch.name}: ` +
+          `Insufficient stock${productName ? ` for ${sizedLabel(productName, error.size || '')}` : ''} at ${fromBranch.name}: ` +
           `${error.available} available, ${error.requested} requested`;
       } else {
         message = 'Transfer failed and was rolled back — no stock was moved';

@@ -2,7 +2,7 @@
 import { IconLock, IconPrinter, IconReceipt, IconUser } from '@/components/ui/Icons';
 import { formatMoney } from '@/lib/utils/currency';
 import { taxLabel } from '@/lib/utils/tax';
-import type { CartItem, Customer } from '../types';
+import { cartLineKey, sizeLabel, type CartItem, type Customer } from '../types';
 
 interface OrderSummaryProps {
   cart: CartItem[];
@@ -54,9 +54,19 @@ export function OrderSummary({
 
       <div className="scroll-area max-h-44 overflow-y-auto px-4 py-2.5">
         {cart.map((item) => (
-          <div key={item.id} className="flex items-start justify-between gap-3 py-1.5">
+          <div
+            key={cartLineKey(item.id, item.selectedSize)}
+            className="flex items-start justify-between gap-3 py-1.5"
+          >
             <div className="min-w-0">
-              <div className="truncate text-[12px] font-semibold text-[var(--text)]">{item.name}</div>
+              <div className="truncate text-[12px] font-semibold text-[var(--text)]">
+                {item.name}
+                {sizeLabel(item.sex, item.selectedSize) && (
+                  <span className="ml-1.5 rounded-md bg-[var(--primary-soft)] px-1.5 py-px text-[9.5px] font-extrabold text-[var(--primary)]">
+                    {sizeLabel(item.sex, item.selectedSize)}
+                  </span>
+                )}
+              </div>
               <div className="text-[10.5px] text-subtle">
                 {item.qty} × {formatMoney(item.price)}
               </div>
