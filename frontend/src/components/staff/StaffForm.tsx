@@ -1,5 +1,5 @@
 'use client';
-import { Controller, UseFormReturn } from 'react-hook-form';
+import { Controller, UseFormReturn, useWatch } from 'react-hook-form';
 import { useBranches, useRoles } from '@/lib/hooks';
 import { StaffFormData } from './types';
 import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
@@ -19,7 +19,12 @@ export function StaffForm({ control, errors, isEdit }: StaffFormProps) {
   // Only needed for the location dropdown. The backend guarantees a head
   // office exists, so the list is never empty once it loads.
   const { data: branches = [], isLoading: isLoadingBranches } = useBranches();
-  const { data: roles = [], isLoading: isLoadingRoles } = useRoles();
+  const { data: allRoles = [], isLoading: isLoadingRoles } = useRoles();
+  // Branch logins are created from Add Branch (super admin only) and have
+  // no POS passcode — never offer the Branch role here.
+  const roles = allRoles.filter((role) => role.key !== 'branch');
+  const selectedRole = useWatch({ control, name: 'role' });
+  const headOffice = branches.find((branch) => branch.type === 'head_office');
 
   return (
     <div className="flex flex-col gap-4">
@@ -98,10 +103,12 @@ export function StaffForm({ control, errors, isEdit }: StaffFormProps) {
           control={control}
           render={({ field }) => (
             <>
-              <select {...field} value={field.value ?? ''} className={selectCls} disabled={isLoadingBranches}>
-                {/* The head office is always the fallback, matching what the
-                    backend files someone at when no branch is named. */}
-                <option value="">Head Office (default)</option>
+              <select {...field} value={field.value || headOffice?.id || ''} className={selectCls} disabled={isLoadingBranches}>
+                {/* Every branch explicitly, head office included — no
+                    ambiguous blank/default option, so the branch shown is
+                    always the branch saved. An untouched create form sends
+                    '' which the backend files at head office, matching the
+                    head-office option shown here. */}
                 {branches.map((branch) => (
                   <option key={branch.id} value={branch.id}>
                     {branch.name}{branch.type === 'head_office' ? ' (HQ)' : ''}
@@ -109,9 +116,8 @@ export function StaffForm({ control, errors, isEdit }: StaffFormProps) {
                 ))}
               </select>
               <span className="text-[11px] text-subtle mt-1 block">
-                {field.value
-                  ? 'This person can only ring up sales at this location.'
-                  : 'This person will be filed at the head office. People whose role is not tied to a branch can work at any location.'}
+                This person can only be selected to sell at this branch. Moving
+                them takes effect immediately at both branches.
               </span>
             </>
           )}
@@ -162,6 +168,7 @@ export function StaffForm({ control, errors, isEdit }: StaffFormProps) {
         />
       </div>
 
+      {selectedRole !== 'branch' && (
       <div>
         <label className={labelCls}>{isEdit ? 'New PIN (leave blank to keep current)' : 'PIN Code (optional)'}</label>
         <Controller
@@ -188,6 +195,7 @@ export function StaffForm({ control, errors, isEdit }: StaffFormProps) {
           )}
         />
       </div>
+      )}
 
       <div>
         <label className={labelCls}>Status *</label>

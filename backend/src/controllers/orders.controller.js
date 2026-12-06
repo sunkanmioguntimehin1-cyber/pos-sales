@@ -1,8 +1,10 @@
 import crypto from 'crypto';
+import mongoose from 'mongoose';
 import { Order } from '../models/order.model.js';
 import { Product } from '../models/product.model.js';
 import { Customer } from '../models/customer.model.js';
 import { Branch } from '../models/branch.model.js';
+import { Staff } from '../models/staff.model.js';
 import { Store } from '../models/store.model.js';
 import { respondWithError } from '../utils/respondWithError.js';
 import { parsePagination, paginationMeta } from '../utils/pagination.js';
@@ -89,13 +91,199 @@ async function restoreItemsToLocation(items, fallbackBranchId) {
   return failures;
 }
 
+/**
+ * Branch scoping for reading/managing sales (the Sales screen).
+ *
+ * `pos:any-branch` is the "see every branch" key: every admin/manager
+ * default role holds it (super-admin/admin/administrator via
+ * ALL_PERMISSIONS), so no role-name special case is needed. Without it —
+ * cashier and branch logins — a user only ever sees orders whose header
+ * `branchId` is the branch on their staff record, mirroring the selling
+ * lock in createOrder (including its head-office fallback for staff not
+ * yet assigned a branch). Orders with no branchId (pre-branch history)
+ * are therefore only visible to any-branch users: fail closed.
+ *
+ * @returns {Promise<string|null>} the one branchId the caller is locked
+ *   to, or null when they may see/filter every branch.
+ */
+async function resolveOrderScopeBranchId(req) {
+  if ((req.user?.permissions || []).includes('pos:any-branch')) return null;
+  if (req.user?.branchId) return String(req.user.branchId);
+  return String(await getHeadOfficeId());
+}
+
+/** Header branch id whether or not `branchId` has been populated. */
+function orderBranchIdOf(order) {
+  const branch = order?.branchId;
+  if (!branch) return null;
+  return String(branch._id ?? branch);
+}
+
+/**
+ * Single-order guard: a branch-scoped caller reaching for another
+ * branch's order by id gets the same 404 as a nonexistent order, so the
+ * response never confirms the other branch's sale exists.
+ */
+async function orderVisibleTo(req, order) {
+  const scopeBranchId = await resolveOrderScopeBranchId(req);
+  return scopeBranchId === null || orderBranchIdOf(order) === scopeBranchId;
+}
+
+const PAYMENT_METHODS = ['cash', 'transfer', 'pos'];
+
+/**
+ * Legacy (pre-Pass-A) orders have no payments[] legs, only the
+ * paymentMethod display label ("Cash", "Transfer (GTBank)",
+ * "POS (Terminal 1)", a bare "cash", …). These patterns read the method
+ * back out of that label; a legacy split label matches its first method
+ * only, which is the best the surviving data allows.
+ */
+const LEGACY_LABEL_PATTERNS = {
+  cash: /cash/i,
+  transfer: /transfer/i,
+  pos: /\bpos\b/i,
+};
+
+const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const emptySummary = () => ({
+  revenue: 0,
+  transactions: 0,
+  averageBasket: 0,
+  byPaymentMethod: [],
+});
+
+/**
+ * Completed-sale totals for the Sales summary header, over the same
+ * scope/branch/date/payment/search filter as the list (the status filter
+ * is deliberately not applied: revenue always means completed sales).
+ * The payment breakdown sums the recorded payments[] legs net of cash
+ * change, falling back to the legacy label + order total when an order
+ * has no legs, so the breakdown adds up to revenue.
+ */
+async function summariseOrders(filter) {
+  const match = { ...filter, status: 'completed' };
+  // Aggregation does not cast query strings the way find() does.
+  for (const key of ['branchId', 'customerId']) {
+    if (typeof match[key] === 'string' && mongoose.isValidObjectId(match[key])) {
+      match[key] = new mongoose.Types.ObjectId(match[key]);
+    }
+  }
+  const legacyMethod = {
+    $switch: {
+      branches: PAYMENT_METHODS.map((method) => ({
+        case: {
+          $regexMatch: {
+            input: { $ifNull: ['$paymentMethod', ''] },
+            regex: LEGACY_LABEL_PATTERNS[method],
+          },
+        },
+        then: method,
+      })),
+      default: 'other',
+    },
+  };
+  const [result] = await Order.aggregate([
+    { $match: match },
+    {
+      $facet: {
+        totals: [
+          {
+            $group: {
+              _id: null,
+              revenue: { $sum: '$total' },
+              transactions: { $sum: 1 },
+            },
+          },
+        ],
+        byMethod: [
+          {
+            $project: {
+              legs: {
+                $cond: [
+                  { $gt: [{ $size: { $ifNull: ['$payments', []] } }, 0] },
+                  {
+                    $map: {
+                      input: '$payments',
+                      as: 'payment',
+                      in: {
+                        method: '$$payment.method',
+                        // Cash handed back as change is not revenue.
+                        amount: {
+                          $subtract: [
+                            '$$payment.amount',
+                            { $ifNull: ['$$payment.changeDue', 0] },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                  [{ method: legacyMethod, amount: '$total' }],
+                ],
+              },
+            },
+          },
+          { $unwind: '$legs' },
+          {
+            $group: {
+              _id: '$legs.method',
+              amount: { $sum: '$legs.amount' },
+              legs: { $sum: 1 },
+            },
+          },
+          { $sort: { amount: -1 } },
+        ],
+      },
+    },
+  ]);
+
+  const totals = result?.totals?.[0];
+  const revenue = round2(totals?.revenue ?? 0);
+  const transactions = totals?.transactions ?? 0;
+  return {
+    revenue,
+    transactions,
+    averageBasket: transactions > 0 ? round2(revenue / transactions) : 0,
+    byPaymentMethod: (result?.byMethod ?? []).map((row) => ({
+      method: row._id,
+      amount: round2(row.amount),
+      legs: row.legs,
+    })),
+  };
+}
+
 export async function getOrders(req, res) {
   try {
-    const { status, branchId, customerId, startDate, endDate } = req.query;
+    const { status, branchId, customerId, startDate, endDate, paymentMethod, search } = req.query;
+    const wantSummary = req.query.summary === '1' || req.query.summary === 'true';
 
     const pagination = parsePagination(req.query);
     if (pagination.error) {
       res.status(400).json({ error: pagination.error });
+      return;
+    }
+    if (paymentMethod && paymentMethod !== 'all' && !PAYMENT_METHODS.includes(paymentMethod)) {
+      res.status(400).json({ error: `paymentMethod must be one of: ${PAYMENT_METHODS.join(', ')}` });
+      return;
+    }
+
+    const scopeBranchId = await resolveOrderScopeBranchId(req);
+
+    // A branch-scoped caller explicitly asking for another branch (e.g.
+    // the Branch Details panel for a branch they do not belong to) gets an
+    // empty list — never that branch's sales, and never their own sales
+    // mislabelled as the other branch's.
+    if (
+      scopeBranchId &&
+      branchId &&
+      branchId !== 'all' &&
+      String(branchId) !== scopeBranchId
+    ) {
+      res.json({
+        orders: [],
+        pagination: paginationMeta(pagination, 0),
+        ...(wantSummary ? { summary: emptySummary() } : {}),
+      });
       return;
     }
 
@@ -105,10 +293,13 @@ export async function getOrders(req, res) {
       filter.status = status;
     }
 
-    // Narrow the history to one location for the Branch Details panel. The same
-    // "all" sentinel guard as the transfers list keeps a UI sentinel from being
-    // cast to an ObjectId and rejecting the request.
-    if (branchId && branchId !== 'all') {
+    // Branch scoping wins over the query: scoped callers are pinned to
+    // their branch; any-branch callers may narrow to one location (the
+    // "all" sentinel guard keeps a UI value from being cast to an
+    // ObjectId and rejecting the request).
+    if (scopeBranchId) {
+      filter.branchId = scopeBranchId;
+    } else if (branchId && branchId !== 'all') {
       filter.branchId = branchId;
     }
 
@@ -127,7 +318,45 @@ export async function getOrders(req, res) {
       }
     }
 
-    const [orders, total] = await Promise.all([
+    // Payment-method and search each need an $or; combine them under $and
+    // so neither clobbers the other.
+    const andConditions = [];
+    if (paymentMethod && paymentMethod !== 'all') {
+      andConditions.push({
+        $or: [
+          { 'payments.method': paymentMethod },
+          // Legacy orders: no legs recorded, read the method off the label.
+          {
+            $and: [
+              { $or: [{ payments: { $exists: false } }, { payments: { $size: 0 } }] },
+              { paymentMethod: LEGACY_LABEL_PATTERNS[paymentMethod] },
+            ],
+          },
+        ],
+      });
+    }
+    const term = typeof search === 'string' ? search.trim().slice(0, 100) : '';
+    if (term) {
+      const pattern = new RegExp(escapeRegExp(term), 'i');
+      const matchingCustomers = await Customer.find({ name: pattern })
+        .select('_id')
+        .limit(50)
+        .lean();
+      andConditions.push({
+        $or: [
+          { orderNumber: pattern },
+          { 'items.productName': pattern },
+          ...(matchingCustomers.length > 0
+            ? [{ customerId: { $in: matchingCustomers.map((c) => c._id) } }]
+            : []),
+        ],
+      });
+    }
+    if (andConditions.length > 0) {
+      filter.$and = andConditions;
+    }
+
+    const [orders, total, summary] = await Promise.all([
       Order.find(filter)
         .populate('staffId', 'name')
         .populate('customerId', 'name')
@@ -136,9 +365,14 @@ export async function getOrders(req, res) {
         .skip(pagination.skip)
         .limit(pagination.limit),
       Order.countDocuments(filter),
+      wantSummary ? summariseOrders(filter) : Promise.resolve(undefined),
     ]);
 
-    res.json({ orders, pagination: paginationMeta(pagination, total) });
+    res.json({
+      orders,
+      pagination: paginationMeta(pagination, total),
+      ...(wantSummary ? { summary } : {}),
+    });
   } catch (error) {
     respondWithError(res, error, { context: 'Get orders error', message: 'Failed to get orders' });
   }
@@ -326,6 +560,16 @@ export async function createOrder(req, res) {
     cleanKey = idempotencyKey?.trim() || undefined;
 
     const callerPermissions = req.user.permissions || [];
+    // A branch login is a shared till account, never the seller of record:
+    // a sale under it must name a staff member of that branch (selected by
+    // passcode in the picker). Other sessions may omit staffId and are
+    // attributed to themselves, subject to the branch check below.
+    if (req.user.role === 'branch' && !staffId) {
+      res.status(403).json({
+        error: 'Select a staff member of this branch to complete the sale — the branch login cannot sell by itself',
+      });
+      return;
+    }
     const attributedStaffId = staffId || req.user.userId;
 
     const sourceBranchId = branchId || (await getHeadOfficeId());
@@ -384,6 +628,39 @@ export async function createOrder(req, res) {
         res.status(200).json({ order: await populateOrder(existing), idempotentReplay: true });
         return;
       }
+    }
+
+    // Attribution: only staff assigned to the selling branch can sell
+    // there. The attributed person must be active, must not be a branch
+    // login, and must work at this branch (legacy null branch = head
+    // office). This runs after the idempotent-replay return above so a
+    // retry of an already-recorded sale still returns the original order
+    // even if the staff member has since moved branch.
+    if (!mongoose.isValidObjectId(attributedStaffId)) {
+      res.status(400).json({ error: 'staffId is not a valid staff member' });
+      return;
+    }
+    const attributedStaff = await Staff.findById(attributedStaffId)
+      .select('name role status branchId')
+      .lean();
+    if (!attributedStaff || attributedStaff.status !== 'active') {
+      res.status(400).json({ error: 'The selected staff member is not active' });
+      return;
+    }
+    if (attributedStaff.role === 'branch') {
+      res.status(403).json({
+        error: 'The branch login cannot be the seller — select a staff member of this branch',
+      });
+      return;
+    }
+    const attributedBranchId = attributedStaff.branchId
+      ? String(attributedStaff.branchId)
+      : String(await getHeadOfficeId());
+    if (attributedBranchId !== String(sourceBranchId)) {
+      res.status(403).json({
+        error: `${attributedStaff.name} does not work at ${sourceBranch.name} — only staff assigned to this branch can sell here`,
+      });
+      return;
     }
 
     // VALIDATION + PRICING PASS — no writes. Products are loaded server-side;
@@ -720,7 +997,7 @@ export async function emailOrderReceipt(req, res) {
       .populate('staffId', 'name')
       .populate('customerId', 'name email')
       .populate('branchId', 'name');
-    if (!order) {
+    if (!order || !(await orderVisibleTo(req, order))) {
       res.status(404).json({ error: 'Order not found' });
       return;
     }
@@ -783,7 +1060,7 @@ export async function getOrder(req, res) {
       .populate('customerId', 'name email')
       .populate('branchId', 'name');
 
-    if (!order) {
+    if (!order || !(await orderVisibleTo(req, order))) {
       res.status(404).json({ error: 'Order not found' });
       return;
     }
@@ -827,7 +1104,9 @@ export async function updateOrderStatus(req, res) {
     }
 
     const existing = await Order.findById(orderId);
-    if (!existing) {
+    // Refund/cancel is branch-scoped too: without pos:any-branch a caller
+    // cannot reverse another branch's sale by id (same 404 as getOrder).
+    if (!existing || !(await orderVisibleTo(req, existing))) {
       res.status(404).json({ error: 'Order not found' });
       return;
     }

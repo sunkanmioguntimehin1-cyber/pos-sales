@@ -76,6 +76,15 @@ export function ViewCategoryPanel({ isOpen, onClose, category, childNames = [], 
                   No sizes — counted as single units
                 </span>
               )}
+              {category.effectiveHasStones ? (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--primary)]/10 text-[var(--primary)]">
+                  Has stones{category.stonesInherited ? ` (inherited from ${category.parentName ?? 'parent'})` : ''}
+                </span>
+              ) : (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--input-bg)] text-muted">
+                  No stones
+                </span>
+              )}
             </div>
           </div>
 

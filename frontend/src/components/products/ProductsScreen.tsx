@@ -10,7 +10,7 @@ import {
   useProductsPaged, useCategories, useCreateProduct, useUpdateProduct, useDeleteProduct, Product,
   getProductCategoryName, getProductCategoryId,
 } from '@/lib/hooks';
-import { topLevelCategories, childCategories, categoryPathLabel } from '@/lib/api/products';
+import { topLevelCategories, childCategories, categoryPathLabel, enabledStones, type ProductStones } from '@/lib/api/products';
 import { SectionBar } from '@/components/shared/SectionBar';
 import { Pagination } from '@/components/shared/Pagination';
 import { downloadCsv, datedCsvName } from '@/lib/utils/csv';
@@ -56,6 +56,21 @@ function sizeChips(p: Product) {
   );
 }
 
+/** "Main: Diamond · 0.50ct" chips for enabled stones; null when none. */
+function stoneChips(p: Product) {
+  const stones = enabledStones(p.stones);
+  if (stones.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-1 mt-1">
+      {stones.map(stone => (
+        <span key={stone.key} className="inline-flex items-center px-1.5 py-px rounded text-[10px] font-semibold bg-[var(--primary)]/10 text-[var(--primary)]">
+          {stone.label.replace(' stone', '')}: {stone.typeLabel}{stone.details ? ` · ${stone.details}` : ''}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function statusBadge(s: string, stock?: number) {
   if (s === 'active') return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--success-soft)] text-[var(--success)]">In stock{typeof stock === 'number' ? ` — ${stock} left` : ''}</span>;
   if (s === 'low')    return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--warning-soft)] text-[var(--warning)]">Low — {stock ?? 0} left</span>;
@@ -70,6 +85,7 @@ interface AddProductFormData {
   size: string;
   sex?: '' | 'female' | 'male';
   sizeStocks?: { size: string; quantity: number }[];
+  stones: ProductStones;
   colour: string;
   barcode: string;
   sellingPrice: number;
@@ -91,6 +107,7 @@ interface UpdateProductFormData {
   size: string;
   sex?: '' | 'female' | 'male';
   sizeStocks?: { size: string; quantity: number }[];
+  stones: ProductStones;
   colour: string;
   barcode: string;
   sellingPrice: number;
@@ -152,6 +169,7 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
       size: productData.size,
       sex: productData.sex,
       sizeStocks: productData.sizeStocks,
+      stones: productData.stones,
       colour: productData.colour,
       price: productData.sellingPrice,
       costPrice: productData.cost,
@@ -184,6 +202,7 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
         size: productData.size,
         sex: productData.sex,
         sizeStocks: productData.sizeStocks,
+        stones: productData.stones,
         colour: productData.colour,
         price: productData.sellingPrice,
         costPrice: productData.cost,
@@ -228,13 +247,14 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
   const handleExportCsv = () => {
     downloadCsv(
       datedCsvName('products'),
-      ['Name', 'SKU', 'Barcode', 'Category', 'Sizes', 'Price (NGN)', ...(canViewCost ? ['Cost (NGN)'] : []), 'Total Stock', 'Status', 'Taxable'],
+      ['Name', 'SKU', 'Barcode', 'Category', 'Sizes', 'Stones', 'Price (NGN)', ...(canViewCost ? ['Cost (NGN)'] : []), 'Total Stock', 'Status', 'Taxable'],
       filteredProducts.map(p => [
         p.name,
         p.sku ?? '',
         p.barcode ?? '',
         categoryPathLabel(categories, getProductCategoryId(p)) ?? getProductCategoryName(p) ?? '',
         (p.sizeStocks ?? []).map(e => `${p.sex ? `${p.sex} ` : ''}${e.size} x${e.quantity}`).join('; '),
+        enabledStones(p.stones).map(st => `${st.label}: ${st.typeLabel}${st.details ? ` (${st.details})` : ''}`).join('; '),
         p.price.toFixed(2),
         ...(canViewCost ? [(p.costPrice ?? 0).toFixed(2)] : []),
         totalStockOf(p),
@@ -361,6 +381,7 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
                           <div className="font-semibold text-[var(--text)] text-[13px]">{p.name}</div>
                           <div className="text-[10px] text-subtle mt-px">{p.sku || 'No SKU'}</div>
                           {sizeChips(p)}
+                          {stoneChips(p)}
                         </div>
                       </div>
                     </td>

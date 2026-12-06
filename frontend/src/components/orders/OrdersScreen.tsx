@@ -1,5 +1,6 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   IconSearch, IconDownload, IconReceipt, IconStore, IconRefresh, IconX, IconAlertTriangle,
 } from '@/components/ui/Icons';
@@ -14,6 +15,8 @@ import { Pagination } from '@/components/shared/Pagination';
 import { downloadCsv, datedCsvName } from '@/lib/utils/csv';
 import { formatMoney } from '@/lib/utils/currency';
 import { useCan } from '@/lib/auth/can';
+import { branchesApi } from '@/lib/api/branches';
+import type { OrderSummary } from '@/lib/api/orders';
 import { OrderDetailPanel } from './OrderDetailPanel';
 
 const selectCls = "h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none";
@@ -32,6 +35,67 @@ const STATUS_OPTIONS: { value: Order['status']; label: string }[] = [
 ];
 
 const ALL_STATUSES = 'all';
+const ALL_BRANCHES = 'all';
+const ALL_PAYMENT_METHODS = 'all';
+
+const PAYMENT_OPTIONS: { value: 'cash' | 'transfer' | 'pos'; label: string }[] = [
+  { value: 'cash', label: 'Cash' },
+  { value: 'transfer', label: 'Transfer' },
+  { value: 'pos', label: 'POS machine' },
+];
+
+const PAYMENT_METHOD_LABEL: Record<string, string> = {
+  cash: 'Cash',
+  transfer: 'Transfer',
+  pos: 'POS machine',
+  other: 'Other',
+};
+
+/**
+ * Page-local fallback for the summary header, used only if the backend
+ * did not return a summary (older deployment). Mirrors the server rules:
+ * completed sales only, payments[] legs net of cash change, legacy label
+ * read-back when an order has no legs.
+ */
+function summarisePage(orders: Order[]): OrderSummary {
+  const completed = orders.filter((o) => o.status === 'completed');
+  const revenue = completed.reduce((sum, o) => sum + o.total, 0);
+  const byMethod = new Map<string, { method: OrderSummary['byPaymentMethod'][number]['method']; amount: number; legs: number }>();
+  const addLeg = (method: string, amount: number) => {
+    const key = PAYMENT_METHOD_LABEL[method] ? method : 'other';
+    const row = byMethod.get(key) ?? {
+      method: key as OrderSummary['byPaymentMethod'][number]['method'],
+      amount: 0,
+      legs: 0,
+    };
+    row.amount += amount;
+    row.legs += 1;
+    byMethod.set(key, row);
+  };
+  for (const order of completed) {
+    if (order.payments && order.payments.length > 0) {
+      for (const payment of order.payments) {
+        addLeg(payment.method, payment.amount - (payment.changeDue ?? 0));
+      }
+    } else {
+      const label = (order.paymentMethod ?? '').toLowerCase();
+      const method = label.includes('cash')
+        ? 'cash'
+        : label.includes('transfer')
+          ? 'transfer'
+          : /\bpos\b/.test(label)
+            ? 'pos'
+            : 'other';
+      addLeg(method, order.total);
+    }
+  }
+  return {
+    revenue,
+    transactions: completed.length,
+    averageBasket: completed.length > 0 ? revenue / completed.length : 0,
+    byPaymentMethod: [...byMethod.values()].sort((a, b) => b.amount - a.amount),
+  };
+}
 
 const STATUS_BADGE_CLASS: Record<Order['status'], string> = {
   completed: 'bg-[var(--success-soft)] text-[var(--success)]',
@@ -73,16 +137,51 @@ const RESTOCKING_ACTIONS: { value: Order['status']; label: string; verb: string 
   { value: 'refunded', label: 'Refund', verb: 'refund' },
 ];
 
+/**
+ * The Sales screen (renamed from Orders; the tab id, permission and order
+ * APIs underneath are unchanged). Reuses the existing orders list, detail
+ * panel and refund/cancel flow — only the framing, filters and summary
+ * are sales-shaped.
+ *
+ * Branch scoping is enforced server-side: without `pos:any-branch` the
+ * list only ever contains the caller's branch, so the branch filter is
+ * locked to that branch here instead of offering a choice the server
+ * would override.
+ */
 export function OrdersScreen() {
   const [search, setSearch]   = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusF, setStatusF] = useState<string>(ALL_STATUSES);
-  const [dateF, setDateF]     = useState<DateRangeKey | 'All'>('All');
+  const [dateF, setDateF]     = useState<DateRangeKey | 'All'>('Today');
+  const [branchF, setBranchF] = useState<string>(ALL_BRANCHES);
+  const [paymentF, setPaymentF] = useState<string>(ALL_PAYMENT_METHODS);
   const [pendingAction, setPendingAction] = useState<{ order: Order; status: Order['status'] } | null>(null);
   const updateStatus = useUpdateOrderStatus();
-  const { has } = useCan();
+  const { has, user } = useCan();
   const canManageOrders = has('orders:manage');
+  const canSeeAllBranches = has('pos:any-branch');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [page, setPage] = useState(1);
+
+  // Search runs server-side (order #, customer, product) so it covers
+  // every page, not just the visible one; debounce to one request per pause.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  // Same cache key as useBranches, but gated on branches:view so a custom
+  // role holding only orders:view does not eat a 403 toast for the filter.
+  const { data: branches = [] } = useQuery({
+    queryKey: ['branches'],
+    queryFn: () => branchesApi.getAll(),
+    staleTime: 60 * 1000,
+    enabled: has('branches:view'),
+  });
+  const ownBranchName = branches.find((b) => b.id === user?.branchId)?.name;
 
   const { startDate, endDate } = dateF === 'All'
     ? { startDate: undefined, endDate: undefined }
@@ -90,6 +189,11 @@ export function OrdersScreen() {
 
   const { data: paged, isLoading, isFetching } = useOrdersPaged({
     status: statusF !== ALL_STATUSES ? statusF : undefined,
+    // Scoped users send no branch: the server pins them to their own.
+    branchId: canSeeAllBranches && branchF !== ALL_BRANCHES ? branchF : undefined,
+    paymentMethod: paymentF !== ALL_PAYMENT_METHODS ? paymentF : undefined,
+    search: debouncedSearch || undefined,
+    summary: true,
     startDate: startDate ? startDate.toISOString() : undefined,
     // Full timestamp, not a bare date: truncating endOfDay() to YYYY-MM-DD
     // would resolve to midnight and silently drop the final day of the range.
@@ -100,21 +204,15 @@ export function OrdersScreen() {
   const orders = paged?.items ?? [];
   const pagination = paged?.pagination ?? { page, limit: 25, total: orders.length, pages: 1 };
 
-  const filtered = orders.filter(o =>
-    (statusF === ALL_STATUSES || o.status === statusF) &&
-    (o.orderNumber.toLowerCase().includes(search.toLowerCase()) ||
-      (getOrderCustomerName(o) || 'Walk-in').toLowerCase().includes(search.toLowerCase()) ||
-      o.items.some((item) =>
-        `${item.productName} ${item.sex ?? ''} ${item.size ? `size ${item.size}` : ''}`
-          .toLowerCase()
-          .includes(search.toLowerCase()),
-      ))
-  );
+  // Every filter is applied server-side now, so the page is the result.
+  const filtered = orders;
+  const summary = paged?.summary ?? summarisePage(filtered);
+  const summaryScopeLabel = dateF === 'All' ? 'all dates' : dateF.toLowerCase();
 
   const handleExportCsv = () => {
     downloadCsv(
-      datedCsvName('orders'),
-      ['Order', 'Date', 'Customer', 'Cashier', 'Branch', 'Items', 'Subtotal (NGN)', 'Tax (NGN)', 'Discount (NGN)', 'Total (NGN)', 'Payment method', 'Status'],
+      datedCsvName('sales'),
+      ['Sale', 'Date', 'Customer', 'Cashier', 'Branch', 'Items', 'Subtotal (NGN)', 'Tax (NGN)', 'Discount (NGN)', 'Total (NGN)', 'Payment method', 'Status'],
       filtered.map(o => [
         o.orderNumber,
         new Date(o.createdAt).toISOString(),
@@ -132,9 +230,6 @@ export function OrdersScreen() {
     );
   };
 
-  const revenue  = filtered.filter(o => o.status === 'completed').reduce((s, o) => s + o.total, 0);
-  const refunded = filtered.filter(o => o.status === 'refunded').reduce((s, o) => s + o.total, 0);
-
   const getStatusLabel = (status: string) => {
     switch (status) {
       case 'completed': return 'Completed';
@@ -145,31 +240,53 @@ export function OrdersScreen() {
     }
   };
 
-  const formatTime = (dateStr: string) => {
+  const formatDateTime = (dateStr: string) => {
     const date = new Date(dateStr);
-    return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const day = date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+    const time = date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+    return `${day} · ${time}`;
   };
 
   return (
     <div className="flex flex-col gap-4">
-      <SectionBar title="Orders summary (this page)" />
+      <SectionBar title={`Sales summary (${summaryScopeLabel}, completed sales)`} />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
-          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Revenue (this page)</div>
-          <div className="text-[22px] font-extrabold tabular-nums text-[var(--success)]">{isLoading ? '...' : formatMoney(revenue)}</div>
+          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Revenue</div>
+          <div className="text-[22px] font-extrabold tabular-nums text-[var(--success)]">{isLoading ? '...' : formatMoney(summary.revenue)}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Transactions</div>
-          <div className="text-[22px] font-extrabold tabular-nums text-[var(--primary)]">{isLoading ? '...' : filtered.filter(o => o.status === 'completed').length}</div>
+          <div className="text-[22px] font-extrabold tabular-nums text-[var(--primary)]">{isLoading ? '...' : summary.transactions}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
-          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Refunded</div>
-          <div className="text-[22px] font-extrabold tabular-nums text-[var(--warning)]">{isLoading ? '...' : formatMoney(refunded)}</div>
+          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Average basket</div>
+          <div className="text-[22px] font-extrabold tabular-nums text-[var(--text)]">{isLoading ? '...' : formatMoney(summary.averageBasket)}</div>
         </div>
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
-          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Voided</div>
-          <div className="text-[22px] font-extrabold tabular-nums text-[var(--danger)]">{isLoading ? '...' : filtered.filter(o => o.status === 'cancelled').length}</div>
+          <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">By payment method</div>
+          {isLoading ? (
+            <div className="text-[22px] font-extrabold tabular-nums text-muted">...</div>
+          ) : summary.byPaymentMethod.length === 0 ? (
+            <div className="text-[13px] text-subtle">No completed sales</div>
+          ) : (
+            <ul className="flex flex-col gap-1">
+              {summary.byPaymentMethod.map((row) => (
+                <li key={row.method} className="flex items-baseline justify-between gap-2 text-[12.5px]">
+                  <span className="font-semibold text-muted">
+                    {PAYMENT_METHOD_LABEL[row.method] ?? row.method}
+                    {summary.revenue > 0 && (
+                      <span className="ml-1.5 font-medium text-subtle">
+                        {Math.round((row.amount / summary.revenue) * 100)}%
+                      </span>
+                    )}
+                  </span>
+                  <span className="font-bold tabular-nums text-[var(--text)]">{formatMoney(row.amount)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
 
@@ -177,21 +294,39 @@ export function OrdersScreen() {
         <div className="px-4 py-3 flex items-center gap-2.5 border-b border-[var(--border)] flex-wrap">
           <div className="relative max-w-[260px]">
             <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-subtle pointer-events-none"><IconSearch size={14} /></span>
-            <input className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all" placeholder="Search this page: order #, customer..." value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} />
+            <input className="w-full h-9 pl-8 pr-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all" placeholder="Search sale #, customer, product..." value={search} onChange={e => setSearch(e.target.value)} />
           </div>
-          <select className={selectCls} value={statusF} onChange={e => { setStatusF(e.target.value); setPage(1); }}>
+          <select className={selectCls} value={dateF} onChange={e => { setDateF(e.target.value as DateRangeKey | 'All'); setPage(1); }} aria-label="Date range">
+            {(Object.keys(DATE_RANGES) as DateRangeKey[]).map(d => <option key={d} value={d}>{d}</option>)}
+            <option value="All">All Dates</option>
+          </select>
+          {canSeeAllBranches ? (
+            <select className={selectCls} value={branchF} onChange={e => { setBranchF(e.target.value); setPage(1); }} aria-label="Branch">
+              <option value={ALL_BRANCHES}>All Branches</option>
+              {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+          ) : (
+            <span
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] px-3 text-[13px] font-semibold text-muted"
+              title="You can only see sales from your assigned branch"
+            >
+              <IconStore size={13} className="text-subtle" />
+              {ownBranchName ?? 'Your branch'}
+            </span>
+          )}
+          <select className={selectCls} value={statusF} onChange={e => { setStatusF(e.target.value); setPage(1); }} aria-label="Status">
             <option value={ALL_STATUSES}>All Status</option>
             {STATUS_OPTIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
-          <select className={selectCls} value={dateF} onChange={e => { setDateF(e.target.value as DateRangeKey | 'All'); setPage(1); }}>
-            <option value="All">All Dates</option>
-            {(Object.keys(DATE_RANGES) as DateRangeKey[]).map(d => <option key={d} value={d}>{d}</option>)}
+          <select className={selectCls} value={paymentF} onChange={e => { setPaymentF(e.target.value); setPage(1); }} aria-label="Payment method">
+            <option value={ALL_PAYMENT_METHODS}>All Payments</option>
+            {PAYMENT_OPTIONS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
           </select>
           <div className="flex-1" />
           <button
             onClick={handleExportCsv}
             disabled={filtered.length === 0}
-            title="Download the orders currently shown (this page, with filters) as CSV"
+            title="Download the sales currently shown (this page, with filters) as CSV"
             className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] hover:bg-[var(--input-bg)] rounded-lg text-[13px] font-semibold transition-all disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <IconDownload size={12} /> Export CSV
@@ -207,12 +342,19 @@ export function OrdersScreen() {
             <table className="w-full border-collapse">
               <thead>
                 <tr>
-                  {['Order ID', 'Customer', 'Cashier', 'Location', 'Items', 'Method', 'Total', 'Time', 'Status', ''].map(h => (
+                  {['Sale #', 'Customer', 'Cashier', 'Branch', 'Items', 'Method', 'Total', 'Date', 'Status', ''].map(h => (
                     <th key={h} className="px-3.5 py-2.5 text-left text-[10px] font-bold uppercase tracking-widest text-subtle border-b border-[var(--border)] bg-[var(--surface-2)] whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
+                {filtered.length === 0 && (
+                  <tr>
+                    <td colSpan={10} className="px-3.5 py-10 text-center text-[13px] text-subtle">
+                      No sales match these filters.
+                    </td>
+                  </tr>
+                )}
                 {filtered.map(o => (
                   <tr key={o.id} className="hover:bg-[var(--input-bg)] transition-colors">
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
@@ -238,7 +380,7 @@ export function OrdersScreen() {
                         <div className="text-[10px] font-semibold text-[var(--warning)]">−{formatMoney(o.discount)}</div>
                       )}
                     </td>
-                    <td className="px-3.5 py-3 border-b border-[var(--border)] text-xs text-subtle">{formatTime(o.createdAt)}</td>
+                    <td className="px-3.5 py-3 border-b border-[var(--border)] text-xs text-subtle">{formatDateTime(o.createdAt)}</td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
                       <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${STATUS_BADGE_CLASS[o.status] ?? 'bg-[var(--input-bg)] text-muted'}`}>{getStatusLabel(o.status)}</span>
                     </td>
@@ -247,8 +389,8 @@ export function OrdersScreen() {
                         <button
                           onClick={() => setSelectedOrder(o)}
                           className="w-7 h-7 flex items-center justify-center rounded-md bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] transition-all"
-                          title="View order details"
-                          aria-label={`View order ${o.orderNumber}`}
+                          title="View sale details"
+                          aria-label={`View sale ${o.orderNumber}`}
                         >
                           <IconReceipt size={11} />
                         </button>
@@ -264,8 +406,8 @@ export function OrdersScreen() {
                                   ? 'bg-[var(--surface-2)] border-[var(--border-strong)] text-muted hover:text-[var(--warning)] hover:bg-[var(--warning-soft)]'
                                   : 'bg-[var(--surface-2)] border-[var(--border-strong)] text-muted hover:text-[var(--danger)] hover:bg-[var(--danger-soft)]'
                               }`}
-                              title={`${action.label} this order and return its stock`}
-                              aria-label={`${action.label} order ${o.orderNumber}`}
+                              title={`${action.label} this sale and return its stock`}
+                              aria-label={`${action.label} sale ${o.orderNumber}`}
                             >
                               {action.value === 'refunded' ? <IconRefresh size={11} /> : <IconX size={11} />}
                             </button>
@@ -282,7 +424,7 @@ export function OrdersScreen() {
         <Pagination
           pagination={pagination}
           showing={filtered.length}
-          noun="orders"
+          noun="sales"
           onPageChange={setPage}
           isFetching={isFetching}
         />
@@ -291,7 +433,7 @@ export function OrdersScreen() {
       <Modal
         isOpen={!!pendingAction}
         onClose={() => setPendingAction(null)}
-        title={pendingAction ? `${pendingAction.status === 'refunded' ? 'Refund' : 'Cancel'} order ${pendingAction.order.orderNumber}?` : ''}
+        title={pendingAction ? `${pendingAction.status === 'refunded' ? 'Refund' : 'Cancel'} sale ${pendingAction.order.orderNumber}?` : ''}
         width="sm"
         footer={
           <>
@@ -299,7 +441,7 @@ export function OrdersScreen() {
               onClick={() => setPendingAction(null)}
               className="h-9 px-4 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-lg text-[13px] font-semibold transition-all"
             >
-              Keep Order
+              Keep Sale
             </button>
             <button
               onClick={() => {
@@ -314,7 +456,7 @@ export function OrdersScreen() {
                 pendingAction?.status === 'refunded' ? 'bg-[var(--warning)] hover:opacity-90' : 'bg-[var(--danger)] hover:opacity-90'
               }`}
             >
-              {pendingAction?.status === 'refunded' ? 'Refund' : 'Cancel Order'}
+              {pendingAction?.status === 'refunded' ? 'Refund' : 'Cancel Sale'}
             </button>
           </>
         }
@@ -325,7 +467,7 @@ export function OrdersScreen() {
               <IconAlertTriangle size={24} className="text-[var(--warning)]" />
             </div>
             <p className="text-[13px] text-muted">
-              This will return every item on the order to stock at{' '}
+              This will return every item on the sale to stock at{' '}
               <span className="font-semibold text-[var(--text)]">
                 {getOrderBranchName(pendingAction.order) ?? 'its original location'}
               </span>.
@@ -346,7 +488,7 @@ export function OrdersScreen() {
               ))}
             </ul>
             <p className="text-[11px] text-subtle">
-              The stock is returned once. This cannot be applied again to the same order.
+              The stock is returned once. This cannot be applied again to the same sale.
             </p>
           </div>
         )}

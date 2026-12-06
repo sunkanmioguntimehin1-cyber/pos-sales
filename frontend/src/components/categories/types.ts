@@ -14,6 +14,10 @@ export interface CategoryDisplay extends Category {
   effectiveSizeProfile: SizeProfile;
   /** True when the size rule is inherited from the parent category. */
   sizeInherited: boolean;
+  /** Effective stone rule after parent inheritance. */
+  effectiveHasStones: boolean;
+  /** True when the stone rule is inherited from the parent category. */
+  stonesInherited: boolean;
 }
 
 /** Extracts the server's error message from an axios-style error. */

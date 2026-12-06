@@ -25,7 +25,7 @@ const MID_ADMIN_PERMISSIONS = [
  *
  * `super-admin` and the legacy `admin` are system roles (immutable and always
  * holding every permission — the store must never reach a state where nobody
- * can administer it). `administrator`, `mid-admin`, `manager` and `cashier` are
+ * can administer it). `administrator`, `mid-admin`, `manager`, `cashier` and `branch` are
  * editable defaults so existing staff mapped onto them keep working but a store
  * can tune them.
  */
@@ -106,6 +106,29 @@ export const DEFAULT_ROLES = [
     locationBound: true,
     isSystem: false,
     color: 'bg-emerald-500/15 text-emerald-400',
+  },
+  {
+    // A branch login: one shared Staff account per branch, created from the
+    // Add/Edit Branch form and tied to that branch via `branchId`. It reuses
+    // the ordinary staff auth (email/password, forgot-password; NO POS passcode) —
+    // there is no parallel branch auth. Permissions are exactly the cashier
+    // set: sell and view at its own location, nothing to manage. In
+    // particular no `pos:any-branch`, so it is locked to its branch, and no
+    // `pos:discount`, so discounts/tax waivers stay manager-level.
+    key: 'branch',
+    name: 'Branch',
+    description: 'Shared login for one branch, tied to that location',
+    permissions: [
+      'pos',
+      'products:view',
+      'stock:view',
+      'orders:view',
+      'customers:view',
+      'branches:view',
+    ],
+    locationBound: true,
+    isSystem: false,
+    color: 'bg-sky-500/15 text-sky-400',
   },
 ];
 

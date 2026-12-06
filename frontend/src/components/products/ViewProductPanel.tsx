@@ -5,7 +5,7 @@ import { SectionBar } from '@/components/shared/SectionBar';
 import toast from 'react-hot-toast';
 import { Barcode } from '@/components/ui/Barcode';
 import { printBarcodeLabel } from '@/lib/utils/barcodeLabel';
-import { Product, getProductCategoryName, getProductCategoryId, categoryPathLabel } from '@/lib/api/products';
+import { Product, getProductCategoryName, getProductCategoryId, categoryPathLabel, enabledStones } from '@/lib/api/products';
 import { useCategories } from '@/lib/hooks';
 
 interface ViewProductPanelProps {
@@ -182,6 +182,22 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
               <div className="mt-2 text-[11px] text-subtle">
                 {product.sex ? `${product.sex === 'female' ? 'Female' : 'Male'} sizes · ` : ''}
                 Total stock across all locations: {totalStock}
+              </div>
+            </div>
+          )}
+
+          {enabledStones(product.stones).length > 0 && (
+            <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-lg p-3">
+              <div className="form-label">Stones</div>
+              <div className="space-y-1.5 mt-2">
+                {enabledStones(product.stones).map(stone => (
+                  <div key={stone.key} className="flex items-center gap-2 flex-wrap">
+                    <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-[var(--surface)] border border-[var(--border-strong)] text-[12px] text-[var(--text)]">
+                      <span className="font-semibold">{stone.label}: {stone.typeLabel}</span>
+                    </span>
+                    {stone.details && <span className="text-[12px] text-muted">{stone.details}</span>}
+                  </div>
+                ))}
               </div>
             </div>
           )}

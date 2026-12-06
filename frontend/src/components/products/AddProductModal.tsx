@@ -3,12 +3,13 @@ import { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { Modal } from '@/components/ui/Modal';
 import toast from 'react-hot-toast';
-import { ProductForm, ProductFormData, emptyFormData, cleanSizeStocks, deriveSizeLabel, sizeSelectionError } from './ProductForm';
+import { ProductForm, ProductFormData, emptyFormData, cleanSizeStocks, deriveSizeLabel, sizeSelectionError, cleanStones, stoneSelectionError } from './ProductForm';
 import { useCategories } from '@/lib/hooks';
 import { generateUniqueBarcode, barcodeFormatError } from '@/lib/utils/barcode';
 import {
-  productsApi, effectiveSizeRequirement, topLevelCategories, childCategories,
-  type Category,
+  productsApi, effectiveSizeRequirement, effectiveStoneRequirement, topLevelCategories, childCategories,
+  emptyProductStones,
+  type Category, type ProductStones,
 } from '@/lib/api/products';
 import { useCan } from '@/lib/auth/can';
 
@@ -19,6 +20,8 @@ interface AddProductFormData {
   size: string;
   sex?: '' | 'female' | 'male';
   sizeStocks?: { size: string; quantity: number }[];
+  /** Both disabled unless the subcategory has stones enabled. */
+  stones: ProductStones;
   colour: string;
   barcode: string;
   sellingPrice: number;
@@ -65,11 +68,12 @@ const generateProductCode = (): string => {
   return `PRD-${timestamp}-${random}`;
 };
 
-/** "Ring sizes" / "Custom sizes" / "No sizes" for a category's effective rule. */
+/** "Ring sizes · Stones" / "No sizes — plain stock" for effective rules. */
 function sizeRuleLabel(categories: Category[], category: Category): string {
   const effective = effectiveSizeRequirement(categories, category);
-  if (!effective.requiresSize) return 'No sizes — plain stock';
-  return effective.sizeProfile === 'ring' ? 'Ring sizes (female/male)' : 'Custom sizes';
+  const stones = effectiveStoneRequirement(categories, category).hasStones ? ' · Stones' : '';
+  if (!effective.requiresSize) return `No sizes — plain stock${stones}`;
+  return `${effective.sizeProfile === 'ring' ? 'Ring sizes (female/male)' : 'Custom sizes'}${stones}`;
 }
 
 export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd, onOpenCategories }: AddProductModalProps) {
@@ -231,6 +235,18 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd, on
       }
     }
 
+    // Stones follow the subcategory too: changing to one without
+    // stones clears recorded stones, announced on step 2.
+    if (previous && previous.id !== selectedChild.id &&
+      !effectiveStoneRequirement(categories, selectedChild).hasStones) {
+      const currentStones = getValues('stones');
+      if (currentStones?.mainStone?.enabled || currentStones?.sideStone?.enabled) {
+        setValue('stones', emptyProductStones());
+        const stoneText = `${selectedParent.name} › ${selectedChild.name} does not have stones enabled, so the main/side stones were cleared.`;
+        setConversionNotice(prev => (prev ? `${prev} ${stoneText}` : stoneText));
+      }
+    }
+
     setValue('category', selectedChild.id, { shouldDirty: true });
     clearErrors('category');
     setSubmitError(null);
@@ -279,6 +295,12 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd, on
       return false;
     }
     const effective = effectiveSizeRequirement(categories, category);
+    const stoneError = stoneSelectionError(
+      effectiveStoneRequirement(categories, category).hasStones, data);
+    if (stoneError) {
+      setError('stones', { type: 'manual', message: stoneError });
+      hasErrors = true;
+    }
     const sizeError = sizeSelectionError(effective, data);
     if (sizeError) {
       setError('sizeStocks', { type: 'manual', message: sizeError });
@@ -317,6 +339,9 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd, on
     // Non-sized: explicitly no sizes, so the product saves as single units.
     const sizeStocks = isSized ? cleanSizeStocks(formData.sizeStocks) : [];
     const sex = isSized && effective.sizeProfile === 'ring' ? formData.sex : '';
+    const stones = effectiveStoneRequirement(categories, category).hasStones
+      ? cleanStones(formData.stones)
+      : emptyProductStones();
 
     const payload = (barcodeValue: string): AddProductFormData => ({
       productCode,
@@ -325,6 +350,7 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd, on
       size: isSized ? deriveSizeLabel(sex, sizeStocks) : '',
       sex,
       sizeStocks,
+      stones,
       colour: formData.colour.trim(),
       barcode: barcodeValue,
       sellingPrice,
@@ -522,7 +548,7 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd, on
             First choose a <span className="font-semibold text-[var(--text)]">parent category</span>, then a{' '}
             <span className="font-semibold text-[var(--text)]">subcategory</span> under it. Products are added
             under a subcategory — a parent category only groups subcategories and cannot be selected for a
-            product. The product form then matches the subcategory (sizes, or plain stock).
+            product. The product form then matches the subcategory (sizes and stones, or plain stock).
           </p>
 
           {categoriesLoading ? (
@@ -570,6 +596,7 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd, on
                           {parent.requiresSize
                             ? ` · needs ${parent.sizeProfile === 'ring' ? 'ring' : 'custom'} sizes`
                             : ''}
+                          {parent.hasStones ? ' · has stones' : ''}
                         </span>
                       </button>
                       {!hasChildren && (

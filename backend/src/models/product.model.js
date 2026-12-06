@@ -9,6 +9,30 @@ const sizeStockSchema = new Schema(
   { _id: false }
 );
 
+/**
+ * One stone slot (main or side). Only meaningful when the product's
+ * category enables stones (Category.hasStones, inherited parent →
+ * child); the controller enforces that, plus "enabled ⇒ valid type".
+ * A disabled stone is always stored with type '' and details ''.
+ * `details` is free text (carat / clarity / colour / count) and is
+ * also where an 'other' stone is named (e.g. "Sapphire, 1.2ct").
+ */
+const stoneSchema = new Schema(
+  {
+    enabled: { type: Boolean, default: false },
+    type: {
+      type: String,
+      trim: true,
+      enum: ['', 'diamond', 'cubic-zirconia', 'moissanite', 'other'],
+      default: '',
+    },
+    details: { type: String, trim: true, default: '' },
+  },
+  { _id: false }
+);
+
+const emptyStone = () => ({ enabled: false, type: '', details: '' });
+
 const productSchema = new Schema(
   {
     name: { type: String, required: true, trim: true },
@@ -24,6 +48,19 @@ const productSchema = new Schema(
     // stock lives in sized Stock rows, one per branch+size, and these
     // quantities are the company-wide sum per size. Empty = unsized.
     sizeStocks: { type: [sizeStockSchema], default: [] },
+    // Main/side stones for stone-category products (e.g. rings). Each
+    // slot toggles independently; both disabled = no stones, which is
+    // the default so existing products are unaffected.
+    stones: {
+      type: new Schema(
+        {
+          mainStone: { type: stoneSchema, default: emptyStone },
+          sideStone: { type: stoneSchema, default: emptyStone },
+        },
+        { _id: false }
+      ),
+      default: () => ({ mainStone: emptyStone(), sideStone: emptyStone() }),
+    },
     colour: { type: String, trim: true },
     price: { type: Number, required: true, min: 0 },
     costPrice: { type: Number, min: 0 },

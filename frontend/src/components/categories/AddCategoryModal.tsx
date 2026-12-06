@@ -25,7 +25,7 @@ export function AddCategoryModal({ isOpen, onClose, onAdd, categories, initialPa
    * (encouraged, not forced — "Done" closes as before).
    */
   const [createdParent, setCreatedParent] = useState<{
-    id: string; name: string; requiresSize: boolean; sizeProfile: 'ring' | 'custom';
+    id: string; name: string; requiresSize: boolean; sizeProfile: 'ring' | 'custom'; hasStones: boolean;
   } | null>(null);
   const [showSubcategoryPrompt, setShowSubcategoryPrompt] = useState(false);
   const {
@@ -46,6 +46,7 @@ export function AddCategoryModal({ isOpen, onClose, onAdd, categories, initialPa
         name: createdParent.name,
         requiresSize: createdParent.requiresSize,
         sizeProfile: createdParent.requiresSize ? createdParent.sizeProfile : 'none',
+        hasStones: createdParent.hasStones,
       } as unknown as CategoryDisplay]
     : parentOptions;
   const initialParent = initialParentId ? categories.find(c => c.id === initialParentId) : undefined;
@@ -61,6 +62,7 @@ export function AddCategoryModal({ isOpen, onClose, onAdd, categories, initialPa
         parentId: initialParent?.id ?? '',
         requiresSize: initialParent?.requiresSize ?? false,
         sizeProfile: initialParent?.sizeProfile === 'custom' ? 'custom' : 'ring',
+        hasStones: initialParent?.hasStones ?? false,
       });
       setSubmitError(null);
     }
@@ -100,6 +102,7 @@ export function AddCategoryModal({ isOpen, onClose, onAdd, categories, initialPa
         parentId: formData.parentId || null,
         requiresSize: formData.requiresSize,
         sizeProfile: formData.requiresSize ? formData.sizeProfile : 'none',
+        hasStones: formData.hasStones,
       }) as { id?: string } | undefined;
       if (!formData.parentId && created?.id) {
         // New parent category: prompt for a subcategory under it,
@@ -109,6 +112,7 @@ export function AddCategoryModal({ isOpen, onClose, onAdd, categories, initialPa
           name: formData.name.trim(),
           requiresSize: formData.requiresSize,
           sizeProfile: formData.sizeProfile,
+          hasStones: formData.hasStones,
         });
         setShowSubcategoryPrompt(true);
         return;
@@ -137,6 +141,7 @@ export function AddCategoryModal({ isOpen, onClose, onAdd, categories, initialPa
       parentId: createdParent.id,
       requiresSize: createdParent.requiresSize,
       sizeProfile: createdParent.sizeProfile,
+      hasStones: createdParent.hasStones,
     });
     setSubmitError(null);
     setShowSubcategoryPrompt(false);

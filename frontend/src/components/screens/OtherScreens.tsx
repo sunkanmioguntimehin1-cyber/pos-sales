@@ -488,6 +488,13 @@ function SecuritySettings() {
       </div>
 
       <SectionBar title="POS Passcode" className="mb-4" />
+      {user?.role === 'branch' ? (
+        <div className={hintCls} style={hintStyle}>
+          Branch logins have no POS passcode. Only staff assigned to this branch
+          can sell, using their own passcode at the till.
+        </div>
+      ) : (
+      <>
       <div className="grid grid-cols-1 gap-3.5 mb-5 max-w-sm">
         {hasPin && (
           <div>
@@ -556,6 +563,8 @@ function SecuritySettings() {
           {setMyPin.isPending ? "Saving..." : hasPin ? "Update Passcode" : "Create Passcode"}
         </button>
       </div>
+      </>
+      )}
     </>
   );
 }

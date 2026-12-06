@@ -82,10 +82,10 @@ export const staffApi = {
   delete: (staffId: string) =>
     api.delete<{ message: string }>(`/api/staff/${staffId}`).then(res => res.data),
 
-  verifyPin: (staffId: string, pin: string) =>
+  verifyPin: (staffId: string, pin: string, branchId?: string) =>
     api.post<{ success: boolean; staff: { id: string; name: string; role: string } }>(
       '/api/staff/verify-pin',
-      { staffId, pin }
+      { staffId, pin, branchId }
     ).then(res => res.data),
 
   /**

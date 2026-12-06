@@ -91,7 +91,7 @@ export function OrderDetailPanel({ isOpen, onClose, order }: OrderDetailPanelPro
     <SidePanel
       isOpen={isOpen}
       onClose={onClose}
-      title={`Order #${order.orderNumber}`}
+      title={`Sale #${order.orderNumber}`}
       width="560px"
       footer={
         <>
@@ -105,7 +105,7 @@ export function OrderDetailPanel({ isOpen, onClose, order }: OrderDetailPanelPro
       }
     >
       <div className="flex flex-col gap-4">
-        <SectionBar title="Order summary" />
+        <SectionBar title="Sale summary" />
         {/* Header fields */}
         <div className="card p-4">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">

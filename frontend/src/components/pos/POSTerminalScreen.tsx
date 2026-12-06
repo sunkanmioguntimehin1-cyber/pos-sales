@@ -72,11 +72,9 @@ export function POSTerminalScreen() {
   });
   const { data: categories = [] } = useCategories();
   const { data: customers = [] } = useCustomers({ limit: 1000 });
-  // Only staff who work at the till's location (plus admins, who the backend
-  // always includes). Without this, a cashier based at another branch could
-  // ring up a sale here, and their orders would be attributed to the wrong
-  // stock. `branchId` is sanitised inside the hook, so the "All Locations"
-  // selection falls back to everyone.
+  // Only staff who work at the till's location — branch logins excluded by
+  // the backend, and nobody based elsewhere (manager/super admin included)
+  // is offered. Only staff of this branch can sell here.
   const { data: staffList = [] } = useStaff({
     status: 'active',
     branchId: activeBranch?.id,
@@ -932,6 +930,8 @@ export function POSTerminalScreen() {
         onClose={() => setIsStaffModalOpen(false)}
         onSelect={handleStaffSelect}
         staffList={staffList}
+        branchId={activeBranch?.id}
+        branchName={activeBranch?.name}
       />
 
       {/* Receipt Modal — keyed per sale so its state (email, sent) starts fresh */}

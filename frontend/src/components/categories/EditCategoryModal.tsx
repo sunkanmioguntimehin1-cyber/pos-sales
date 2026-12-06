@@ -35,6 +35,7 @@ export function EditCategoryModal({ isOpen, onClose, category, onUpdate, categor
         parentId: category.parentId ?? '',
         requiresSize: category.requiresSize,
         sizeProfile: category.sizeProfile === 'custom' ? 'custom' : 'ring',
+        hasStones: category.hasStones,
       });
       setSubmitError(null);
     }
@@ -77,6 +78,7 @@ export function EditCategoryModal({ isOpen, onClose, category, onUpdate, categor
         parentId: formData.parentId || null,
         requiresSize: formData.requiresSize,
         sizeProfile: formData.requiresSize ? formData.sizeProfile : 'none',
+        hasStones: formData.hasStones,
       });
       handleClose();
     } catch (error) {

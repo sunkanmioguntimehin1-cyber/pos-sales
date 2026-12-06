@@ -3,7 +3,7 @@ import { Staff } from '../models/staff.model.js';
 import { Branch } from '../models/branch.model.js';
 import { Role } from '../models/role.model.js';
 import { getHeadOfficeId } from '../services/stock.service.js';
-import { getRoleByKey, getRolesMap, getNonLocationBoundRoleKeys } from '../services/role.service.js';
+import { getRoleByKey, getRolesMap } from '../services/role.service.js';
 import { respondWithError } from '../utils/respondWithError.js';
 import { parsePagination, paginationMeta } from '../utils/pagination.js';
 
@@ -65,6 +65,17 @@ function isValidPin(pin) {
 }
 
 const PIN_FORMAT_ERROR = 'Passcode must be 4 to 6 digits';
+
+/**
+ * A branch login is a shared till account, not a person: it has no POS
+ * passcode, never appears in the staff picker, and is never the seller of
+ * record. Only staff assigned to that branch sell, attributed by their own
+ * passcode. Branch logins are managed from Edit Branch (super admin only),
+ * not from Staff management.
+ */
+export const BRANCH_ROLE_KEY = 'branch';
+const BRANCH_LOGIN_ERROR =
+  'Branch logins have no POS passcode — only staff assigned to that branch can sell. Manage the branch login from Edit Branch (super admin only).';
 
 /**
  * Strip the password/PIN hashes before sending a staff record to a client.
@@ -149,6 +160,12 @@ export async function getStaff(req, res) {
 
     if (role && role !== 'all') {
       filter.role = role;
+    } else {
+      // Branch logins are not staff members: keep them out of the Staff
+      // list, its counts and the POS picker. They are shown as the login
+      // on their branch instead. (Explicitly filtering role=branch still
+      // returns them for admin diagnostics.)
+      filter.role = { $ne: BRANCH_ROLE_KEY };
     }
 
     if (status && status !== 'all') {
@@ -156,12 +173,13 @@ export async function getStaff(req, res) {
     }
 
     if (branchId && branchId !== 'all') {
-      // Staff assigned to this location, plus anyone whose role is not
-      // location-bound (one role can say "works anywhere" — the old hard-coded
-      // `role === 'admin'` exemption generalised). Excluding them would leave a
-      // till with nobody able to ring up a sale whenever its cashier is away.
-      const exemptKeys = await getNonLocationBoundRoleKeys();
-      filter.$or = [{ branchId }, { role: { $in: exemptKeys } }];
+      // Exactly the staff who work at this location. The POS picker uses
+      // this filter: only staff of the selling branch can be attributed a
+      // sale there, whatever their role — a manager or super admin based
+      // elsewhere must pick a staff member of this branch. Legacy records
+      // with no branchId are filed at head office on boot, so an exact
+      // match is correct once backfilled.
+      filter.branchId = branchId;
     }
 
     if (search) {
@@ -225,6 +243,13 @@ export async function createStaff(req, res) {
 
     if (!name || !role) {
       res.status(400).json({ error: 'Name and role are required' });
+      return;
+    }
+
+    if (role === BRANCH_ROLE_KEY) {
+      res.status(400).json({
+        error: 'Branch logins are created from Add Branch (super admin only), not Staff management',
+      });
       return;
     }
 
@@ -297,6 +322,17 @@ export async function updateStaff(req, res) {
     const staff = await Staff.findById(staffId);
     if (!staff) {
       res.status(404).json({ error: 'Staff not found' });
+      return;
+    }
+
+    if (staff.role === BRANCH_ROLE_KEY) {
+      res.status(403).json({ error: BRANCH_LOGIN_ERROR });
+      return;
+    }
+    if (role === BRANCH_ROLE_KEY) {
+      res.status(400).json({
+        error: 'A staff member cannot be turned into a branch login — branch logins are created from Add Branch (super admin only)',
+      });
       return;
     }
 
@@ -414,6 +450,11 @@ export async function resetStaffPin(req, res) {
       return;
     }
 
+    if (staff.role === BRANCH_ROLE_KEY) {
+      res.status(403).json({ error: BRANCH_LOGIN_ERROR });
+      return;
+    }
+
     const targetPermissions = await permissionsOfRole(staff.role);
     if (!isSubset(targetPermissions, callerPermissions(req))) {
       res.status(403).json({
@@ -440,6 +481,11 @@ export async function deleteStaff(req, res) {
     const staff = await Staff.findById(staffId);
     if (!staff) {
       res.status(404).json({ error: 'Staff not found' });
+      return;
+    }
+
+    if (staff.role === BRANCH_ROLE_KEY) {
+      res.status(403).json({ error: BRANCH_LOGIN_ERROR });
       return;
     }
 
@@ -473,7 +519,7 @@ export async function deleteStaff(req, res) {
 
 export async function verifyPin(req, res) {
   try {
-    const { staffId, pin } = req.body;
+    const { staffId, pin, branchId } = req.body;
 
     if (!staffId || !pin) {
       res.status(400).json({ error: 'Staff ID and PIN required' });
@@ -484,6 +530,25 @@ export async function verifyPin(req, res) {
     if (!staff) {
       res.status(404).json({ error: 'Staff not found' });
       return;
+    }
+
+    if (staff.role === BRANCH_ROLE_KEY) {
+      res.status(403).json({ error: BRANCH_LOGIN_ERROR });
+      return;
+    }
+
+    // When the till names its branch, only staff assigned to that branch
+    // may be verified for a sale there (legacy null branch = head office).
+    if (branchId) {
+      const staffBranchId = staff.branchId
+        ? String(staff.branchId)
+        : String(await getHeadOfficeId());
+      if (staffBranchId !== String(branchId)) {
+        res.status(403).json({
+          error: 'Only staff assigned to this branch can sell here — select a staff member of this branch',
+        });
+        return;
+      }
     }
 
     if (!staff.pinHash) {
@@ -536,6 +601,11 @@ export async function setMyPin(req, res) {
     const staff = await Staff.findById(req.user.userId);
     if (!staff) {
       res.status(404).json({ error: 'Staff not found' });
+      return;
+    }
+
+    if (staff.role === BRANCH_ROLE_KEY) {
+      res.status(403).json({ error: BRANCH_LOGIN_ERROR });
       return;
     }
 

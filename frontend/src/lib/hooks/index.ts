@@ -13,7 +13,7 @@ export {
   getOrderCustomerName, getOrderStaffName, getOrderBranchName,
 } from './useOrders';
 export { useCustomers, useCustomersPaged, useCustomer, useCreateCustomer, useUpdateCustomer, useDeleteCustomer, type Customer } from './useCustomers';
-export { useBranches, useBranch, useActiveBranch, useCreateBranch, useUpdateBranch, useDeleteBranch, type Branch } from './useBranches';
+export { useBranches, useBranch, useBranchDashboard, useActiveBranch, useCreateBranch, useUpdateBranch, useDeleteBranch, type Branch } from './useBranches';
 export {
   useTransfers, useCreateTransfer, type StockTransfer,
   getTransferFromName, getTransferToName, getTransferStaffName, getTransferCounterparty,

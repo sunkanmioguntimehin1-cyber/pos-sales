@@ -8,10 +8,12 @@ import { MOVEMENTS_KEY } from './useStockMovements';
 export type {
   Product, Category, CreateProductData, ProductStockLevel, StockReceiveReason,
   SizeProfile, CreateCategoryData, UpdateCategoryData, ProductSizeStock, ProductSex, EffectiveSizeRequirement,
+  ProductStones, ProductStone, StoneType, EffectiveStoneRequirement,
 } from '@/lib/api/products';
 export {
   getProductCategoryName, getProductCategoryId, categoryPathLabel, categoryTreeRows,
   topLevelCategories, childCategories, sizeProfileLabel, isSizedProduct, effectiveSizeRequirement,
+  effectiveStoneRequirement, enabledStones, stoneTypeLabel,
 } from '@/lib/api/products';
 
 const PRODUCTS = ['products'] as const;
@@ -109,7 +111,7 @@ export function useUpdateProduct() {
         if (cat) {
           patch.categoryId = {
             _id: cat.id, id: cat.id, name: cat.name, color: cat.color ?? '',
-            parentId: cat.parentId, requiresSize: cat.requiresSize, sizeProfile: cat.sizeProfile,
+            parentId: cat.parentId, requiresSize: cat.requiresSize, sizeProfile: cat.sizeProfile, hasStones: cat.hasStones,
           };
         }
       }

@@ -11,6 +11,8 @@ export interface CategoryFormData {
   requiresSize: boolean;
   /** Only meaningful when requiresSize; saved as 'none' otherwise. */
   sizeProfile: 'ring' | 'custom';
+  /** Products may record main/side stones (inherited from parent if on there). */
+  hasStones: boolean;
 }
 
 export const emptyCategoryFormData: CategoryFormData = {
@@ -20,6 +22,7 @@ export const emptyCategoryFormData: CategoryFormData = {
   parentId: '',
   requiresSize: false,
   sizeProfile: 'ring',
+  hasStones: false,
 };
 
 const inputCls = "input w-full";
@@ -33,7 +36,7 @@ interface CategoryFormProps {
     description?: { message?: string };
   };
   /** Top-level categories this one may sit under (two levels max). */
-  parentOptions: { id: string; name: string; requiresSize?: boolean; sizeProfile?: string }[];
+  parentOptions: { id: string; name: string; requiresSize?: boolean; sizeProfile?: string; hasStones?: boolean }[];
   /** True when editing a category that already has subcategories. */
   parentLocked?: boolean;
 }
@@ -194,6 +197,37 @@ export function CategoryForm({ control, errors, parentOptions, parentLocked = fa
           />
         </div>
       )}
+
+      <SectionBar title="Stones" />
+      {parent?.hasStones && (
+        <div className="rounded-lg border border-[color-mix(in_srgb,var(--warning)_40%,transparent)] bg-[var(--warning-soft)] px-3 py-2.5 text-[12px] text-[var(--text)]">
+          <span className="font-semibold">{parent.name} already has stones enabled.</span>{' '}
+          Products in this subcategory inherit that rule even if the box below is off.
+        </div>
+      )}
+      <Controller
+        name="hasStones"
+        control={control}
+        render={({ field }) => (
+          <label className="flex items-start gap-3 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 py-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={field.value}
+              onChange={e => field.onChange(e.target.checked)}
+              className="mt-0.5 w-4 h-4 accent-[var(--primary)] cursor-pointer"
+            />
+            <span>
+              <span className="block text-[13px] font-semibold text-[var(--text)]">Products in this category have stones</span>
+              <span className="block text-[11px] text-subtle mt-0.5">
+                Each product can record a main stone and/or side stones (diamond, cubic zirconia,
+                moissanite or other, with carat/clarity details). For example, Jewellery › Rings
+                enables ring sizes above and stones here. Stones stay optional per product — a
+                plain band can have none. Leave off for products with no stones.
+              </span>
+            </span>
+          </label>
+        )}
+      />
     </div>
   );
 }

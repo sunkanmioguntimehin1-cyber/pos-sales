@@ -13,7 +13,7 @@ interface ShellProps {
 const PAGE_META: Record<string, [string, string, string]> = {
   dashboard:  ['Dashboard',    'Live overview of your store performance', 'Overview'],
   pos:        ['POS Terminal', 'Process sales and manage transactions', 'Overview'],
-  orders:     ['Orders',       'View and manage all transactions', 'Overview'],
+  orders:     ['Sales',        'View and manage all sales transactions', 'Overview'],
   products:   ['Products',     'Manage your product catalog', 'Overview'],
   categories: ['Categories',   'Organize products into categories', 'Overview'],
   inventory:  ['Inventory',    'Track stock levels and movements', 'Operations'],
@@ -93,7 +93,7 @@ export function Shell({ children, defaultTab = 'dashboard' }: ShellProps) {
           [
             { id: 'dashboard', label: 'Home', Icon: IconDashboard },
             { id: 'pos', label: 'POS', Icon: IconPOS },
-            { id: 'orders', label: 'Orders', Icon: IconOrders },
+            { id: 'orders', label: 'Sales', Icon: IconOrders },
             { id: 'products', label: 'Products', Icon: IconProducts },
             { id: 'customers', label: 'Customers', Icon: IconCustomers },
           ] as const
