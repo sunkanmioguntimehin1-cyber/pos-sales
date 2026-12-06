@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { PaymentMethodSettings } from "@/components/settings/PaymentMethodSettings";
 import {
   useOrders, useProducts, useCustomers, useStore, useUpdateStore,
@@ -34,6 +34,21 @@ export function ReportsScreen() {
   const { data: products = [] } = useProducts({ limit: 1000 });
   const { data: customers = [] } = useCustomers({ limit: 1000 });
   const [openReport, setOpenReport] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  // The open report expands in place under its card's row. If that puts it
+  // mostly below the fold, scroll it into view so the click visibly does
+  // something; if it is already on screen, leave the scroll position alone.
+  useEffect(() => {
+    if (!openReport) return;
+    const raf = requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      if (panel && panel.getBoundingClientRect().top > window.innerHeight - 180) {
+        panel.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [openReport]);
 
   const completed = useMemo(() => orders.filter((o) => o.status === "completed"), [orders]);
   const rangeLabel = useMemo(() => {
@@ -157,93 +172,121 @@ export function ReportsScreen() {
     ];
   }, [completed, products, customers, canViewCost]);
 
-  const active = reports.find((r) => r.id === openReport);
-
   return (
     <div className="flex flex-col gap-4">
       <SectionBar title="Reports" />
       <p className="text-[12px] text-subtle">
         {ordersLoading ? "Loading orders…" : rangeLabel}. Product and customer figures use the
-        current catalogue and customer list (up to 1,000 rows each).
+        current catalogue and customer list (up to 1,000 rows each). Select a report card to
+        open it; select it again to close it.
       </p>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {reports.map((r) => (
-          <div
-            key={r.id}
-            className="card flex flex-col p-5"
-          >
-            <div className="mb-3 text-[32px]">{r.icon}</div>
-            <div className="mb-1.5 text-[13px] font-bold text-[var(--text)]">{r.name}</div>
-            <div className="mb-3.5 flex-1 text-[11px] leading-relaxed text-muted">{r.desc}</div>
-            {r.unavailable ? (
-              <>
-                <button
-                  disabled
-                  title={r.unavailable}
-                  className="btn btn-secondary btn-sm cursor-not-allowed self-start opacity-50"
+      {/* grid-flow-dense lets the full-width open panel sit directly under the
+          clicked card's row while the remaining cards fill that row. */}
+      <div className="grid grid-flow-dense grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {reports.map((r) => {
+          const isOpen = openReport === r.id;
+          return (
+            <Fragment key={r.id}>
+              {/* The whole card is the button: native <button> gives focus,
+                  Enter/Space activation and aria-expanded for free. */}
+              <button
+                type="button"
+                onClick={() => setOpenReport((prev) => (prev === r.id ? null : r.id))}
+                aria-expanded={isOpen}
+                aria-controls={`report-panel-${r.id}`}
+                className={`card card-interactive flex cursor-pointer flex-col p-5 text-left ${
+                  isOpen
+                    ? "border-[var(--primary)] bg-[var(--primary-soft)] shadow-[var(--ring)]"
+                    : ""
+                }`}
+              >
+                <span className="mb-3 block text-[32px]" aria-hidden="true">{r.icon}</span>
+                <span className="mb-1.5 block text-[13px] font-bold text-[var(--text)]">{r.name}</span>
+                <span className="mb-3.5 block flex-1 text-[11px] leading-relaxed text-muted">{r.desc}</span>
+                <span
+                  className={`btn btn-sm self-start ${isOpen ? "btn-primary" : "btn-secondary"}`}
+                  aria-hidden="true"
                 >
-                  Not available yet
-                </button>
-                <p className="mt-2 text-[11px] text-subtle">{r.unavailable}</p>
-              </>
-            ) : (
-              <button
-                onClick={() => setOpenReport(openReport === r.id ? null : r.id)}
-                className="btn btn-secondary btn-sm self-start"
-              >
-                {openReport === r.id ? "Hide report" : "Generate Report →"}
+                  {r.unavailable
+                    ? isOpen
+                      ? "Hide explanation ↑"
+                      : "Not available yet — why?"
+                    : isOpen
+                      ? "Hide report ↑"
+                      : "Generate Report →"}
+                </span>
               </button>
-            )}
-          </div>
-        ))}
-      </div>
 
-      {active && !active.unavailable && (
-        <div className="card overflow-hidden">
-          <SectionBar
-            title={active.name}
-            className="rounded-none"
-            action={
-              <button
-                onClick={() => downloadCsv(datedCsvName(`report-${active.id}`), active.headers, active.rows)}
-                disabled={active.rows.length === 0}
-                className="btn btn-secondary btn-sm disabled:opacity-40"
-              >
-                Download CSV
-              </button>
-            }
-          />
-          <p className="px-4 pt-3 text-[11px] text-subtle">{rangeLabel}</p>
-          {active.rows.length === 0 ? (
-            <p className="p-4 text-[13px] text-muted">No data for this report yet.</p>
-          ) : (
-            <div className="scroll-area overflow-x-auto p-2">
-              <table className="table">
-                <thead>
-                  <tr>
-                    {active.headers.map((h, i) => (
-                      <th key={h} className={i > 0 ? "text-right" : undefined}>{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {active.rows.map((row, i) => (
-                    <tr key={i}>
-                      {row.map((cell, j) => (
-                        <td key={j} className={j > 0 ? "text-right tabular-nums" : "font-medium"}>
-                          {typeof cell === "string" && /^\d+\.\d{2}$/.test(cell)
-                            ? formatMoney(Number(cell))
-                            : String(cell ?? "")}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
+              {isOpen && (
+                <div
+                  ref={panelRef}
+                  id={`report-panel-${r.id}`}
+                  role="region"
+                  aria-label={r.name}
+                  className="card animate-fade-up col-span-full scroll-mt-4 overflow-hidden"
+                >
+                  {r.unavailable ? (
+                    <>
+                      <SectionBar title={r.name} className="rounded-none" />
+                      <p className="p-4 text-[13px] leading-relaxed text-muted">{r.unavailable}</p>
+                    </>
+                  ) : (
+                    <>
+                      <SectionBar
+                        title={r.name}
+                        className="rounded-none"
+                        action={
+                          <button
+                            type="button"
+                            onClick={() => downloadCsv(datedCsvName(`report-${r.id}`), r.headers, r.rows)}
+                            disabled={r.rows.length === 0}
+                            title={r.rows.length === 0 ? "Nothing to download yet" : undefined}
+                            className="btn btn-secondary btn-sm disabled:opacity-40"
+                          >
+                            Download CSV
+                          </button>
+                        }
+                      />
+                      <p className="px-4 pt-3 text-[11px] text-subtle">{rangeLabel}</p>
+                      {r.rows.length === 0 ? (
+                        <p className="p-4 text-[13px] text-muted">
+                          No data for this report yet — there is nothing to show or download
+                          until matching records exist.
+                        </p>
+                      ) : (
+                        <div className="scroll-area overflow-x-auto p-2">
+                          <table className="table">
+                            <thead>
+                              <tr>
+                                {r.headers.map((h, i) => (
+                                  <th key={h} className={i > 0 ? "text-right" : undefined}>{h}</th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {r.rows.map((row, i) => (
+                                <tr key={i}>
+                                  {row.map((cell, j) => (
+                                    <td key={j} className={j > 0 ? "text-right tabular-nums" : "font-medium"}>
+                                      {typeof cell === "string" && /^\d+\.\d{2}$/.test(cell)
+                                        ? formatMoney(Number(cell))
+                                        : String(cell ?? "")}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </Fragment>
+          );
+        })}
+      </div>
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { useState, useRef, DragEvent, ChangeEvent } from 'react';
 import { Control, FieldErrors, Controller, useWatch } from 'react-hook-form';
 import { IconX, IconUpload } from '@/components/ui/Icons';
 import { Barcode } from '@/components/ui/Barcode';
+import { barcodeFormatError } from '@/lib/utils/barcode';
 import { useCategories, useStore } from '@/lib/hooks';
 import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
 
@@ -69,11 +70,22 @@ interface ProductFormProps {
    * hidden so products can still be created without exposing margins.
    */
   canViewCost?: boolean;
-  /** Auto-generated EAN-13 barcode to preview (Add generates, Edit shows stored). */
+  /**
+   * Barcode value owned by the parent modal: Add generates an EAN-13 on
+   * open, Edit seeds the stored value. Pass `undefined` to hide the field.
+   */
   barcode?: string;
+  /** Called when the user types/scans a manufacturer barcode instead. */
+  onBarcodeChange?: (barcode: string) => void;
+  /** Called by the Regenerate button (Add form; Edit when replacing). */
+  onRegenerateBarcode?: () => void;
+  /** Submit-time barcode error from the parent (e.g. duplicate barcode). */
+  barcodeError?: string | null;
+  /** Informational note from the parent (e.g. auto-regenerated after a clash). */
+  barcodeNotice?: string | null;
 }
 
-export function ProductForm({ control, errors, imagePreview, setImagePreview, isEdit = false, showTax = false, canViewCost = true, barcode }: ProductFormProps) {
+export function ProductForm({ control, errors, imagePreview, setImagePreview, isEdit = false, showTax = false, canViewCost = true, barcode, onBarcodeChange, onRegenerateBarcode, barcodeError, barcodeNotice }: ProductFormProps) {
   // Categories live in the database; the previous hardcoded name list meant the
   // submitted value could never be a valid categoryId.
   const { data: categories = [] } = useCategories();
@@ -274,13 +286,51 @@ export function ProductForm({ control, errors, imagePreview, setImagePreview, is
         </div>
       </div>
 
-      {barcode && (
+      {barcode !== undefined && (
         <div className="mb-4">
-          <label className={labelCls}>Barcode</label>
-          <div className="flex items-center gap-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg p-3">
-            <Barcode value={barcode} height={36} width={1.5} displayValue />
-            <span className="text-[10px] text-subtle">{isEdit ? 'Stored barcode' : 'Auto-generated, scannable'}</span>
+          <label className={labelCls}>Barcode *</label>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={barcode}
+              onChange={(e) => onBarcodeChange?.(e.target.value)}
+              readOnly={!onBarcodeChange}
+              autoComplete="off"
+              spellCheck={false}
+              className={`${barcodeError || (barcode.trim() && barcodeFormatError(barcode)) ? inputErrorCls : inputCls} font-mono tracking-wider`}
+              placeholder="Scan or type the manufacturer barcode"
+              aria-label="Barcode"
+            />
+            {onRegenerateBarcode && (
+              <button
+                type="button"
+                onClick={onRegenerateBarcode}
+                className="h-9 px-3 shrink-0 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-lg text-[12px] font-semibold transition-all"
+              >
+                Regenerate
+              </button>
+            )}
           </div>
+          <div className="flex items-center gap-3 bg-white border border-[var(--border-strong)] rounded-lg p-2 mt-2 min-h-[64px]">
+            {barcode.trim() && !barcodeFormatError(barcode) ? (
+              <Barcode value={barcode.trim()} height={40} width={1.5} displayValue />
+            ) : (
+              <span className="text-[11px] text-subtle px-1">Enter a valid barcode to preview it</span>
+            )}
+            <span className="text-[10px] text-subtle">
+              {isEdit
+                ? 'Changing this replaces the stored barcode — labels printed with the old code will no longer scan to this product.'
+                : 'Auto-generated scannable EAN-13. Or scan/type the manufacturer barcode instead.'}
+            </span>
+          </div>
+          {(barcodeError || (barcode.trim() && barcodeFormatError(barcode))) && (
+            <span className="text-[11px] text-[var(--danger)] mt-1 block">
+              {barcodeError || barcodeFormatError(barcode)}
+            </span>
+          )}
+          {barcodeNotice && (
+            <span className="text-[11px] text-[var(--success)] mt-1 block">{barcodeNotice}</span>
+          )}
         </div>
       )}
 

@@ -539,75 +539,194 @@ function toStockBreakdown(stockLevels) {
   };
 }
 
+/** Filename-safe store slug; never empty, so the download name stays readable. */
+function slugifyStoreName(name) {
+  const slug = String(name || '')
+    .replace(/[^a-z0-9]+/gi, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase();
+  return slug || 'store';
+}
+
 /**
- * Export inventory for a specific store/branch as an XLSX file.
+ * Excel sheet names cannot contain []:*?/\ , cannot exceed 31 characters,
+ * and must be unique within a workbook. Two stores can share a display
+ * name, so collisions get a numeric suffix instead of an ExcelJS throw
+ * that would fail the whole export.
+ */
+function sheetNameForStore(store, usedNames) {
+  const label = store.type === 'head_office' ? `${store.name} (HQ)` : store.name;
+  const base = String(label || 'Store').replace(/[\[\]:*?/\\]/g, '-').trim() || 'Store';
+  let candidate = base.slice(0, 31);
+  for (let suffix = 2; usedNames.has(candidate.toLowerCase()); suffix += 1) {
+    const tail = ` (${suffix})`;
+    candidate = `${base.slice(0, 31 - tail.length)}${tail}`;
+  }
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
+/**
+ * One store's inventory list: exactly the columns the shop asked for —
+ * "Product Name", "Product Code", "Qty" — with every product present
+ * (a product with no stock row at this store counts as 0, it is not
+ * omitted) and Qty as a real number so the sheet can be summed/filtered.
+ */
+function addInventorySheet(workbook, sheetName, products, stockByProduct) {
+  const worksheet = workbook.addWorksheet(sheetName);
+
+  worksheet.columns = [
+    { header: 'Product Name', key: 'name', width: 42 },
+    { header: 'Product Code', key: 'code', width: 22 },
+    { header: 'Qty', key: 'qty', width: 12 },
+  ];
+
+  const headerRow = worksheet.getRow(1);
+  headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  headerRow.fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FF334155' },
+  };
+  headerRow.alignment = { vertical: 'middle' };
+  headerRow.height = 20;
+
+  // Keep the header visible while scrolling a long list, and let the
+  // reader filter/sort without disturbing the exported order.
+  worksheet.views = [{ state: 'frozen', ySplit: 1 }];
+  worksheet.autoFilter = {
+    from: { row: 1, column: 1 },
+    to: { row: Math.max(1, products.length + 1), column: 3 },
+  };
+  worksheet.pageSetup = { fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+  worksheet.printTitlesRow = '1:1';
+
+  for (const product of products) {
+    const qty = Number(stockByProduct.get(String(product._id)) ?? 0);
+    const row = worksheet.addRow({
+      name: product.name,
+      code: product.sku || product.barcode || '',
+      qty: Number.isFinite(qty) ? qty : 0,
+    });
+    // Codes are identifiers, not numbers: text format preserves leading
+    // zeros instead of Excel reinterpreting "00123" as 123.
+    row.getCell('code').numFmt = '@';
+    row.getCell('qty').numFmt = '0';
+    row.getCell('qty').alignment = { horizontal: 'right' };
+  }
+
+  return worksheet;
+}
+
+/**
+ * Export the inventory list for one store/branch as an XLSX file:
+ * GET /api/products/export/inventory?branchId=<branch id>
  *
- * Produces a simple worksheet with the exact columns requested:
- * "Product Name", "Product Code", "Qty".
+ * `branchId=all` exports every store (head office first) as one sheet
+ * per store in a single workbook; each sheet keeps the same three
+ * columns. Quantities are that store's own branch stock, never the
+ * company-wide total.
  */
 export async function exportInventoryXlsx(req, res) {
   try {
     const { branchId } = req.query;
 
-    if (!branchId) {
-      res.status(400).json({ error: 'branchId is required' });
+    if (!branchId || typeof branchId !== 'string' || branchId.trim() === '') {
+      res.status(400).json({
+        error: 'branchId is required — select a store to export its inventory list',
+      });
       return;
     }
 
-    const [branch, products] = await Promise.all([
-      Branch.findById(branchId).select('name').lean(),
-      Product.find().sort({ name: 1 }).lean(),
-    ]);
-
-    if (!branch) {
-      res.status(404).json({ error: 'Branch not found' });
-      return;
-    }
-
-    const stockRows = await Stock.find({ branchId }).select('productId quantity').lean();
-    const stockByProduct = new Map(
-      stockRows.map((row) => [String(row.productId), row.quantity || 0])
+    // All products, sorted by name the way a person reads a list
+    // (case-insensitive, numeric-aware) rather than Mongo's byte order.
+    const products = await Product.find().select('name sku barcode').lean();
+    products.sort((a, b) =>
+      String(a.name).localeCompare(String(b.name), undefined, {
+        sensitivity: 'base',
+        numeric: true,
+      })
     );
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'POS App';
     workbook.created = new Date();
 
-    const worksheet = workbook.addWorksheet('Inventory');
-
-    worksheet.columns = [
-      { header: 'Product Name', key: 'name', width: 40 },
-      { header: 'Product Code', key: 'code', width: 20 },
-      { header: 'Qty', key: 'qty', width: 10 },
-    ];
-
-    // Header styling
-    const headerRow = worksheet.getRow(1);
-    headerRow.font = { bold: true };
-    headerRow.fill = {
-      type: 'pattern',
-      pattern: 'solid',
-      fgColor: { argb: 'FFF5F5F5' },
-    };
-
-    for (const product of products) {
-      const qty = stockByProduct.get(String(product._id)) ?? 0;
-      worksheet.addRow({
-        name: product.name,
-        code: product.sku || product.barcode || '',
-        qty,
-      });
-    }
-
-    const branchName = (branch.name || 'branch').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
     const dateStr = new Date().toISOString().slice(0, 10);
-    const fileName = `inventory-${branchName}-${dateStr}.xlsx`;
+    let fileName;
+
+    if (branchId === 'all') {
+      const branches = await Branch.find().select('name type').lean();
+      if (branches.length === 0) {
+        res.status(404).json({ error: 'No stores found to export' });
+        return;
+      }
+      // Head office first, then the other stores by name.
+      branches.sort((a, b) => {
+        if ((a.type === 'head_office') !== (b.type === 'head_office')) {
+          return a.type === 'head_office' ? -1 : 1;
+        }
+        return String(a.name).localeCompare(String(b.name), undefined, { sensitivity: 'base' });
+      });
+
+      const stockRows = await Stock.find({
+        branchId: { $in: branches.map((branch) => branch._id) },
+      }).select('productId branchId quantity').lean();
+      const stockByBranch = new Map(branches.map((branch) => [String(branch._id), new Map()]));
+      for (const row of stockRows) {
+        stockByBranch.get(String(row.branchId))?.set(String(row.productId), row.quantity);
+      }
+
+      const usedSheetNames = new Set();
+      for (const branch of branches) {
+        addInventorySheet(
+          workbook,
+          sheetNameForStore(branch, usedSheetNames),
+          products,
+          stockByBranch.get(String(branch._id)) ?? new Map()
+        );
+      }
+      fileName = `inventory-all-stores-${dateStr}.xlsx`;
+    } else {
+      // A malformed id is a client error with a plain-English reason,
+      // not a CastError leaking the internal field name.
+      if (!/^[a-fA-F0-9]{24}$/.test(branchId)) {
+        res.status(400).json({
+          error: 'Invalid branchId — select a store from the list and try again',
+        });
+        return;
+      }
+
+      const branch = await Branch.findById(branchId).select('name type').lean();
+      if (!branch) {
+        res.status(404).json({
+          error: 'Store not found — it may have been deleted. Refresh and select another store',
+        });
+        return;
+      }
+
+      const stockRows = await Stock.find({ branchId: branch._id })
+        .select('productId quantity')
+        .lean();
+      const stockByProduct = new Map(
+        stockRows.map((row) => [String(row.productId), row.quantity])
+      );
+
+      addInventorySheet(
+        workbook,
+        sheetNameForStore(branch, new Set()),
+        products,
+        stockByProduct
+      );
+      fileName = `inventory-${slugifyStoreName(branch.name)}-${dateStr}.xlsx`;
+    }
 
     res.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     );
     res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.setHeader('Cache-Control', 'no-store');
 
     const buffer = await workbook.xlsx.writeBuffer();
     res.send(buffer);

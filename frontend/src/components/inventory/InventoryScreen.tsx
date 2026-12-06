@@ -16,13 +16,26 @@ import toast from 'react-hot-toast';
 import { ALL_LOCATIONS_SENTINEL as ALL_LOCATIONS, toBranchQueryId } from '@/lib/utils/branchQuery';
 import { useCan } from '@/lib/auth/can';
 
+/** Export-selector value for "every store, one sheet per store". */
+const ALL_STORES_EXPORT = '__all_stores__';
+
+/** Filename-safe store slug; never empty, so the download name stays readable. */
+function slugifyStoreName(name: string | undefined): string {
+  const slug = (name || '')
+    .replace(/[^a-z0-9]+/gi, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase();
+  return slug || 'store';
+}
+
 export function InventoryScreen() {
   const { has } = useCan();
   const canViewCost = has('products:cost');
-  // The backend gates the inventory export behind stock:manage; mirror it so
-  // cashiers never see a button that would only 403.
+  // The backend gates the inventory export behind stock:manage. The export
+  // control stays visible without it — disabled, with the reason shown —
+  // instead of vanishing and leaving the user to guess it exists.
   const canExport = has('stock:manage');
-  const { data: branches = [] } = useBranches();
+  const { data: branches = [], isLoading: branchesLoading, isError: branchesFailed } = useBranches();
   const [locationId, setLocationId] = useState<string>(ALL_LOCATIONS);
   const selectedBranch = branches.find((b) => b.id === locationId);
 
@@ -32,6 +45,37 @@ export function InventoryScreen() {
    * request. Omitting `branchId` is what asks for company-wide totals.
    */
   const branchId = toBranchQueryId(locationId);
+
+  /**
+   * The Excel export has its own store selector, independent of the table's
+   * location filter. It used to borrow the table selection, so on the
+   * default "All locations" view there was no export button at all and
+   * nothing hinted that picking a location would reveal one. Until the
+   * user picks a store here, it defaults to the table's location, else
+   * the head office, else the first store — so the control is usable
+   * the moment the screen loads.
+   */
+  const [exportBranchId, setExportBranchId] = useState('');
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
+  const headOffice = branches.find((b) => b.type === 'head_office');
+  const effectiveExportBranchId =
+    exportBranchId || selectedBranch?.id || headOffice?.id || branches[0]?.id || '';
+  const isAllStoresExport = effectiveExportBranchId === ALL_STORES_EXPORT;
+  const exportBranch = branches.find((b) => b.id === effectiveExportBranchId);
+  const exportDisabledReason = !canExport
+    ? 'Exporting needs the stock:manage permission — ask a manager to export, or to grant it to your role.'
+    : branchesLoading
+      ? 'Loading stores…'
+      : branchesFailed
+        ? 'Could not load the store list — refresh the page and try again.'
+        : branches.length === 0
+          ? 'No stores found yet — add a store before exporting its inventory.'
+          : exportBranchId && !isAllStoresExport && !exportBranch
+            ? 'The selected store no longer exists — select another store.'
+            : !effectiveExportBranchId
+              ? 'Select a store to export its inventory list.'
+              : undefined;
 
   // `branchId` scopes `stock` to one location, which is also the location an
   // adjustment from this screen would hit.
@@ -213,28 +257,91 @@ export function InventoryScreen() {
     win.setTimeout(() => { win.print(); win.close(); }, 150);
   };
 
+  /**
+   * Downloads the selected store's inventory list (.xlsx: Product Name,
+   * Product Code, Qty). Every outcome is visible: a loading state on the
+   * button, a success toast + inline confirmation naming the file, and
+   * an inline error carrying the server's reason. Failures used to go
+   * to console.error only, so a failed export looked like a dead button
+   * (the API interceptor's generic toast could not read the JSON error
+   * inside a blob response, which is why the blob is parsed here).
+   */
   const handleExportXlsx = async () => {
-    if (!selectedBranch) return;
+    if (isExporting) return;
+    if (exportDisabledReason) {
+      setExportStatus({ kind: 'error', message: exportDisabledReason });
+      return;
+    }
+
+    const storeLabel = isAllStoresExport ? 'all stores' : exportBranch?.name || 'the selected store';
+    setIsExporting(true);
+    setExportStatus(null);
     try {
       const response = await api.get(
-        `/api/products/export/inventory?branchId=${selectedBranch.id}`,
-        { responseType: 'blob' }
+        `/api/products/export/inventory?branchId=${encodeURIComponent(
+          isAllStoresExport ? 'all' : effectiveExportBranchId
+        )}`,
+        // A full inventory list can take longer than the default 10s
+        // API timeout on a slow connection; do not abort it early.
+        { responseType: 'blob', timeout: 60000 }
       );
-      const url = window.URL.createObjectURL(new Blob([response.data]));
+
+      const blob = new Blob([response.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      if (blob.size === 0) {
+        throw new Error('The server returned an empty file — please try again.');
+      }
+
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const fileName = isAllStoresExport
+        ? `inventory-all-stores-${dateStr}.xlsx`
+        : `inventory-${slugifyStoreName(exportBranch?.name)}-${dateStr}.xlsx`;
+
+      const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      const dateStr = new Date().toISOString().slice(0, 10);
-      const branchName = (selectedBranch.name || 'branch')
-        .replace(/[^a-z0-9]+/gi, '-')
-        .replace(/^-|-$/g, '')
-        .toLowerCase();
-      link.setAttribute('download', `inventory-${branchName}-${dateStr}.xlsx`);
+      link.setAttribute('download', fileName);
       document.body.appendChild(link);
       link.click();
       link.remove();
-      window.URL.revokeObjectURL(url);
+      // Revoking immediately can cancel the download in some browsers
+      // before it has read the blob; give it a moment.
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+
+      const message = `Downloaded the inventory list for ${storeLabel} (${fileName}).`;
+      setExportStatus({ kind: 'success', message });
+      toast.success(message);
     } catch (error) {
-      console.error('Failed to export inventory', error);
+      const err = error as {
+        response?: { status?: number; data?: unknown };
+        message?: string;
+      };
+      let message = `Could not generate the inventory list for ${storeLabel}. Please try again.`;
+      const data = err.response?.data;
+      if (data instanceof Blob) {
+        // Error bodies arrive as blobs because the request asked for a
+        // file; the JSON { error } inside names the actual problem.
+        try {
+          const parsed = JSON.parse(await data.text()) as { error?: string };
+          if (parsed.error) message = parsed.error;
+        } catch {
+          // Not JSON — keep the generic message above.
+        }
+      } else if (data && typeof data === 'object' && 'error' in data) {
+        const serverError = (data as { error?: unknown }).error;
+        if (typeof serverError === 'string' && serverError) message = serverError;
+      } else if (err.response?.status === 403) {
+        message = 'You do not have permission to export inventory (stock:manage is required).';
+      } else if (!err.response && err.message && err.message !== 'Network Error') {
+        message = err.message;
+      }
+      // Inline, persistent feedback. The API interceptor already toasts
+      // a generic message for HTTP failures, so a second toast here
+      // would only duplicate it less precisely.
+      setExportStatus({ kind: 'error', message });
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -255,6 +362,68 @@ export function InventoryScreen() {
         ))}
       </div>
 
+      {/* Per-store Excel export. Always visible — including on the default
+          "All locations" table view and without stock:manage (disabled
+          with the reason) — with its own store selector listing every
+          store, head office included. */}
+      <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4 flex flex-wrap items-end gap-3">
+        <div className="flex-1 min-w-[220px]">
+          <div className="text-[13px] font-bold text-[var(--text)]">Export inventory list (Excel)</div>
+          <p className="text-[12px] text-subtle mt-0.5">
+            Download an .xlsx file for one store with Product Name, Product Code and Qty columns.
+          </p>
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="inventory-export-store" className="text-[10px] text-subtle font-bold uppercase tracking-widest">
+            Store
+          </label>
+          <div className="relative">
+            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-subtle pointer-events-none">
+              <IconStore size={14} />
+            </span>
+            <select
+              id="inventory-export-store"
+              className="h-9 min-w-[220px] pl-8 pr-8 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] font-semibold outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]"
+              value={effectiveExportBranchId}
+              onChange={(e) => { setExportBranchId(e.target.value); setExportStatus(null); }}
+              disabled={isExporting || branchesLoading || branches.length === 0}
+            >
+              {branchesLoading && <option value="">Loading stores…</option>}
+              {!branchesLoading && branches.length === 0 && <option value="">No stores found</option>}
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}{b.type === 'head_office' ? ' (Head office)' : ''}
+                </option>
+              ))}
+              {branches.length > 1 && (
+                <option value={ALL_STORES_EXPORT}>All stores (one sheet per store)</option>
+              )}
+            </select>
+          </div>
+        </div>
+        <button
+          onClick={handleExportXlsx}
+          disabled={isExporting || !!exportDisabledReason}
+          title={exportDisabledReason}
+          className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[var(--primary)]"
+        >
+          <IconDownload size={12} />
+          {isExporting ? 'Generating…' : 'Download Excel'}
+        </button>
+        {exportStatus ? (
+          <p
+            role={exportStatus.kind === 'error' ? 'alert' : 'status'}
+            className={`basis-full text-[12px] font-semibold ${
+              exportStatus.kind === 'error' ? 'text-[var(--danger)]' : 'text-[var(--success)]'
+            }`}
+          >
+            {exportStatus.message}
+          </p>
+        ) : exportDisabledReason && !branchesLoading ? (
+          <p className="basis-full text-[12px] text-subtle">{exportDisabledReason}</p>
+        ) : null}
+      </div>
+
       <div className="flex items-center gap-2">
         <div className="relative">
           <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-subtle pointer-events-none">
@@ -263,7 +432,13 @@ export function InventoryScreen() {
           <select
             className="h-9 pl-8 pr-8 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] font-semibold outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]"
             value={locationId}
-            onChange={(e) => { setLocationId(e.target.value); setPage(1); }}
+            onChange={(e) => {
+              setLocationId(e.target.value);
+              setPage(1);
+              // Keep the export selector on the same store the table is
+              // showing; "All locations" leaves the export choice alone.
+              if (e.target.value !== ALL_LOCATIONS) setExportBranchId(e.target.value);
+            }}
             aria-label="Stock location"
           >
             <option value={ALL_LOCATIONS}>All locations (company total)</option>
@@ -274,14 +449,6 @@ export function InventoryScreen() {
             ))}
           </select>
         </div>
-        {selectedBranch && canExport && (
-          <button
-            onClick={handleExportXlsx}
-            className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-lg text-[13px] font-semibold transition-all"
-          >
-            <IconDownload size={12} /> Export XLS
-          </button>
-        )}
         {selectedBranch && (
           <span className="flex items-center gap-1 text-[11px] text-subtle">
             <IconAlertTriangle size={12} />
@@ -301,7 +468,6 @@ export function InventoryScreen() {
         onAdjustStock={() => setIsAdjustPanelOpen(true)}
         onViewHistory={handleViewHistory}
         onPrint={handlePrint}
-        onExport={selectedBranch && canExport ? handleExportXlsx : undefined}
         onHandLabel={onHandLabel}
         showTotal={!!selectedBranch}
         adjustDisabledReason={
