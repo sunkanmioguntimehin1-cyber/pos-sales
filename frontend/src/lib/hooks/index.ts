@@ -1,4 +1,4 @@
-export { useLogin, useLogout } from './useAuth';
+export { useLogin, useLogout, useForgotPassword, useVerifyResetToken, useResetPassword } from './useAuth';
 export { useStore, useUpdateStore } from './useStore';
 export { useStaff, useStaffPaged, useStaffById, useCreateStaff, useUpdateStaff, useDeleteStaff, useVerifyPin, useSetMyPin, useChangeMyPassword, type Staff } from './useStaff';
 export { useRoles, useCreateRole, useUpdateRole, useDeleteRole, type Role, type PermissionKey } from './useRoles';

@@ -1,5 +1,5 @@
 export { default as api } from './axios';
-export { authApi, type LoginData, type LoginResponse, type User } from './auth';
+export { authApi, type LoginData, type LoginResponse, type User, type ForgotPasswordData, type ResetPasswordData } from './auth';
 export { staffApi, type Staff, type CreateStaffData, type UpdateStaffData, type StaffListParams } from './staff';
 export type { PaginationParams, PaginationMeta, PagedResult } from './pagination';
 export {
