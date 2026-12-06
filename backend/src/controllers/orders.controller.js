@@ -15,6 +15,7 @@ import {
 import { recordMovementsReliably } from '../services/stockLog.service.js';
 import { presentPaymentMethods } from './store.controller.js';
 import { isEmailConfigured, sendReceiptEmail } from '../utils/mailer.js';
+import { logActivity } from '../services/activity.service.js';
 
 function generateOrderNumber() {
   const date = new Date();
@@ -857,6 +858,14 @@ export async function createOrder(req, res) {
         }
       );
       customerCredited = credited.matchedCount > 0;
+      // A legacy customer with no home branch attaches to the branch that
+      // first serves them; an existing home branch is never overwritten.
+      if (customerCredited) {
+        await Customer.updateOne(
+          { _id: customerId, $or: [{ branchId: null }, { branchId: { $exists: false } }] },
+          { $set: { branchId: sourceBranchId } }
+        );
+      }
     }
 
     const order = new Order({
@@ -930,6 +939,30 @@ export async function createOrder(req, res) {
         'Reconcile the Movement Log for this order manually.'
       );
     }
+
+    // Activity log: the seller of record, order ref and total. An
+    // idempotent replay returns earlier and never reaches here, so a
+    // retried sale is not logged twice.
+    await logActivity({
+      req,
+      actorId: attributedStaffId,
+      actorName: attributedStaff?.name,
+      actorRole: attributedStaff?.role,
+      branchId: sourceBranchId,
+      type: 'sale.completed',
+      summary: `${attributedStaff?.name || req.user.name} completed sale ${order.orderNumber} (${order.total})`,
+      entityType: 'order',
+      entityId: order._id,
+      entityRef: order.orderNumber,
+      metadata: {
+        total: order.total,
+        itemCount: order.items?.length,
+        paymentMethod: order.paymentMethod,
+        ...(String(attributedStaffId) !== String(req.user.userId)
+          ? { viaName: req.user.name, viaRole: req.user.role }
+          : {}),
+      },
+    });
 
     res.status(201).json({ order: await populateOrder(order), ...(warnings.length > 0 ? { warnings } : {}) });
   } catch (error) {
@@ -1222,6 +1255,23 @@ export async function updateOrderStatus(req, res) {
         return;
       }
     }
+
+    await logActivity({
+      req,
+      branchId: order.branchId?._id || order.branchId,
+      branchName: order.branchId?.name,
+      type:
+        status === 'refunded'
+          ? 'order.refunded'
+          : status === 'cancelled'
+            ? 'order.cancelled'
+            : 'order.status_changed',
+      summary: `${req.user.name} marked order ${order.orderNumber} ${status} (${order.total})`,
+      entityType: 'order',
+      entityId: order._id,
+      entityRef: order.orderNumber,
+      metadata: { total: order.total, previousStatus, status },
+    });
 
     res.json({ order });
   } catch (error) {

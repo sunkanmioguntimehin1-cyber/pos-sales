@@ -8,14 +8,17 @@ import { Staff } from './staff';
 export type PermissionKey =
   | 'pos' | 'pos:discount' | 'pos:any-branch'
   | 'products:view' | 'products:manage' | 'products:cost'
-  | 'stock:view' | 'stock:manage' | 'stock:transfer'
+  | 'stock:view' | 'stock:manage' | 'stock:transfer' | 'transfers:request'
   | 'orders:view' | 'orders:manage'
   | 'customers:view' | 'customers:manage'
   | 'branches:view' | 'branches:manage'
   | 'staff:view' | 'staff:manage'
   | 'roles:manage'
   | 'reports:view'
-  | 'settings:manage';
+  | 'settings:manage'
+  | 'support:create' | 'support:view-own' | 'support:manage'
+  | 'attendance:view' | 'attendance:manage'
+  | 'activity:view';
 
 export interface PermissionDefinition {
   key: PermissionKey;
@@ -32,6 +35,7 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
   { key: 'stock:view', label: 'View inventory, stock levels and transfers' },
   { key: 'stock:manage', label: 'Adjust stock and set per-branch stock targets' },
   { key: 'stock:transfer', label: 'Create stock transfers between locations' },
+  { key: 'transfers:request', label: 'Request a stock transfer from another branch' },
   { key: 'orders:view', label: 'View orders' },
   { key: 'orders:manage', label: 'Update order status, cancel and refund orders' },
   { key: 'customers:view', label: 'View customers' },
@@ -43,6 +47,12 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
   { key: 'roles:manage', label: 'Create, edit and delete roles and their permissions' },
   { key: 'reports:view', label: 'View reports and dashboard analytics' },
   { key: 'settings:manage', label: 'Edit store settings' },
+  { key: 'support:create', label: 'Raise support tickets and product requests' },
+  { key: 'support:view-own', label: 'View support tickets for your branch' },
+  { key: 'support:manage', label: 'Manage support tickets for all branches (status, assignee)' },
+  { key: 'attendance:view', label: 'View attendance (own records; branch login: its branch)' },
+  { key: 'attendance:manage', label: 'View all attendance and correct clock times' },
+  { key: 'activity:view', label: 'View the staff activity log (super admin only)' },
 ];
 
 export const ALL_PERMISSION_KEYS = ALL_PERMISSIONS.map((permission) => permission.key);
@@ -51,7 +61,7 @@ export const ALL_PERMISSION_KEYS = ALL_PERMISSIONS.map((permission) => permissio
 export const PERMISSION_GROUPS: { label: string; permissions: PermissionKey[] }[] = [
   { label: 'Sales', permissions: ['pos', 'pos:discount', 'pos:any-branch'] },
   { label: 'Products', permissions: ['products:view', 'products:manage', 'products:cost'] },
-  { label: 'Stock & Inventory', permissions: ['stock:view', 'stock:manage', 'stock:transfer'] },
+  { label: 'Stock & Inventory', permissions: ['stock:view', 'stock:manage', 'stock:transfer', 'transfers:request'] },
   { label: 'Orders', permissions: ['orders:view', 'orders:manage'] },
   { label: 'Customers', permissions: ['customers:view', 'customers:manage'] },
   { label: 'Branches', permissions: ['branches:view', 'branches:manage'] },
@@ -59,6 +69,8 @@ export const PERMISSION_GROUPS: { label: string; permissions: PermissionKey[] }[
   { label: 'Roles', permissions: ['roles:manage'] },
   { label: 'Reports', permissions: ['reports:view'] },
   { label: 'Settings', permissions: ['settings:manage'] },
+  { label: 'Support', permissions: ['support:create', 'support:view-own', 'support:manage'] },
+  { label: 'Attendance & Activity', permissions: ['attendance:view', 'attendance:manage', 'activity:view'] },
 ];
 
 const LABELS = new Map(ALL_PERMISSIONS.map((permission) => [permission.key, permission.label]));

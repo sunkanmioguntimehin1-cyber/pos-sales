@@ -24,5 +24,19 @@ export {
 } from './transfers';
 export { storeApi, type Store, type UpdateStoreData, type PaymentMethodConfig } from './store';
 export {
+  supportApi, type SupportTicket, type SupportComment, type SupportType, type SupportStatus,
+  type SupportPriority, type CreateSupportTicketData, type UpdateSupportTicketData,
+  type SupportCounts, type SupportAssignee, type ProductRequestDetails,
+  SUPPORT_TYPE_LABELS, SUPPORT_STATUS_LABELS, SUPPORT_PRIORITY_LABELS,
+  getTicketBranchName, getTicketReporterName, getTicketCreatorName, getTicketAssigneeName, getTicketRef,
+} from './support';
+export {
   stockMovementsApi, type StockMovement, type StockMovementType, type StockMovementFilters,
 } from './stockMovements';
+export {
+  attendanceApi, type AttendanceRecord, type AttendanceStatus, type AttendanceToday,
+  type AttendanceRosterEntry, type ClockData, type AttendanceHistoryParams,
+} from './attendance';
+export {
+  activityApi, type ActivityEntry, type ActivityParams, ACTIVITY_TYPE_LABELS,
+} from './activity';

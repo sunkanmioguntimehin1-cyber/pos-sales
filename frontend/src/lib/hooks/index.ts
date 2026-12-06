@@ -16,6 +16,15 @@ export { useCustomers, useCustomersPaged, useCustomer, useCreateCustomer, useUpd
 export { useBranches, useBranch, useBranchDashboard, useActiveBranch, useCreateBranch, useUpdateBranch, useDeleteBranch, type Branch } from './useBranches';
 export {
   useTransfers, useCreateTransfer, type StockTransfer,
+  useTransferRequests, useCreateTransferRequest, useApproveTransferRequest,
+  useRejectTransferRequest, useCancelTransferRequest, type TransferRequest,
   getTransferFromName, getTransferToName, getTransferStaffName, getTransferCounterparty,
 } from './useTransfers';
 export { useStockMovements, MOVEMENTS_KEY, type StockMovement, type StockMovementType } from './useStockMovements';
+export {
+  useSupportTickets, useSupportTicket, useSupportCounts, useSupportAssignees,
+  useCreateSupportTicket, useAddSupportComment, useUpdateSupportTicket,
+  type SupportTicket, type SupportType, type SupportStatus, type SupportPriority,
+  SUPPORT_TYPE_LABELS, SUPPORT_STATUS_LABELS, SUPPORT_PRIORITY_LABELS,
+  getTicketBranchName, getTicketReporterName, getTicketCreatorName, getTicketAssigneeName, getTicketRef,
+} from './useSupport';

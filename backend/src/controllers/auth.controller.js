@@ -5,6 +5,7 @@ import { getRoleByKey } from '../services/role.service.js';
 import { respondWithError } from '../utils/respondWithError.js';
 import { createResetToken, hashResetToken } from '../utils/resetToken.js';
 import { isEmailConfigured, sendPasswordResetEmail } from '../utils/mailer.js';
+import { logActivity } from '../services/activity.service.js';
 
 /** Attach the role the token itself could not hold (display name + permissions) onto a user payload. */
 async function withRoleDetails(user) {
@@ -64,6 +65,20 @@ export async function login(req, res) {
       // deactivation or a permission change applies immediately, not when
       // this 7-day token expires.
       permissions,
+    });
+
+    // Activity log: who signed in (branch logins included — the branch
+    // opening its till is exactly what the super admin wants to see).
+    // Never the password; logActivity also strips credential-shaped keys.
+    await logActivity({
+      actorId: staffMember._id,
+      actorName: staffMember.name,
+      actorRole: staffMember.role,
+      branchId: staffMember.branchId,
+      type: 'auth.login',
+      summary: `${staffMember.name} signed in`,
+      entityType: 'staff',
+      entityId: staffMember._id,
     });
 
     res.json({

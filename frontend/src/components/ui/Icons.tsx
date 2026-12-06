@@ -63,3 +63,6 @@ export const IconMail        = (p: IconProps) => <I {...p}><path d="M4 4h16c1.1 
 export const IconLock        = (p: IconProps) => <I {...p}><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></I>;
 export const IconInfo        = (p: IconProps) => <I {...p}><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></I>;
 export const IconXCircle     = (p: IconProps) => <I {...p}><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></I>;
+export const IconSupport     = (p: IconProps) => <I {...p}><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><path d="m4.9 4.9 4.2 4.2M14.9 14.9l4.2 4.2M14.9 9.1l4.2-4.2M4.9 19.1l4.2-4.2"/></I>;
+export const IconClock       = (p: IconProps) => <I {...p}><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></I>;
+export const IconActivity    = (p: IconProps) => <I {...p}><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></I>;
