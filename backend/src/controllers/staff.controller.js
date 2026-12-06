@@ -6,6 +6,7 @@ import { getHeadOfficeId } from '../services/stock.service.js';
 import { getRoleByKey, getRolesMap } from '../services/role.service.js';
 import { respondWithError } from '../utils/respondWithError.js';
 import { parsePagination, paginationMeta } from '../utils/pagination.js';
+import { logActivity } from '../services/activity.service.js';
 
 /**
  * The role ceiling: nobody can hand out, or take away, authority they do not
@@ -302,6 +303,16 @@ export async function createStaff(req, res) {
     await staff.save();
     await staff.populate('branchId', 'name type');
 
+    await logActivity({
+      req,
+      branchId: staff.branchId?._id || staff.branchId,
+      type: 'staff.created',
+      summary: `${req.user.name} added staff member "${staff.name}" (${staff.role})`,
+      entityType: 'staff',
+      entityId: staff._id,
+      metadata: { name: staff.name, role: staff.role },
+    });
+
     const rolesMap = await getRolesMap();
     res.status(201).json({ staff: toPublicStaff(staff, rolesMap) });
   } catch (error) {
@@ -407,6 +418,25 @@ export async function updateStaff(req, res) {
     await staff.save();
     await staff.populate('branchId', 'name type');
 
+    // Field names only — never the password/passcode values themselves.
+    await logActivity({
+      req,
+      branchId: staff.branchId?._id || staff.branchId,
+      type: 'staff.updated',
+      summary: `${req.user.name} edited staff member "${staff.name}" (${staff.role})`,
+      entityType: 'staff',
+      entityId: staff._id,
+      metadata: {
+        name: staff.name,
+        role: staff.role,
+        status: staff.status,
+        fields: ['name', 'email', 'phone', 'role', 'status', 'branchId']
+          .filter((field) => req.body[field] !== undefined),
+        loginCredentialChanged: Boolean(password),
+        tillCredentialChanged: Boolean(pin),
+      },
+    });
+
     const rolesMap = await getRolesMap();
     res.json({ staff: toPublicStaff(staff, rolesMap) });
   } catch (error) {
@@ -467,6 +497,16 @@ export async function resetStaffPin(req, res) {
     await staff.save();
     await staff.populate('branchId', 'name type');
 
+    await logActivity({
+      req,
+      branchId: staff.branchId?._id || staff.branchId,
+      type: 'staff.passcode_reset',
+      summary: `${req.user.name} set/reset the POS passcode for "${staff.name}"`,
+      entityType: 'staff',
+      entityId: staff._id,
+      metadata: { name: staff.name },
+    });
+
     const rolesMap = await getRolesMap();
     res.json({ success: true, staff: toPublicStaff(staff, rolesMap) });
   } catch (error) {
@@ -510,6 +550,16 @@ export async function deleteStaff(req, res) {
     }
 
     await Staff.findByIdAndDelete(staff._id);
+
+    await logActivity({
+      req,
+      branchId: staff.branchId,
+      type: 'staff.deleted',
+      summary: `${req.user.name} deleted staff member "${staff.name}" (${staff.role})`,
+      entityType: 'staff',
+      entityId: staff._id,
+      metadata: { name: staff.name, role: staff.role },
+    });
 
     res.json({ message: 'Staff deleted successfully' });
   } catch (error) {

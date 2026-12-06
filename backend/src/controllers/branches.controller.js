@@ -8,6 +8,7 @@ import { StockTransfer } from '../models/stockTransfer.model.js';
 import { ensureHeadOffice } from '../services/stock.service.js';
 import { ensureRoles, getRoleByKey } from '../services/role.service.js';
 import { respondWithError } from '../utils/respondWithError.js';
+import { logActivity } from '../services/activity.service.js';
 
 /**
  * A branch login is an ordinary Staff account with role `branch` whose
@@ -272,6 +273,17 @@ export async function createBranch(req, res) {
       }
     }
 
+    await logActivity({
+      req,
+      branchId: branch._id,
+      branchName: branch.name,
+      type: 'branch.created',
+      summary: `${req.user.name} created branch "${branch.name}"${loginStaff ? ' with a branch login' : ''}`,
+      entityType: 'branch',
+      entityId: branch._id,
+      metadata: { name: branch.name, hasLogin: Boolean(loginStaff) },
+    });
+
     res.status(201).json({ branch: withLogin(branch, loginStaff, req) });
   } catch (error) {
     respondWithError(res, error, { context: 'Create branch error', message: 'Failed to create branch' });
@@ -454,6 +466,22 @@ export async function updateBranch(req, res) {
       }
     }
 
+    await logActivity({
+      req,
+      branchId: branch._id,
+      branchName: branch.name,
+      type: 'branch.updated',
+      summary: `${req.user.name} edited branch "${branch.name}"`,
+      entityType: 'branch',
+      entityId: branch._id,
+      metadata: {
+        name: branch.name,
+        status: branch.status,
+        fields: ['name', 'address', 'phone', 'status', 'manager', 'login']
+          .filter((field) => req.body[field] !== undefined),
+      },
+    });
+
     res.json({ branch: withLogin(branch, loginStaff, req) });
   } catch (error) {
     respondWithError(res, error, { context: 'Update branch error', message: 'Failed to update branch' });
@@ -514,6 +542,16 @@ export async function deleteBranch(req, res) {
 
     await Staff.deleteMany({ branchId: branch._id, role: BRANCH_ROLE_KEY });
     await Branch.findByIdAndDelete(branchId);
+
+    await logActivity({
+      req,
+      branchName: branch.name,
+      type: 'branch.deleted',
+      summary: `${req.user.name} deleted branch "${branch.name}"`,
+      entityType: 'branch',
+      entityId: branch._id,
+      metadata: { name: branch.name },
+    });
 
     res.json({ message: 'Branch deleted successfully' });
   } catch (error) {

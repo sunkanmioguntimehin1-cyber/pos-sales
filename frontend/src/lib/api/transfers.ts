@@ -132,3 +132,91 @@ export const transfersApi = {
   create: (data: CreateTransferData) =>
     api.post<{ transfer: StockTransfer }>('/api/transfers', data).then(res => res.data.transfer),
 };
+
+export type TransferRequestStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
+
+/**
+ * A branch asking another location to send it stock. Approval runs the
+ * real transfer (`transferId` points at it); rejection carries a reason
+ * the requester sees. Branch-scoped callers only ever receive requests
+ * involving their own branch — the server scopes the list.
+ */
+export interface TransferRequest {
+  id: string;
+  _id?: string;
+  fromBranchId: string | PopulatedBranchRef;
+  toBranchId: string | PopulatedBranchRef;
+  productId: string | PopulatedProductRef | null;
+  productName: string;
+  size?: string;
+  quantity: number;
+  /** Source shelf quantity when the request was made. */
+  availableAtRequest?: number;
+  note?: string;
+  status: TransferRequestStatus;
+  requestedBy?: string | PopulatedStaffRef | null;
+  decidedBy?: string | PopulatedStaffRef | null;
+  decidedAt?: string;
+  rejectionReason?: string;
+  transferId?: string | null;
+  createdAt: string;
+}
+
+export interface CreateTransferRequestData {
+  fromBranchId: string;
+  /**
+   * Destination. Branch-scoped callers always request into their own
+   * branch (the server forces it); a manager may name the destination
+   * when asking on a branch's behalf.
+   */
+  toBranchId?: string;
+  productId: string;
+  size: string;
+  quantity: number;
+  note?: string;
+}
+
+export const transferRequestsApi = {
+  getAll: (params?: {
+    branchId?: string;
+    status?: TransferRequestStatus;
+    limit?: number;
+  }): Promise<{ requests: TransferRequest[]; total: number }> => {
+    const searchParams = new URLSearchParams();
+    if (params?.branchId) searchParams.set('branchId', params.branchId);
+    if (params?.status) searchParams.set('status', params.status);
+    if (params?.limit !== undefined) searchParams.set('limit', String(params.limit));
+    const query = searchParams.toString();
+    return api
+      .get<{ requests: TransferRequest[]; total: number }>(
+        `/api/transfers/requests${query ? `?${query}` : ''}`
+      )
+      .then((res) => ({
+        requests: res.data.requests ?? [],
+        total: res.data.total ?? res.data.requests?.length ?? 0,
+      }));
+  },
+
+  /** Insufficient source stock still creates the request, with a warning. */
+  create: (data: CreateTransferRequestData) =>
+    api
+      .post<{ request: TransferRequest; warning?: string }>('/api/transfers/requests', data)
+      .then((res) => res.data),
+
+  approve: (requestId: string) =>
+    api
+      .post<{ request: TransferRequest; transfer?: StockTransfer; alreadyApproved?: boolean }>(
+        `/api/transfers/requests/${requestId}/approve`
+      )
+      .then((res) => res.data),
+
+  reject: (requestId: string, reason: string) =>
+    api
+      .post<{ request: TransferRequest }>(`/api/transfers/requests/${requestId}/reject`, { reason })
+      .then((res) => res.data.request),
+
+  cancel: (requestId: string) =>
+    api
+      .post<{ request: TransferRequest }>(`/api/transfers/requests/${requestId}/cancel`)
+      .then((res) => res.data.request),
+};

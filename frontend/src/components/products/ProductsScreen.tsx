@@ -8,8 +8,9 @@ import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { SkeletonTable } from '@/components/ui/Skeleton';
 import {
   useProductsPaged, useCategories, useCreateProduct, useUpdateProduct, useDeleteProduct, Product,
-  getProductCategoryName, getProductCategoryId,
+  useBranches, getProductCategoryName, getProductCategoryId,
 } from '@/lib/hooks';
+import { RequestTransferModal } from '@/components/transfers/RequestTransferModal';
 import { topLevelCategories, childCategories, categoryPathLabel, enabledStones, type ProductStones } from '@/lib/api/products';
 import { SectionBar } from '@/components/shared/SectionBar';
 import { Pagination } from '@/components/shared/Pagination';
@@ -28,13 +29,6 @@ const ALL = 'All';
  */
 function totalStockOf(p: Product): number {
   return p.totalStock ?? p.stock ?? 0;
-}
-
-function getProductStatus(p: Product): string {
-  if (!p.isActive) return 'inactive';
-  if (totalStockOf(p) === 0) return 'out';
-  if (totalStockOf(p) < (p.lowStockThreshold || 10)) return 'low';
-  return 'active';
 }
 
 /** "Female · Size 7 ×3" chips for a sized product; null when not sized. */
@@ -132,10 +126,28 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
 
+  const { has, user } = useCan();
+  const canManage = has('products:manage');
+  const canRequest = has('transfers:request');
+  // Branch-scoped callers (branch login / cashier) see stock units per
+  // branch: their own branch by default, other branches read-only so
+  // they can request a transfer. Manager/admin default to company-wide
+  // totals and may pick a branch. The server enforces the same scope.
+  const isBranchScoped = !has('pos:any-branch');
+  const ownBranchId = isBranchScoped ? user?.branchId ?? null : null;
+  const { data: branches = [] } = useBranches();
+  const [branchView, setBranchView] = useState<string | null>(null);
+  const effectiveBranchView = branchView ?? (isBranchScoped ? ownBranchId ?? ALL : ALL);
+  const viewingBranch = branches.find((b) => b.id === effectiveBranchView) ?? null;
+  const viewingOtherBranch =
+    !!viewingBranch && isBranchScoped && viewingBranch.id !== ownBranchId;
+  const [requestProduct, setRequestProduct] = useState<Product | null>(null);
+
   const [page, setPage] = useState(1);
   const { data: paged, isLoading, isFetching } = useProductsPaged({
     category: catFilter !== ALL ? catFilter : undefined,
     search: search || undefined,
+    branchId: effectiveBranchView !== ALL ? effectiveBranchView : undefined,
     page,
     limit: 25,
     withImage: true,
@@ -148,15 +160,24 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
   const createProduct = useCreateProduct();
   const updateProduct = useUpdateProduct();
   const deleteProduct = useDeleteProduct();
-  const { has } = useCan();
-  const canManage = has('products:manage');
   // Cost, overhead, operating cost and profit are hidden from roles without
   // the cost permission (e.g. Mid Admin), even though they can still manage
   // products.
   const canViewCost = has('products:cost');
 
+  /** Units on the shelf being viewed: the branch's, or company-wide on All. */
+  const unitsOf = (p: Product): number =>
+    effectiveBranchView === ALL ? totalStockOf(p) : p.stock ?? 0;
+  const statusOf = (p: Product): string => {
+    if (!p.isActive) return 'inactive';
+    const units = unitsOf(p);
+    if (units === 0) return 'out';
+    if (units < (p.minQuantity || p.lowStockThreshold || 10)) return 'low';
+    return 'active';
+  };
+
   const filteredProducts = products.filter(p =>
-    (statusFilter === ALL || getProductStatus(p) === statusFilter.toLowerCase()) &&
+    (statusFilter === ALL || statusOf(p) === statusFilter.toLowerCase()) &&
     p.name.toLowerCase().includes(search.toLowerCase())
   );
 
@@ -247,7 +268,7 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
   const handleExportCsv = () => {
     downloadCsv(
       datedCsvName('products'),
-      ['Name', 'SKU', 'Barcode', 'Category', 'Sizes', 'Stones', 'Price (NGN)', ...(canViewCost ? ['Cost (NGN)'] : []), 'Total Stock', 'Status', 'Taxable'],
+      ['Name', 'SKU', 'Barcode', 'Category', 'Sizes', 'Stones', 'Price (NGN)', ...(canViewCost ? ['Cost (NGN)'] : []), effectiveBranchView === ALL ? 'Total Stock' : `Units at ${viewingBranch?.name ?? 'branch'}`, 'Status', 'Taxable'],
       filteredProducts.map(p => [
         p.name,
         p.sku ?? '',
@@ -257,16 +278,16 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
         enabledStones(p.stones).map(st => `${st.label}: ${st.typeLabel}${st.details ? ` (${st.details})` : ''}`).join('; '),
         p.price.toFixed(2),
         ...(canViewCost ? [(p.costPrice ?? 0).toFixed(2)] : []),
-        totalStockOf(p),
-        getProductStatus(p),
+        unitsOf(p),
+        statusOf(p),
         p.taxable !== false ? 'yes' : 'no',
       ]),
     );
   };
 
-  const activeCount = products.filter(p => getProductStatus(p) === 'active').length;
-  const lowStockCount = products.filter(p => getProductStatus(p) === 'low').length;
-  const outOfStockCount = products.filter(p => getProductStatus(p) === 'out').length;
+  const activeCount = products.filter(p => statusOf(p) === 'active').length;
+  const lowStockCount = products.filter(p => statusOf(p) === 'low').length;
+  const outOfStockCount = products.filter(p => statusOf(p) === 'out').length;
 
   return (
     <div className="flex flex-col gap-4">
@@ -328,6 +349,22 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
               );
             })}
           </select>
+          <select
+            className={selectCls}
+            value={effectiveBranchView}
+            onChange={e => { setBranchView(e.target.value); setPage(1); }}
+            aria-label="Stock units at branch"
+            title="Whose stock units to show"
+          >
+            {!isBranchScoped && <option value={ALL}>All branches (total units)</option>}
+            {branches.map(branch => (
+              <option key={branch.id} value={branch.id}>
+                {branch.id === ownBranchId
+                  ? `My branch — ${branch.name}`
+                  : `${branch.name}${branch.type === 'head_office' ? ' (HQ)' : ''}${isBranchScoped ? ' (other branch)' : ''}`}
+              </option>
+            ))}
+          </select>
           <select className={selectCls} value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setPage(1); }}>
             <option value="All">All Status</option>
             <option value="active">Active</option>
@@ -353,6 +390,17 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
           )}
         </div>
 
+        {viewingBranch && (
+          <div className="px-4 py-2 text-[12px] text-subtle border-b border-[var(--border)]">
+            {viewingOtherBranch ? (
+              <>Viewing <strong className="text-muted">{viewingBranch.name}</strong>&apos;s stock units, read-only.
+              Use <strong className="text-muted">Request</strong> on a product to ask them to send units to your branch.</>
+            ) : (
+              <>Stock units at <strong className="text-muted">{viewingBranch.name}</strong>
+              {viewingBranch.id === ownBranchId ? ' (your branch)' : ''}, per size where relevant.</>
+            )}
+          </div>
+        )}
         <div className="overflow-x-auto">
           {isLoading ? (
             <div className="p-4">
@@ -362,7 +410,7 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
             <table className="w-full border-collapse">
               <thead>
                 <tr>
-                  {['Product', 'Category', 'Price', 'Total Stock', 'Status', ''].map(h => (
+                  {['Product', 'Category', 'Price', effectiveBranchView === ALL ? 'Total Stock' : `Units at ${viewingBranch?.name ?? 'branch'}`, 'Status', ''].map(h => (
                     <th key={h} className="px-3.5 py-2.5 text-left text-[10px] font-bold uppercase tracking-widest text-subtle border-b border-[var(--border)] bg-[var(--surface-2)] whitespace-nowrap">
                       {h}
                     </th>
@@ -389,9 +437,23 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
                       <span className="text-xs text-muted">{categoryPathLabel(categories, getProductCategoryId(p)) || getProductCategoryName(p) || '-'}</span>
                     </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)] font-bold tabular-nums text-[var(--text)]">{formatMoney(p.price)}</td>
-                    <td className={`px-3.5 py-3 border-b border-[var(--border)] font-bold tabular-nums ${totalStockOf(p) === 0 ? 'text-[var(--danger)]' : totalStockOf(p) < (p.lowStockThreshold || 10) ? 'text-[var(--warning)]' : 'text-[var(--text)]'}`}>{totalStockOf(p)}</td>
-                    <td className="px-3.5 py-3 border-b border-[var(--border)]">{statusBadge(getProductStatus(p), totalStockOf(p))}</td>
+                    <td className={`px-3.5 py-3 border-b border-[var(--border)] font-bold tabular-nums ${unitsOf(p) === 0 ? 'text-[var(--danger)]' : unitsOf(p) < (p.minQuantity || p.lowStockThreshold || 10) ? 'text-[var(--warning)]' : 'text-[var(--text)]'}`}>
+                      {unitsOf(p)}
+                      {effectiveBranchView !== ALL && (
+                        <span className="block text-[10px] font-semibold text-subtle">of {totalStockOf(p)} total</span>
+                      )}
+                    </td>
+                    <td className="px-3.5 py-3 border-b border-[var(--border)]">{statusBadge(statusOf(p), unitsOf(p))}</td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)]" onClick={e => e.stopPropagation()}>
+                      {viewingOtherBranch && canRequest && (
+                        <button
+                          onClick={() => setRequestProduct(p)}
+                          className="h-7 px-2.5 rounded-md bg-[var(--primary)] text-white text-[11px] font-semibold hover:bg-[var(--primary-hover)] transition-all"
+                          title={`Request ${p.name} from ${viewingBranch?.name ?? 'this branch'}`}
+                        >
+                          Request
+                        </button>
+                      )}
                       {canManage && (
                         <div className="flex gap-1">
                           <button onClick={() => openEditModal(p)} className="w-7 h-7 flex items-center justify-center rounded-md bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] transition-all"><IconEdit size={11} /></button>
@@ -439,6 +501,8 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
         onClose={closeViewPanel}
         product={selectedProduct}
         canViewCost={canViewCost}
+        canManage={canManage}
+        stockScopeLabel={effectiveBranchView !== ALL ? viewingBranch?.name ?? null : null}
         onEdit={openEditModal}
         onDelete={openDeleteConfirm}
       />
@@ -452,6 +516,16 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
         product={selectedProduct}
         onConfirm={handleDeleteProduct}
       />
+
+      {requestProduct && viewingBranch && (
+        <RequestTransferModal
+          branches={branches}
+          ownBranchId={ownBranchId}
+          presetFromBranchId={viewingBranch.id}
+          presetProduct={requestProduct}
+          onClose={() => setRequestProduct(null)}
+        />
+      )}
     </div>
   );
 }

@@ -14,11 +14,22 @@ interface ViewProductPanelProps {
   product: Product | null;
   /** Whether the user may view cost, overhead, operating cost and profit. */
   canViewCost?: boolean;
+  /**
+   * Whether Edit/Delete show. Defaults to read-only: a branch login
+   * viewing its own or another branch's units must not be offered edits
+   * the server would reject (`products:manage`).
+   */
+  canManage?: boolean;
+  /**
+   * Branch whose units `stock`/`sizeStocks` show, when the list was
+   * branch-scoped; null/undefined = company-wide figures.
+   */
+  stockScopeLabel?: string | null;
   onEdit: (product: Product) => void;
   onDelete: (product: Product) => void;
 }
 
-export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true, onEdit, onDelete }: ViewProductPanelProps) {
+export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true, canManage = false, stockScopeLabel, onEdit, onDelete }: ViewProductPanelProps) {
   const { data: categories = [] } = useCategories();
   const totalStock = product ? (product.totalStock ?? product.stock ?? 0) : 0;
   const isSized = Array.isArray(product?.sizeStocks) && product.sizeStocks.length > 0;
@@ -37,7 +48,9 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
 
   const getStatus = (p: Product): string => {
     if (!p.isActive) return 'inactive';
-    const total = p.totalStock ?? p.stock ?? 0;
+    // Branch-scoped view: status is about that branch's shelf, not the
+    // company total.
+    const total = stockScopeLabel ? p.stock ?? 0 : p.totalStock ?? p.stock ?? 0;
     if (total === 0) return 'out';
     if (total < (p.lowStockThreshold || 10)) return 'low';
     return 'active';
@@ -73,7 +86,7 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
       isOpen={isOpen}
       onClose={handleClose}
       title="Product Details"
-      footer={
+      footer={canManage ? (
         <>
           <button 
             onClick={() => product && onDelete(product)} 
@@ -88,7 +101,7 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
             Edit Product
           </button>
         </>
-      }
+      ) : undefined}
     >
       {product && (
         <div className="space-y-5">
@@ -169,7 +182,7 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
 
           {Array.isArray(product.sizeStocks) && product.sizeStocks.length > 0 && (
             <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-lg p-3">
-              <div className="form-label">Size Quantities (all locations)</div>
+              <div className="form-label">Size Quantities{stockScopeLabel ? ` at ${stockScopeLabel}` : ' (all locations)'}</div>
               <div className="flex flex-wrap gap-2 mt-2">
                 {product.sizeStocks.map((entry) => (
                   <span key={entry.size} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--surface)] border border-[var(--border-strong)] text-[12px] text-[var(--text)]">
@@ -181,7 +194,9 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
               </div>
               <div className="mt-2 text-[11px] text-subtle">
                 {product.sex ? `${product.sex === 'female' ? 'Female' : 'Male'} sizes · ` : ''}
-                Total stock across all locations: {totalStock}
+                {stockScopeLabel
+                  ? <>Units at {stockScopeLabel}: {product.stock ?? 0} · Total across all locations: {totalStock}</>
+                  : <>Total stock across all locations: {totalStock}</>}
               </div>
             </div>
           )}

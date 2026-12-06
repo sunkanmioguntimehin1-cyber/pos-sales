@@ -1,8 +1,13 @@
 import { Role } from '../models/role.model.js';
 import { ALL_PERMISSIONS } from '../constants/permissions.js';
 
-/** Everything the store runs on, minus the ability to define roles. */
-const ADMINISTRATOR_PERMISSIONS = ALL_PERMISSIONS.filter((permission) => permission !== 'roles:manage');
+/**
+ * Everything the store runs on, minus the ability to define roles and minus
+ * the staff activity log, which is super-admin (system role) only.
+ */
+const ADMINISTRATOR_PERMISSIONS = ALL_PERMISSIONS.filter(
+  (permission) => permission !== 'roles:manage' && permission !== 'activity:view'
+);
 
 /**
  * The day-to-day operating permissions a Mid Admin holds: the Manager set but
@@ -12,12 +17,16 @@ const ADMINISTRATOR_PERMISSIONS = ALL_PERMISSIONS.filter((permission) => permiss
 const MID_ADMIN_PERMISSIONS = [
   'pos', 'pos:any-branch',
   'products:view', 'products:manage',
-  'stock:view', 'stock:manage', 'stock:transfer',
+  'stock:view', 'stock:manage', 'stock:transfer', 'transfers:request',
   'orders:view', 'orders:manage',
   'customers:view', 'customers:manage',
   'branches:view', 'branches:manage',
   'staff:view',
   'reports:view',
+  'attendance:view', 'attendance:manage',
+  // Raise/track support tickets for their branch; triage (all branches)
+  // is admin/super-admin (`support:manage`) only.
+  'support:create', 'support:view-own',
 ];
 
 /**
@@ -76,12 +85,14 @@ export const DEFAULT_ROLES = [
     permissions: [
       'pos', 'pos:discount', 'pos:any-branch',
       'products:view', 'products:manage', 'products:cost',
-      'stock:view', 'stock:manage', 'stock:transfer',
+      'stock:view', 'stock:manage', 'stock:transfer', 'transfers:request',
       'orders:view', 'orders:manage',
       'customers:view', 'customers:manage',
       'branches:view', 'branches:manage',
       'staff:view',
       'reports:view',
+      'attendance:view', 'attendance:manage',
+      'support:create', 'support:view-own',
     ],
     locationBound: false,
     isSystem: false,
@@ -99,9 +110,20 @@ export const DEFAULT_ROLES = [
       'pos',
       'products:view',
       'stock:view',
+      // Ask another branch/HQ to send stock to this branch; approval
+      // (which moves stock) stays with `stock:transfer` holders.
+      'transfers:request',
       'orders:view',
-      'customers:view',
+      // Create/edit customers, server-scoped to this cashier's branch,
+      // so the POS can add a customer at the till without seeing or
+      // touching another branch's customers.
+      'customers:view', 'customers:manage',
       'branches:view',
+      // Own clock in/out and own attendance history (scoped server-side).
+      'attendance:view',
+      // Report issues / customer product requests, and track the branch's
+      // tickets (branch-scoped server-side).
+      'support:create', 'support:view-own',
     ],
     locationBound: true,
     isSystem: false,
@@ -111,9 +133,12 @@ export const DEFAULT_ROLES = [
     // A branch login: one shared Staff account per branch, created from the
     // Add/Edit Branch form and tied to that branch via `branchId`. It reuses
     // the ordinary staff auth (email/password, forgot-password; NO POS passcode) —
-    // there is no parallel branch auth. Permissions are exactly the cashier
-    // set: sell and view at its own location, nothing to manage. In
-    // particular no `pos:any-branch`, so it is locked to its branch, and no
+    // there is no parallel branch auth. Permissions are the cashier set:
+    // sell at its own location, see its own branch's stock units,
+    // transfers and customers, view other branches' units read-only and
+    // request transfers from them. In particular no `pos:any-branch`, so
+    // it is locked to its branch, no `stock:transfer`/`stock:manage`/
+    // `products:manage`, so it cannot move or edit stock/products, and no
     // `pos:discount`, so discounts/tax waivers stay manager-level.
     key: 'branch',
     name: 'Branch',
@@ -122,9 +147,19 @@ export const DEFAULT_ROLES = [
       'pos',
       'products:view',
       'stock:view',
+      'transfers:request',
       'orders:view',
-      'customers:view',
+      // Own-branch customers only (server-scoped): create at the till,
+      // never another branch's list.
+      'customers:view', 'customers:manage',
       'branches:view',
+      // This branch's attendance board/history, and clocking its staff
+      // in/out at the till (staff select + their passcode). The branch
+      // login itself never clocks in.
+      'attendance:view',
+      // Raise issues / customer product requests for this branch and track
+      // them (only this branch's tickets are visible server-side).
+      'support:create', 'support:view-own',
     ],
     locationBound: true,
     isSystem: false,
@@ -180,8 +215,85 @@ export async function ensureRoles() {
   await Role.updateOne({ key: 'admin', name: 'Admin' }, { $set: { name: 'System Admin' } });
 
   await migrateUntouchedDefaultRoles();
+  await grantSupportPermissions();
+  await grantBranchScopingPermissions();
+  await grantAttendancePermissions();
 
   return created;
+}
+
+/**
+ * Support is a baseline capability — every staff/branch login must be able
+ * to report an issue or a customer product request, and admin must be able
+ * to triage — so the built-in roles are topped up additively on boot
+ * (`$addToSet`, nothing else touched). This is what grants the permissions
+ * on a database seeded before Support existed, including a default role an
+ * admin has otherwise customised (the untouched-default migration above
+ * would skip those). Custom roles are never modified; to deny a group
+ * support access, move them onto a custom role without these permissions.
+ * System roles already hold every permission via ALL_PERMISSIONS.
+ */
+async function grantSupportPermissions() {
+  const grants = {
+    cashier: ['support:create', 'support:view-own'],
+    branch: ['support:create', 'support:view-own'],
+    manager: ['support:create', 'support:view-own'],
+    'mid-admin': ['support:create', 'support:view-own'],
+    administrator: ['support:create', 'support:view-own', 'support:manage'],
+  };
+  for (const [key, permissions] of Object.entries(grants)) {
+    await Role.updateOne({ key }, { $addToSet: { permissions: { $each: permissions } } });
+  }
+}
+
+/**
+ * Branch-scoping baseline, topped up additively on boot like Support:
+ * a branch login / cashier must be able to request a transfer from
+ * another branch and to create its own branch's customers at the till
+ * (both server-scoped to its branch), and managers must be able to
+ * request on a branch's behalf. This grants the permissions on a
+ * database seeded before they existed, including a default role an
+ * admin has otherwise customised. Custom roles are never modified.
+ * Approving a request needs no new permission: it is `stock:transfer`,
+ * which manager/admin/mid-admin already hold.
+ */
+async function grantBranchScopingPermissions() {
+  const grants = {
+    cashier: ['transfers:request', 'customers:manage'],
+    branch: ['transfers:request', 'customers:manage'],
+    manager: ['transfers:request'],
+    'mid-admin': ['transfers:request'],
+    administrator: ['transfers:request'],
+  };
+  for (const [key, permissions] of Object.entries(grants)) {
+    await Role.updateOne({ key }, { $addToSet: { permissions: { $each: permissions } } });
+  }
+}
+
+/**
+ * Attendance is likewise a baseline capability — every staff member clocks
+ * in/out and sees their own record, a branch login sees its branch board,
+ * and manager/admin correct times — so the built-in roles are topped up
+ * additively on boot, exactly like Support above. This is what grants the
+ * permissions on a database seeded before Attendance existed (the
+ * untouched-default migration alone cannot match a stored set that also
+ * predates the support/transfer-request permissions). Custom roles are
+ * never modified; to deny a group attendance access, move them onto a
+ * custom role without these permissions. `activity:view` is deliberately
+ * NOT granted here: the staff activity log stays super-admin (system role)
+ * only.
+ */
+async function grantAttendancePermissions() {
+  const grants = {
+    cashier: ['attendance:view'],
+    branch: ['attendance:view'],
+    manager: ['attendance:view', 'attendance:manage'],
+    'mid-admin': ['attendance:view', 'attendance:manage'],
+    administrator: ['attendance:view', 'attendance:manage'],
+  };
+  for (const [key, permissions] of Object.entries(grants)) {
+    await Role.updateOne({ key }, { $addToSet: { permissions: { $each: permissions } } });
+  }
 }
 
 function samePermissionSet(a, b) {
@@ -246,6 +358,59 @@ async function migrateUntouchedDefaultRoles() {
       ),
     },
   ];
+
+  // Attendance (attendance:view / attendance:manage) and the super-admin
+  // activity log: untouched defaults seeded before those permissions existed
+  // gain the attendance set for their role (cashier/branch: view, scoped
+  // server-side; manager/mid-admin/administrator: view + manage). Nobody
+  // gains activity:view here — it stays with the system roles. Each role's
+  // pre-attendance set also varies by which earlier upgrades it had already
+  // received (pos:discount / pos:any-branch / cashier staff:view), so every
+  // combination is listed; a customised role matches none and is left alone.
+  const without = (permissions, ...drop) => permissions.filter((p) => !drop.includes(p));
+  const attendance = ['attendance:view', 'attendance:manage'];
+  upgrades.push(
+    { key: 'cashier', from: without(byKey.get('cashier').permissions, 'attendance:view') },
+    {
+      key: 'cashier',
+      from: [...without(byKey.get('cashier').permissions, 'attendance:view'), 'staff:view'],
+    },
+    { key: 'branch', from: without(byKey.get('branch').permissions, 'attendance:view') },
+    { key: 'manager', from: without(byKey.get('manager').permissions, ...attendance) },
+    {
+      key: 'manager',
+      from: without(byKey.get('manager').permissions, ...attendance, 'pos:discount'),
+    },
+    {
+      key: 'manager',
+      from: without(byKey.get('manager').permissions, ...attendance, 'pos:any-branch'),
+    },
+    {
+      key: 'manager',
+      from: without(
+        byKey.get('manager').permissions, ...attendance, 'pos:discount', 'pos:any-branch'
+      ),
+    },
+    { key: 'mid-admin', from: without(byKey.get('mid-admin').permissions, ...attendance) },
+    {
+      key: 'mid-admin',
+      from: without(byKey.get('mid-admin').permissions, ...attendance, 'pos:any-branch'),
+    },
+    // Administrator was "everything except roles:manage"; the activity log
+    // is now also excluded, so its old sets are that minus attendance (and
+    // minus whichever of pos:discount / pos:any-branch it predates).
+    ...[[], ['pos:discount'], ['pos:any-branch'], ['pos:discount', 'pos:any-branch']].flatMap(
+      (extra) =>
+        // With and without transfers:request, which arrived in the same
+        // release: an install seeded before both lacks it too.
+        [[], ['transfers:request']].map((also) => ({
+          key: 'administrator',
+          from: without(
+            ALL_PERMISSIONS, 'roles:manage', 'activity:view', ...attendance, ...extra, ...also
+          ),
+        }))
+    )
+  );
 
   for (const { key, from } of upgrades) {
     const existing = await Role.findOne({ key }).select('permissions').lean();

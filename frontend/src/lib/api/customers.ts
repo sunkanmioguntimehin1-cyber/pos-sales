@@ -15,12 +15,26 @@ export interface Customer {
   proposalAnniversary?: string;
   /** Branch(es) this customer has bought from, derived from their orders. */
   branches?: string[];
+  /**
+   * Home branch — where the customer was created / first served. Null for
+   * legacy unassigned customers (admin/manager visible only). A branch
+   * login only ever receives its own branch's customers; the server scopes
+   * the list, detail and writes.
+   */
+  branchId?: string | null;
+  branchName?: string | null;
   notes?: string;
   createdAt: string;
 }
 
 export interface CreateCustomerData {
   name: string;
+  /**
+   * Home branch for the new customer. Branch-scoped callers always create
+   * into their own branch (server-forced); a manager covering another
+   * till may name that till's branch.
+   */
+  branchId?: string;
   email: string;
   phone?: string;
   address?: string;
@@ -29,11 +43,17 @@ export interface CreateCustomerData {
   notes?: string;
 }
 
-export type CustomerListParams = { tier?: string; search?: string } & PaginationParams;
+export type CustomerListParams = {
+  tier?: string;
+  search?: string;
+  /** Branch filter (admin/manager); 'unassigned' = legacy no-branch customers. */
+  branchId?: string;
+} & PaginationParams;
 
 function customersQuery(params?: CustomerListParams): string {
   const searchParams = new URLSearchParams();
   if (params?.tier) searchParams.set('tier', params.tier);
+  if (params?.branchId) searchParams.set('branchId', params.branchId);
   if (params?.search) searchParams.set('search', params.search);
   appendPagination(searchParams, params);
   const query = searchParams.toString();

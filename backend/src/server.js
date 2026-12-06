@@ -15,6 +15,9 @@ import ordersRoutes from './routes/orders.routes.js';
 import branchesRoutes from './routes/branches.routes.js';
 import customersRoutes from './routes/customers.routes.js';
 import transfersRoutes from './routes/transfers.routes.js';
+import supportRoutes from './routes/support.routes.js';
+import attendanceRoutes from './routes/attendance.routes.js';
+import activityRoutes from './routes/activity.routes.js';
 
 dotenv.config();
 
@@ -51,6 +54,9 @@ app.use('/api/orders', ordersRoutes);
 app.use('/api/branches', branchesRoutes);
 app.use('/api/customers', customersRoutes);
 app.use('/api/transfers', transfersRoutes);
+app.use('/api/support', supportRoutes);
+app.use('/api/attendance', attendanceRoutes);
+app.use('/api/activity', activityRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ error: 'Route not found' });

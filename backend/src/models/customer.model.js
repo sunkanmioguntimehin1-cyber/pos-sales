@@ -18,6 +18,18 @@ const customerSchema = new Schema(
     visitCount: { type: Number, default: 0, min: 0 },
     lastVisit: { type: Date },
     notes: { type: String },
+    /**
+     * The branch this customer belongs to — where they were created or
+     * first served. A branch login (and any staff locked to one branch)
+     * only sees and creates customers of its own branch; admin/manager
+     * roles holding `pos:any-branch` see everyone, with a branch filter.
+     *
+     * Optional so pre-existing customers still validate. A missing value
+     * means "unassigned" (created before branch association existed):
+     * those are visible to `pos:any-branch` holders only, never guessed
+     * into a branch, until an admin assigns them one.
+     */
+    branchId: { type: Schema.Types.ObjectId, ref: 'Branch' },
   },
   { timestamps: true }
 );
@@ -25,6 +37,7 @@ const customerSchema = new Schema(
 customerSchema.index({ email: 1 });
 customerSchema.index({ phone: 1 }, { sparse: true });
 customerSchema.index({ tier: 1 });
+customerSchema.index({ branchId: 1 });
 customerSchema.index({ name: 'text' });
 
 applyIdVirtual(customerSchema);
