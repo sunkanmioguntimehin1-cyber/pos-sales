@@ -10,13 +10,16 @@ import { InventoryScreen } from '@/components/inventory/InventoryScreen';
 import { TransfersScreen } from '@/components/transfers/TransfersScreen';
 import { OrdersScreen } from '@/components/orders/OrdersScreen';
 import { CustomersScreen as BaseCustomersScreen } from '@/components/customers/CustomersScreen';
+import { SupportScreen } from '@/components/support/SupportScreen';
+import { AttendanceScreen } from '@/components/attendance/AttendanceScreen';
+import { ActivityScreen } from '@/components/activity/ActivityScreen';
 import { BranchesScreen } from '@/components/branches/BranchesScreen';
 import { StaffScreen } from '@/components/staff/StaffScreen';
 import { RolesScreen } from '@/components/roles/RolesScreen';
 import { ReportsScreen, SettingsScreen } from '@/components/screens/OtherScreens';
 import { useAuthStore } from '@/store/authStore';
 import { useActiveBranchStore } from '@/store/activeBranchStore';
-import { can } from '@/lib/auth/can';
+import { can, canAny } from '@/lib/auth/can';
 import type { PermissionKey } from '@/lib/api/roles';
 import { IconShield } from '@/components/ui/Icons';
 
@@ -41,6 +44,15 @@ const TAB_PERMISSION: Partial<Record<string, PermissionKey>> = {
   branches: 'branches:view',
   staff: 'staff:view',
   roles: 'staff:view',
+  attendance: 'attendance:view',
+  // Super-admin only: activity:view seeds only on the system roles and
+  // the API re-checks the role.
+  activity: 'activity:view',
+};
+
+/** Sections openable with any one of several permissions (mirrors the backend's requireAnyPermission). */
+const TAB_PERMISSION_ANY: Partial<Record<string, PermissionKey[]>> = {
+  support: ['support:view-own', 'support:manage'],
 };
 
 function AccessDenied({ tab }: { tab: string }) {
@@ -86,6 +98,16 @@ export default function DashboardPage() {
         if (permission && !can(user, permission)) {
           return <AccessDenied tab={active === 'orders' ? 'sales' : active} />;
         }
+        const anyPermission = TAB_PERMISSION_ANY[active];
+        if (anyPermission && !canAny(user, anyPermission)) {
+          return <AccessDenied tab={active} />;
+        }
+        // Inventory is hidden for branch logins (they see stock units via
+        // Products and their branch dashboard); block the tab even if tab
+        // state is somehow set to it directly.
+        if (active === 'inventory' && user?.role === 'branch') {
+          return <AccessDenied tab={active} />;
+        }
 
         switch (active) {
           case 'dashboard':  return <DashboardScreen onOpenRegister={() => setShellMount((m) => ({ key: m.key + 1, tab: 'pos' }))} />;
@@ -96,6 +118,7 @@ export default function DashboardPage() {
           case 'transfers':  return <TransfersScreen />;
           case 'orders':     return <OrdersScreen />;
           case 'customers':  return <CustomersScreen />;
+          case 'support':    return <SupportScreen />;
           case 'reports':    return <ReportsScreen />;
           case 'branches':   return (
             <BranchesScreen
@@ -106,6 +129,8 @@ export default function DashboardPage() {
             />
           );
           case 'staff':      return <StaffScreen />;
+          case 'attendance': return <AttendanceScreen />;
+          case 'activity':   return <ActivityScreen />;
           case 'roles':      return <RolesScreen />;
           case 'settings':   return <SettingsScreen />;
           default:           return <DashboardScreen onOpenRegister={() => setShellMount((m) => ({ key: m.key + 1, tab: 'pos' }))} />;

@@ -5,7 +5,8 @@ import { SidePanel } from '@/components/ui/SidePanel';
 import { CustomerHistoryPanel } from './CustomerHistoryPanel';
 import { AddCustomerModal } from '@/components/pos/AddCustomerModal';
 import { SkeletonTable } from '@/components/ui/Skeleton';
-import { useCustomersPaged, useCreateCustomer, Customer } from '@/lib/hooks';
+import { useCustomersPaged, useCreateCustomer, useBranches, Customer } from '@/lib/hooks';
+import { useCan } from '@/lib/auth/can';
 import { SectionBar } from '@/components/shared/SectionBar';
 import { Pagination } from '@/components/shared/Pagination';
 import { formatMoney } from '@/lib/utils/currency';
@@ -22,6 +23,15 @@ const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--bo
 export function CustomersScreen() {
   const [search, setSearch] = useState('');
   const [tierFilter, setTierFilter] = useState('all');
+  const [branchFilter, setBranchFilter] = useState('all');
+  const { has, user } = useCan();
+  const canManage = has('customers:manage');
+  // Branch login / cashier: the server scopes the list to their branch's
+  // customers (same list the POS picker reads). Manager/admin see all
+  // branches and get the branch filter instead.
+  const isBranchScoped = !has('pos:any-branch');
+  const { data: branches = [] } = useBranches();
+  const ownBranchName = branches.find((b) => b.id === user?.branchId)?.name;
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -32,6 +42,7 @@ export function CustomersScreen() {
   const { data: paged, isLoading, isFetching } = useCustomersPaged({
     // Lowercase enum values — 'Platinum' would never match the stored tier.
     tier: tierFilter !== 'all' ? tierFilter : undefined,
+    branchId: !isBranchScoped && branchFilter !== 'all' ? branchFilter : undefined,
     search: search || undefined,
     page,
     limit: 25,
@@ -117,6 +128,23 @@ export function CustomersScreen() {
             <option value="silver">Silver</option>
             <option value="bronze">Bronze</option>
           </select>
+          {!isBranchScoped && (
+            <select
+              className={selectCls}
+              value={branchFilter}
+              onChange={e => { setBranchFilter(e.target.value); setPage(1); }}
+              aria-label="Filter customers by home branch"
+            >
+              <option value="all">All Branches</option>
+              {branches.map(branch => (
+                <option key={branch.id} value={branch.id}>
+                  {branch.name}{branch.type === 'head_office' ? ' (HQ)' : ''}
+                </option>
+              ))}
+              <option value="unassigned">Unassigned (no branch)</option>
+            </select>
+          )}
+          {canManage && (
           <button
             onClick={() => setIsAddOpen(true)}
             className="h-9 px-3 flex items-center gap-1.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all whitespace-nowrap"
@@ -124,7 +152,14 @@ export function CustomersScreen() {
             <IconPlus size={14} />
             Add Customer
           </button>
+          )}
         </div>
+        {isBranchScoped && ownBranchName && (
+          <div className="px-4 py-2 text-[12px] text-subtle border-b border-[var(--border)]">
+            Showing customers of <strong className="text-muted">{ownBranchName}</strong> (your branch) only.
+            New customers you add belong to this branch.
+          </div>
+        )}
 
         <div className="overflow-x-auto">
           {isLoading ? (
@@ -156,9 +191,11 @@ export function CustomersScreen() {
                     </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)] text-muted text-xs">{customer.phone}</td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)] text-muted text-xs">
-                      {customer.branches && customer.branches.length > 0
-                        ? customer.branches.join(', ')
-                        : <span className="text-subtle">-</span>}
+                      {customer.branchName
+                        ? customer.branchName
+                        : customer.branches && customer.branches.length > 0
+                          ? customer.branches.join(', ')
+                          : <span className="text-subtle">Unassigned</span>}
                     </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
                       <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${tierBadge[customer.tier]}`}>

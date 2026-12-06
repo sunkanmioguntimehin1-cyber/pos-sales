@@ -42,7 +42,9 @@ api.interceptors.response.use(
       const isPasscodeCheck =
         config?.url?.includes('/api/staff/verify-pin') ||
         config?.url?.includes('/api/staff/me/pin') ||
-        config?.url?.includes('/api/staff/me/password');
+        config?.url?.includes('/api/staff/me/password') ||
+        // Till clock in/out verifies the selected staff member's passcode.
+        config?.url?.includes('/api/attendance/clock-');
 
       switch (status) {
         case 401:

@@ -636,6 +636,9 @@ export function POSTerminalScreen() {
       name: data.name,
       phone: data.phone,
       email: data.email,
+      // Home branch = the till's serving branch (server forces own branch
+      // for branch/cashier logins; this matters for a manager covering a branch).
+      branchId: activeBranch?.id,
       address: data.address,
       weddingAnniversary: data.weddingAnniversary,
       proposalAnniversary: data.proposalAnniversary,

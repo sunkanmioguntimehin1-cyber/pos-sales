@@ -13,6 +13,7 @@ import {
   normalizeStockSize, productIsSized,
 } from '../services/stock.service.js';
 import { recordMovements, getMovements as getStockMovements } from '../services/stockLog.service.js';
+import { logActivity } from '../services/activity.service.js';
 
 /** Cost fields are visible/editable only with `products:cost`. */
 const COST_FIELDS = ['costPrice', 'overheadCost', 'operatingCost'];
@@ -469,19 +470,70 @@ async function applyBranchScope(products, branchId) {
 
 /**
  * Branch-scoped callers (branch/cashier logins, who lack `pos:any-branch`)
- * may only read stock detail for their own branch. Returns true when the
- * requested branch is outside the caller's scope. An unassigned caller
- * falls back to head office, matching createOrder.
+ * read their own branch's stock units by default. Returns true when the
+ * requested branch is outside the caller's read scope. An unassigned
+ * caller falls back to head office, matching createOrder.
+ *
+ * `transfers:request` holders are the exception: seeing another branch's
+ * units (read-only — this only gates reads; every stock/product write
+ * stays behind `products:manage`/`stock:manage`/`stock:transfer`) is
+ * exactly what asking that branch for a transfer requires.
  */
 function branchScopeDenied(req, branch) {
-  if ((req.user?.permissions || []).includes('pos:any-branch')) return false;
-  if (req.user?.branchId) return String(branch._id) !== String(req.user.branchId);
+  const permissions = req.user?.permissions || [];
+  if (permissions.includes('pos:any-branch')) return false;
+  if (req.user?.branchId && String(branch._id) === String(req.user.branchId)) return false;
+  if (permissions.includes('transfers:request')) return false;
+  if (req.user?.branchId) return true;
   return branch.type !== 'head_office';
 }
 
 function scopedBranchId(req) {
   if ((req.user?.permissions || []).includes('pos:any-branch')) return null;
   return req.user?.branchId || null;
+}
+
+/**
+ * Which branch's stock units a product read should show.
+ *
+ * An explicit `?branchId=` wins (subject to branchScopeDenied, so a
+ * branch login can look at another branch read-only to request a
+ * transfer). Without one, a branch-scoped caller defaults to its own
+ * branch — the branch login's Products page shows its own units, the
+ * same sum as its branch dashboard `stockUnits` — while a
+ * `pos:any-branch` caller keeps the company-wide figures.
+ *
+ * Returns `{ branch }` (branch null = company-wide) or `{ status, error }`.
+ */
+async function resolveReadScope(req, requestedBranchId) {
+  if (requestedBranchId) {
+    if (!OBJECT_ID_RE.test(String(requestedBranchId))) {
+      return { status: 400, error: 'Invalid branchId' };
+    }
+    const branch = await Branch.findById(requestedBranchId).select('name type').lean();
+    if (!branch) return { status: 404, error: 'Branch not found' };
+    if (branchScopeDenied(req, branch)) {
+      return { status: 403, error: 'You can only view stock for your own branch' };
+    }
+    return { branch };
+  }
+
+  if ((req.user?.permissions || []).includes('pos:any-branch')) return { branch: null };
+
+  const ownBranchId = req.user?.branchId || (await getHeadOfficeId());
+  if (!ownBranchId) return { branch: null };
+  const branch = await Branch.findById(ownBranchId).select('name type').lean();
+  return { branch: branch ?? null };
+}
+
+/** Response meta naming whose units `stock`/`sizeStocks` currently show. */
+function branchScopeMeta(req, branch) {
+  if (!branch) return null;
+  return {
+    branchId: String(branch._id),
+    branchName: branch.name,
+    isOwnBranch: String(branch._id) === String(req.user?.branchId ?? ''),
+  };
 }
 
 export async function getProducts(req, res) {
@@ -541,28 +593,25 @@ export async function getProducts(req, res) {
       product.stones = presentStones(product.stones);
     }
 
-    // `?branchId=` re-scopes the returned stock/sizeStocks to that
-    // location without touching the stored company-wide figures, so the
-    // POS can show what is sellable at the selected till. Without it,
-    // sizeStocks is the company-wide per-size cache.
-    if (branchId) {
-      if (!OBJECT_ID_RE.test(String(branchId))) {
-        res.status(400).json({ error: 'Invalid branchId' });
-        return;
-      }
-      const branch = await Branch.findById(branchId).select('name type').lean();
-      if (!branch) {
-        res.status(404).json({ error: 'Branch not found' });
-        return;
-      }
-      if (branchScopeDenied(req, branch)) {
-        res.status(403).json({ error: 'You can only view stock for your own branch' });
-        return;
-      }
-      await applyBranchScope(products, branch._id);
+    // Stock units are scoped to one location without touching the stored
+    // company-wide figures: `?branchId=` picks the location (the POS till,
+    // or another branch a `transfers:request` holder is eyeing for a
+    // transfer request), and a branch-scoped caller with no parameter
+    // defaults to its own branch. `totalStock` stays company-wide.
+    const scope = await resolveReadScope(req, branchId);
+    if (scope.error) {
+      res.status(scope.status).json({ error: scope.error });
+      return;
+    }
+    if (scope.branch) {
+      await applyBranchScope(products, scope.branch._id);
     }
 
-    res.json({ products, pagination: paginationMeta(pagination, total) });
+    res.json({
+      products,
+      pagination: paginationMeta(pagination, total),
+      branchScope: branchScopeMeta(req, scope.branch),
+    });
   } catch (error) {
     respondWithError(res, error, { context: 'Get products error', message: 'Failed to get products' });
   }
@@ -584,26 +633,23 @@ export async function getProduct(req, res) {
     product.sex = product.sex || '';
     product.stones = presentStones(product.stones);
 
-    if (branchId) {
-      if (!OBJECT_ID_RE.test(String(branchId))) {
-        res.status(400).json({ error: 'Invalid branchId' });
-        return;
-      }
-      const branch = await Branch.findById(branchId).select('name type').lean();
-      if (!branch) {
-        res.status(404).json({ error: 'Branch not found' });
-        return;
-      }
-      if (branchScopeDenied(req, branch)) {
-        res.status(403).json({ error: 'You can only view stock for your own branch' });
-        return;
-      }
-      await applyBranchScope([product], branch._id);
+    // Same read scope as the list: explicit branch, else the caller's own
+    // branch for branch-scoped callers, else company-wide.
+    const scope = await resolveReadScope(req, branchId);
+    if (scope.error) {
+      res.status(scope.status).json({ error: scope.error });
+      return;
+    }
+    if (scope.branch) {
+      await applyBranchScope([product], scope.branch._id);
     }
 
     // Detail keeps the image; cost fields still need `products:cost`, or
     // the list gating would be one click away from pointless.
-    res.json({ product: presentProduct(product, req) });
+    res.json({
+      product: presentProduct(product, req),
+      branchScope: branchScopeMeta(req, scope.branch),
+    });
   } catch (error) {
     respondWithError(res, error, { context: 'Get product error', message: 'Failed to get product' });
   }
@@ -840,6 +886,16 @@ export async function createProduct(req, res) {
     }
 
     product = await Product.findById(product._id).populate('categoryId', CATEGORY_POPULATE);
+
+    await logActivity({
+      req,
+      type: 'product.created',
+      summary: `${req.user.name} created product "${product.name}"`,
+      entityType: 'product',
+      entityId: product._id,
+      entityRef: product.sku || product.barcode,
+      metadata: { name: product.name, sku: product.sku },
+    });
 
     res.status(201).json({ product: presentProduct(product, req) });
   } catch (error) {
@@ -1373,6 +1429,16 @@ export async function updateProduct(req, res) {
 
     const product = await Product.findById(productId).populate('categoryId', CATEGORY_POPULATE);
 
+    await logActivity({
+      req,
+      type: 'product.updated',
+      summary: `${req.user.name} edited product "${product.name}"`,
+      entityType: 'product',
+      entityId: product._id,
+      entityRef: product.sku || product.barcode,
+      metadata: { name: product.name, sku: product.sku },
+    });
+
     res.json({ product: presentProduct(product, req) });
   } catch (error) {
     respondWithError(res, error, { context: 'Update product error', message: 'Failed to update product' });
@@ -1420,6 +1486,16 @@ export async function deleteProduct(req, res) {
     // Per-location/size rows are the source of truth; leaving them behind
     // would resurrect the product's stock if the same id were ever reused.
     await Stock.deleteMany({ productId: product._id });
+
+    await logActivity({
+      req,
+      type: 'product.deleted',
+      summary: `${req.user.name} deleted product "${product.name}"`,
+      entityType: 'product',
+      entityId: product._id,
+      entityRef: product.sku || product.barcode,
+      metadata: { name: product.name, sku: product.sku },
+    });
 
     res.json({ message: 'Product deleted successfully' });
   } catch (error) {
@@ -1729,7 +1805,10 @@ export async function getProductStock(req, res) {
 
     const levels = await getProductStockLevels(productId);
     const ownBranchId = scopedBranchId(req);
-    const visible = ownBranchId
+    // `transfers:request` holders may see every location's units (that is
+    // how they know where to ask); other branch-scoped callers only theirs.
+    const canSeeOtherBranches = (req.user?.permissions || []).includes('transfers:request');
+    const visible = ownBranchId && !canSeeOtherBranches
       ? levels.filter((level) => String(level.branchId?._id ?? level.branchId) === ownBranchId)
       : levels;
     res.json(toStockBreakdown(visible));
@@ -1953,6 +2032,23 @@ export async function adjustStock(req, res) {
     }
 
     const updated = await Product.findById(productId).populate('categoryId', CATEGORY_POPULATE);
+
+    if (delta !== 0) {
+      const received = type !== 'set' && amount > 0;
+      await logActivity({
+        req,
+        branchId: targetBranchId,
+        type: received ? 'stock.received' : 'stock.adjusted',
+        summary: received
+          ? `${req.user.name} received ${delta} x "${product.name}" into stock`
+          : `${req.user.name} adjusted stock of "${product.name}" by ${delta}`,
+        entityType: 'product',
+        entityId: product._id,
+        entityRef: product.sku || product.barcode,
+        metadata: { name: product.name, delta, size: size || undefined, reason },
+      });
+    }
+
     res.json({ product: presentProduct(updated, req) });
   } catch (error) {
     respondWithError(res, error, { context: 'Adjust stock error', message: 'Failed to adjust stock' });

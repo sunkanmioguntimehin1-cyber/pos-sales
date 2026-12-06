@@ -19,6 +19,7 @@ const PAGE_META: Record<string, [string, string, string]> = {
   inventory:  ['Inventory',    'Track stock levels and movements', 'Operations'],
   transfers:  ['Transfers',    'Move stock between locations', 'Operations'],
   customers:  ['Customers',    'Customer database and purchase history', 'Operations'],
+  support:    ['Support',      'Staff reports and customer product requests', 'Operations'],
   reports:    ['Reports',      'Sales analytics and performance metrics', 'Operations'],
   branches:   ['Branches',     'Manage store locations and branches', 'Configuration'],
   staff:      ['Staff',        'Manage staff members and roles', 'Configuration'],

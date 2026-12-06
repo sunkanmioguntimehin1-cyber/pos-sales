@@ -9,3 +9,12 @@ export { getOrders, createOrder, getOrder, updateOrderStatus } from './orders.co
 export { getCustomers, getCustomer, createCustomer, updateCustomer, deleteCustomer } from './customers.controller.js';
 export { getBranches, getBranch, createBranch, updateBranch, deleteBranch } from './branches.controller.js';
 export { getTransfers, getTransfer, createTransfer } from './transfers.controller.js';
+export {
+  getSupportTickets, getSupportCounts, getSupportAssignees, getSupportTicket,
+  createSupportTicket, addSupportComment, updateSupportTicket,
+} from './support.controller.js';
+export {
+  clockIn, clockOut, getMyAttendance, getAttendanceToday,
+  getAttendanceHistory, correctAttendance, createManualAttendance,
+} from './attendance.controller.js';
+export { getActivity } from './activity.controller.js';
