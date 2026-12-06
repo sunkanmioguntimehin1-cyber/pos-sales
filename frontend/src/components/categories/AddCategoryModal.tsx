@@ -19,6 +19,15 @@ interface AddCategoryModalProps {
 export function AddCategoryModal({ isOpen, onClose, onAdd, categories, initialParentId = null }: AddCategoryModalProps) {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  /**
+   * Just-created top-level category. Products cannot be added under a
+   * parent, so instead of closing we prompt for its first subcategory
+   * (encouraged, not forced — "Done" closes as before).
+   */
+  const [createdParent, setCreatedParent] = useState<{
+    id: string; name: string; requiresSize: boolean; sizeProfile: 'ring' | 'custom';
+  } | null>(null);
+  const [showSubcategoryPrompt, setShowSubcategoryPrompt] = useState(false);
   const {
     control,
     handleSubmit,
@@ -28,10 +37,23 @@ export function AddCategoryModal({ isOpen, onClose, onAdd, categories, initialPa
   } = useForm<CategoryFormData>({ defaultValues: emptyCategoryFormData });
 
   const parentOptions = topLevelCategories(categories);
+  // The just-created parent may not be in the refetched list yet; make
+  // sure the subcategory form can still show it as the chosen parent.
+  const parentOptionsWithCreated = createdParent &&
+    !parentOptions.some(p => p.id === createdParent.id)
+    ? [...parentOptions, {
+        id: createdParent.id,
+        name: createdParent.name,
+        requiresSize: createdParent.requiresSize,
+        sizeProfile: createdParent.requiresSize ? createdParent.sizeProfile : 'none',
+      } as unknown as CategoryDisplay]
+    : parentOptions;
   const initialParent = initialParentId ? categories.find(c => c.id === initialParentId) : undefined;
 
   useEffect(() => {
     if (isOpen) {
+      setCreatedParent(null);
+      setShowSubcategoryPrompt(false);
       // A subcategory usually follows its parent's size rule; pre-fill it
       // (still editable) so Rings under sized Jewellery needs no re-ticking.
       reset({
@@ -71,14 +93,26 @@ export function AddCategoryModal({ isOpen, onClose, onAdd, categories, initialPa
     setSubmitError(null);
     setIsSubmitting(true);
     try {
-      await onAdd({
+      const created = await onAdd({
         name: formData.name.trim(),
         description: formData.description.trim(),
         color: formData.color,
         parentId: formData.parentId || null,
         requiresSize: formData.requiresSize,
         sizeProfile: formData.requiresSize ? formData.sizeProfile : 'none',
-      });
+      }) as { id?: string } | undefined;
+      if (!formData.parentId && created?.id) {
+        // New parent category: prompt for a subcategory under it,
+        // because no product can be added until one exists.
+        setCreatedParent({
+          id: created.id,
+          name: formData.name.trim(),
+          requiresSize: formData.requiresSize,
+          sizeProfile: formData.sizeProfile,
+        });
+        setShowSubcategoryPrompt(true);
+        return;
+      }
       handleClose();
     } catch (error) {
       setSubmitError(categoryApiError(error));
@@ -90,31 +124,71 @@ export function AddCategoryModal({ isOpen, onClose, onAdd, categories, initialPa
   const handleClose = () => {
     reset(emptyCategoryFormData);
     setSubmitError(null);
+    setCreatedParent(null);
+    setShowSubcategoryPrompt(false);
     onClose();
+  };
+
+  /** From the prompt: reopen the form as a subcategory of the new parent. */
+  const handleAddSubcategoryNow = () => {
+    if (!createdParent) return;
+    reset({
+      ...emptyCategoryFormData,
+      parentId: createdParent.id,
+      requiresSize: createdParent.requiresSize,
+      sizeProfile: createdParent.sizeProfile,
+    });
+    setSubmitError(null);
+    setShowSubcategoryPrompt(false);
   };
 
   return (
     <Modal
       isOpen={isOpen}
       onClose={handleClose}
-      title={initialParent ? `Add Subcategory under ${initialParent.name}` : 'Add New Category'}
+      title={
+        showSubcategoryPrompt && createdParent
+          ? `${createdParent.name} created`
+          : initialParent
+            ? `Add Subcategory under ${initialParent.name}`
+            : createdParent
+              ? `Add Subcategory under ${createdParent.name}`
+              : 'Add New Category'
+      }
       width="md"
       footer={
-        <>
-          <button
-            onClick={handleClose}
-            className="h-9 px-4 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-lg text-[13px] font-semibold transition-all"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={handleSubmit(onSubmit)}
-            disabled={isSubmitting}
-            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {isSubmitting ? 'Adding…' : 'Add Category'}
-          </button>
-        </>
+        showSubcategoryPrompt ? (
+          <>
+            <button
+              onClick={handleClose}
+              className="h-9 px-4 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-lg text-[13px] font-semibold transition-all"
+            >
+              Done for now
+            </button>
+            <button
+              onClick={handleAddSubcategoryNow}
+              className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
+            >
+              Add a subcategory
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              onClick={handleClose}
+              className="h-9 px-4 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-lg text-[13px] font-semibold transition-all"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleSubmit(onSubmit)}
+              disabled={isSubmitting}
+              className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isSubmitting ? 'Adding…' : 'Add Category'}
+            </button>
+          </>
+        )
       }
     >
       {submitError && (
@@ -122,7 +196,16 @@ export function AddCategoryModal({ isOpen, onClose, onAdd, categories, initialPa
           {submitError}
         </div>
       )}
-      <CategoryForm control={control} errors={errors} parentOptions={parentOptions} />
+      {showSubcategoryPrompt && createdParent ? (
+        <div className="rounded-lg border border-[color-mix(in_srgb,var(--warning)_40%,transparent)] bg-[var(--warning-soft)] px-3 py-3 text-[13px] text-[var(--text)]">
+          <span className="font-semibold">“{createdParent.name}” is a parent category.</span>{' '}
+          Products are added under a subcategory, not directly under a parent — so add at least one
+          subcategory under {createdParent.name} (for example {createdParent.name} › …) before adding
+          products to it. You can also do this later from Categories.
+        </div>
+      ) : (
+        <CategoryForm control={control} errors={errors} parentOptions={parentOptionsWithCreated} />
+      )}
     </Modal>
   );
 }

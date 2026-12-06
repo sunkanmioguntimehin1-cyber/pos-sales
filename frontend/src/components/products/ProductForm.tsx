@@ -482,14 +482,23 @@ interface ProductFormProps {
   originalCategoryId?: string;
   /** Edit only: current head-office unsized quantity, for conversion. */
   headOfficeStock?: number;
+  /**
+   * 'select' (Edit): pick a subcategory here — parents are group
+   * headings only, never selectable. 'fixed' (Add): the category was
+   * already chosen parent › subcategory in step 1 of the Add flow, so
+   * it is shown read-only; there is exactly one source of truth.
+   */
+  categoryMode?: 'select' | 'fixed';
 }
 
-export function ProductForm({ control, errors, setValue, clearErrors, imagePreview, setImagePreview, isEdit = false, showTax = false, canViewCost = true, barcode, onBarcodeChange, onRegenerateBarcode, barcodeError, barcodeNotice, wasSized = false, totalStock, originalCategoryId, headOfficeStock }: ProductFormProps) {
+export function ProductForm({ control, errors, setValue, clearErrors, imagePreview, setImagePreview, isEdit = false, showTax = false, canViewCost = true, barcode, onBarcodeChange, onRegenerateBarcode, barcodeError, barcodeNotice, wasSized = false, totalStock, originalCategoryId, headOfficeStock, categoryMode = 'select' }: ProductFormProps) {
   // Categories live in the database; the previous hardcoded name list meant the
   // submitted value could never be a valid categoryId.
   const { data: categories = [] } = useCategories();
   const { data: store } = useStore();
   const [dragActive, setDragActive] = useState(false);
+  /** Visible note when a category change reshaped the size/stock fields. */
+  const [categoryNotice, setCategoryNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Live tax preview for the Add form: the price stays exactly as typed; we
@@ -529,8 +538,11 @@ export function ProductForm({ control, errors, setValue, clearErrors, imagePrevi
    */
   const handleCategoryChange = (nextId: string) => {
     clearErrors?.('sizeStocks');
+    clearErrors?.('category');
+    setCategoryNotice(null);
     const next = categories.find(c => c.id === nextId);
     const nextEffective = effectiveSizeRequirement(categories, next);
+    const hadSizes = cleanSizeStocks(sizeStocksValue).length > 0;
     if (!nextEffective.requiresSize) {
       // Back to the original category of a legacy sized product: keep sizes.
       if (isEdit && wasSized && nextId === (originalCategoryId ?? '')) return;
@@ -539,22 +551,52 @@ export function ProductForm({ control, errors, setValue, clearErrors, imagePrevi
       setValue('sex', '', { shouldDirty: true });
       setValue('sizeStocks', [], { shouldDirty: true });
       setValue('size', '', { shouldDirty: true });
+      if (hadSizes) {
+        setCategoryNotice(
+          `“${next?.name ?? 'This subcategory'}” does not use sizes, so the size rows were cleared` +
+          (folded > 0 ? ` and their total (${folded}) was put in the plain stock field — check it before saving.` : '. Enter the plain stock quantity below.'),
+        );
+      }
       return;
     }
     if (nextEffective.sizeProfile === 'custom') {
+      const wasRing = sexValue === 'female' || sexValue === 'male';
       setValue('sex', '', { shouldDirty: true });
       const rows = cleanSizeStocks(sizeStocksValue);
       setValue('sizeStocks', rows.length > 0 ? rows : [{ size: '', quantity: 0 }], { shouldDirty: true });
       setValue('size', formatSizeLabel('', rows, ''), { shouldDirty: true });
+      if (wasRing && rows.length > 0) {
+        setCategoryNotice('Switched from ring sizes to custom sizes: your size rows were kept as custom labels and Female/Male was cleared.');
+      } else if (!hadSizes) {
+        setCategoryNotice(`“${next?.name ?? 'This subcategory'}” needs sizes — add at least one size with its quantity below. The plain stock figure does not carry over.`);
+      }
       return;
     }
     // Ring: keep female/male if already chosen (rows normalise to its range);
     // otherwise leave sex blank so the user picks before sizes appear.
     if (sexValue === 'female' || sexValue === 'male') {
+      const before = cleanSizeStocks(sizeStocksValue);
       const normalized = normalizeSizeStocksForSex(sexValue, sizeStocksValue);
       setValue('sizeStocks', normalized, { shouldDirty: true });
       setValue('size', formatSizeLabel(sexValue, normalized, ''), { shouldDirty: true });
       setValue('stock', String(sizeStocksTotal(normalized)), { shouldDirty: true });
+      const dropped = before.filter(r => !normalized.some(n => n.size === r.size));
+      if (dropped.length > 0) {
+        setCategoryNotice(`Ring sizes only: ${dropped.map(r => `“${r.size}”`).join(', ')} ${dropped.length === 1 ? 'was' : 'were'} removed because ${dropped.length === 1 ? 'it is' : 'they are'} not a ${sexValue} ring size.`);
+      }
+    } else if (hadSizes) {
+      const kept = cleanSizeStocks(sizeStocksValue)
+        .filter(r => /^\d+$/.test(r.size) && Number(r.size) >= 5 && Number(r.size) <= 15);
+      const dropped = cleanSizeStocks(sizeStocksValue).filter(r => !kept.includes(r));
+      setValue('sizeStocks', kept, { shouldDirty: true });
+      setCategoryNotice(
+        'This subcategory uses ring sizes. Choose Female or Male below' +
+        (kept.length > 0 ? ` — sizes ${kept.map(r => r.size).join(', ')} were kept (any outside the chosen range will be removed)` : '') +
+        (dropped.length > 0 ? `; ${dropped.map(r => `“${r.size}”`).join(', ')} ${dropped.length === 1 ? 'is' : 'are'} not a ring size and ${dropped.length === 1 ? 'was' : 'were'} removed` : '') +
+        '.',
+      );
+    } else {
+      setCategoryNotice(`“${next?.name ?? 'This subcategory'}” needs ring sizes — choose Female or Male and tick sizes below. The plain stock figure does not carry over.`);
     }
   };
 
@@ -722,43 +764,85 @@ export function ProductForm({ control, errors, setValue, clearErrors, imagePrevi
 
       <div className="mb-4">
         <div>
-          <label className={labelCls}>Category</label>
-          <Controller
-            name="category"
-            control={control}
-            render={({ field }) => (
-              <select
-                {...field}
-                className={selectCls}
-                onChange={(e) => { field.onChange(e.target.value); handleCategoryChange(e.target.value); }}
-              >
-                <option value="">Uncategorised</option>
-                {topLevelCategories(categories).map(parent => {
-                  const children = childCategories(categories, parent.id);
-                  const parentOption = (
-                    <option key={parent.id} value={parent.id}>
-                      {parent.name}{effectiveSizeRequirement(categories, parent).requiresSize ? ' — needs a size' : ''}
-                    </option>
-                  );
-                  if (children.length === 0) return parentOption;
-                  return (
-                    <optgroup key={parent.id} label={parent.name}>
-                      {parentOption}
-                      {children.map(child => (
-                        <option key={child.id} value={child.id}>
-                          {parent.name} › {child.name}{effectiveSizeRequirement(categories, child).requiresSize ? ' — needs a size' : ''}
-                        </option>
-                      ))}
-                    </optgroup>
-                  );
-                })}
-              </select>
-            )}
-          />
-          {selectedCategory && effective.requiresSize && (
-            <span className="text-[11px] text-subtle mt-1 block">
-              Products in {selectedCategory.name} need a size{effective.inherited ? ' (rule inherited from its parent category)' : ''} — stock is counted per size below.
-            </span>
+          <label className={labelCls}>Category *</label>
+          {categoryMode === 'fixed' ? (
+            <>
+              {/* Chosen parent › subcategory in step 1 of Add Product;
+                  read-only here so the form shape cannot drift from it. */}
+              <Controller
+                name="category"
+                control={control}
+                render={({ field }) => <input {...field} type="hidden" />}
+              />
+              <div className="h-9 px-3 flex items-center bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] font-semibold">
+                {selectedCategory
+                  ? `${categories.find(c => c.id === selectedCategory.parentId)?.name ?? ''} › ${selectedCategory.name}`
+                  : 'No subcategory selected'}
+              </div>
+              <span className="text-[11px] text-subtle mt-1 block">
+                {effective.requiresSize
+                  ? `Products in ${selectedCategory?.name} need a size${effective.inherited ? ' (rule inherited from its parent category)' : ''} — stock is counted per size below.`
+                  : 'This subcategory does not use sizes — stock is one plain quantity below.'}{' '}
+                Use “Change category” above to pick a different subcategory.
+              </span>
+            </>
+          ) : (
+            <>
+              <Controller
+                name="category"
+                control={control}
+                render={({ field }) => (
+                  <select
+                    {...field}
+                    className={errors.category ? inputErrorCls : selectCls}
+                    aria-label="Subcategory (parent categories cannot hold products)"
+                    onChange={(e) => { field.onChange(e.target.value); handleCategoryChange(e.target.value); }}
+                  >
+                    <option value="" disabled>Select a subcategory…</option>
+                    {/* Legacy product sitting in a parent category: show
+                        where it is, disabled, until a subcategory is picked. */}
+                    {selectedCategory && !selectedCategory.parentId && (
+                      <option value={selectedCategory.id} disabled>
+                        {selectedCategory.name} (parent category — choose a subcategory)
+                      </option>
+                    )}
+                    {topLevelCategories(categories).map(parent => {
+                      const children = childCategories(categories, parent.id);
+                      if (children.length === 0) {
+                        return (
+                          <optgroup key={parent.id} label={`${parent.name} — add a subcategory first`}>
+                            <option value="" disabled>No subcategories under {parent.name} yet</option>
+                          </optgroup>
+                        );
+                      }
+                      return (
+                        <optgroup key={parent.id} label={parent.name}>
+                          {children.map(child => (
+                            <option key={child.id} value={child.id}>
+                              {parent.name} › {child.name}{effectiveSizeRequirement(categories, child).requiresSize ? ' — needs a size' : ''}
+                            </option>
+                          ))}
+                        </optgroup>
+                      );
+                    })}
+                  </select>
+                )}
+              />
+              <span className="text-[11px] text-subtle mt-1 block">
+                Products live in a subcategory — parent categories only group them and cannot be selected.
+              </span>
+              {selectedCategory && effective.requiresSize && (
+                <span className="text-[11px] text-subtle mt-1 block">
+                  Products in {selectedCategory.name} need a size{effective.inherited ? ' (rule inherited from its parent category)' : ''} — stock is counted per size below.
+                </span>
+              )}
+              {errors.category && <span className="text-[11px] text-[var(--danger)] mt-1 block">{errors.category.message}</span>}
+              {categoryNotice && (
+                <div className="mt-2 rounded-lg border border-[color-mix(in_srgb,var(--warning)_40%,transparent)] bg-[var(--warning-soft)] px-3 py-2.5 text-[12px] text-[var(--text)]">
+                  {categoryNotice}
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

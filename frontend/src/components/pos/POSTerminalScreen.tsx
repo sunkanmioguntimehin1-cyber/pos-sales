@@ -55,6 +55,7 @@ import {
   validateSplit,
   type SplitLine,
 } from './lib/checkout';
+import { changeCartLineSize } from './lib/cartSize';
 
 export function POSTerminalScreen() {
   // The terminal sells from one shelf at a time: `stock` comes back scoped to
@@ -142,6 +143,9 @@ export function POSTerminalScreen() {
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   // Sized product waiting on a size choice (tap, scan or info-panel add).
   const [sizePickerProduct, setSizePickerProduct] = useState<Product | null>(null);
+  // Cart line (product + size key) whose size is being changed, from the
+  // cart panel or the checkout summary; null when the picker is closed.
+  const [changeSizeLineKey, setChangeSizeLineKey] = useState<string | null>(null);
   const [isProductPanelOpen, setIsProductPanelOpen] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [isAddCustomerOpen, setIsAddCustomerOpen] = useState(false);
@@ -167,8 +171,40 @@ export function POSTerminalScreen() {
 
   // Out-of-stock products stay visible (greyed, not addable) so the cashier
   // can answer "do you have X?" without wondering where it went.
+  // Category pills are parent/child aware: choosing a parent category shows
+  // products from all its subcategories (products themselves only ever sit
+  // in a subcategory), choosing a subcategory shows just that one.
+  const activeCategoryIds = useMemo(() => {
+    if (activeCat === ALL_CATEGORIES) return null;
+    const ids = new Set<string>([activeCat]);
+    categories.forEach((category) => {
+      if (category.parentId === activeCat) ids.add(category.id);
+    });
+    return ids;
+  }, [activeCat, categories]);
+
+  // Pills ordered as a tree: each parent followed by its subcategories,
+  // labelled "Parent › Child" so the cashier can tell them apart.
+  const categoryPills = useMemo(() => {
+    const parents = categories.filter((category) => !category.parentId);
+    const pills: { id: string; name: string }[] = [{ id: ALL_CATEGORIES, name: 'All products' }];
+    parents.forEach((parent) => {
+      pills.push({ id: parent.id, name: parent.name });
+      categories
+        .filter((category) => category.parentId === parent.id)
+        .forEach((child) => pills.push({ id: child.id, name: `${parent.name} › ${child.name}` }));
+    });
+    // Orphan subcategories (parent deleted in legacy data) still get a pill.
+    categories.forEach((category) => {
+      if (category.parentId && !parents.some((parent) => parent.id === category.parentId)) {
+        pills.push({ id: category.id, name: category.name });
+      }
+    });
+    return pills;
+  }, [categories]);
+
   const filtered = products.filter((product: Product) =>
-    (activeCat === ALL_CATEGORIES || getProductCategoryId(product) === activeCat) &&
+    (!activeCategoryIds || activeCategoryIds.has(getProductCategoryId(product) ?? '')) &&
     (product.name.toLowerCase().includes(search.toLowerCase()) ||
       product.sku?.toLowerCase().includes(search.toLowerCase()) ||
       product.barcode?.toLowerCase().includes(search.toLowerCase()) ||
@@ -223,6 +259,73 @@ export function POSTerminalScreen() {
     addLine(product, size);
   };
 
+  const openChangeSize = (lineKey: string) => {
+    const line = cart.find((item) => cartLineKey(item.id, item.selectedSize) === lineKey);
+    if (!line?.selectedSize) return;
+    setChangeSizeLineKey(lineKey);
+  };
+
+  /**
+   * Move a cart line to another size of the same product. Only the cart
+   * changes: sizes share one price and the quantity is preserved (merging
+   * into an existing line of the target size when there is one), so the
+   * total — and with it the customer, discount, tax and any cash/split
+   * amounts already keyed in at checkout — stays exactly as it was. A
+   * target size without enough branch stock blocks with a message instead
+   * of capping the quantity, and the picker stays open to choose again.
+   */
+  const pickChangedSize = (product: Product, size: string) => {
+    const source = cart.find(
+      (item) => cartLineKey(item.id, item.selectedSize) === changeSizeLineKey,
+    );
+    if (!source) {
+      setChangeSizeLineKey(null);
+      return;
+    }
+    const result = changeCartLineSize(
+      cart,
+      source.id,
+      source.selectedSize,
+      size,
+      product.sizeStocks,
+    );
+    if (!result.ok) {
+      if (result.reason === 'same-size' || result.reason === 'line-not-found') {
+        setChangeSizeLineKey(null);
+      } else if (result.reason === 'insufficient-stock') {
+        toast.error(
+          (result.existingTargetQty ?? 0) > 0
+            ? `Only ${result.availableStock} of ${source.name} (Size ${size}) in stock — ` +
+                `${result.existingTargetQty} already in this sale, so moving ${source.qty} more ` +
+                `would need ${result.requiredQty}. Reduce the quantity first.`
+            : `Only ${result.availableStock} of ${source.name} (Size ${size}) in stock, ` +
+                `but this line has ${source.qty}. Reduce the quantity first.`,
+        );
+      } else {
+        toast.error(`Size ${size} is no longer available for ${source.name} — pick another size.`);
+      }
+      return;
+    }
+    setCart(result.cart);
+    setChangeSizeLineKey(null);
+    toast.success(
+      result.merged
+        ? `${source.name} moved to size ${size} — merged with the line already in that size`
+        : `${source.name} changed to size ${size}`,
+    );
+  };
+
+  // Line being resized plus the freshest copy of its product, so the
+  // picker shows current per-size branch stock rather than the snapshot
+  // from when the line was added. Falls back to the line itself (which
+  // carries its own sizeStocks) if the product left the catalogue list.
+  const changeSizeLine = changeSizeLineKey
+    ? (cart.find((item) => cartLineKey(item.id, item.selectedSize) === changeSizeLineKey) ?? null)
+    : null;
+  const changeSizeProduct = changeSizeLine
+    ? (products.find((product) => product.id === changeSizeLine.id) ?? changeSizeLine)
+    : null;
+
   const updateQty = (lineKey: string, delta: number) => {
     setCart((prev) =>
       prev
@@ -258,6 +361,7 @@ export function POSTerminalScreen() {
     setDiscountEnabled(false);
     setCompletedSaleData(null);
     setSizePickerProduct(null);
+    setChangeSizeLineKey(null);
     checkoutKeyRef.current = null;
     setIsReceiptModalOpen(false);
     setIsMobileCartOpen(false);
@@ -629,6 +733,7 @@ export function POSTerminalScreen() {
     onSelectCustomer: setSelectedCustomer,
     onAddCustomer: () => setIsAddCustomerOpen(true),
     onUpdateQty: updateQty,
+    onChangeSize: openChangeSize,
     onRemove: removeItem,
     onInfo: handleProductInfo,
     onClear: clearCart,
@@ -663,7 +768,7 @@ export function POSTerminalScreen() {
               />
 
               <div className="scroll-area flex flex-shrink-0 gap-1.5 overflow-x-auto pb-0.5">
-                {[{ id: ALL_CATEGORIES, name: 'All products' }, ...categories].map((category) => (
+                {categoryPills.map((category) => (
                   <button
                     key={category.id}
                     type="button"
@@ -768,6 +873,7 @@ export function POSTerminalScreen() {
           onAddSplitLine={addSplitLine}
           onFillSplitRemaining={fillSplitRemaining}
           canComplete={canComplete}
+          onChangeSize={openChangeSize}
           onBack={backToSale}
           onComplete={processPayment}
           onPrintProForma={handlePrintReceipt}
@@ -791,6 +897,21 @@ export function POSTerminalScreen() {
         branchName={activeBranch?.name}
         onClose={() => setSizePickerProduct(null)}
         onPick={pickSize}
+      />
+
+      {/* Same picker in change mode, reachable from the cart and from the
+          checkout summary so a size can be fixed without leaving checkout. */}
+      <SizePickerModal
+        product={changeSizeProduct}
+        cart={cart}
+        branchName={activeBranch?.name}
+        changeFrom={
+          changeSizeLine
+            ? { currentSize: changeSizeLine.selectedSize, qty: changeSizeLine.qty }
+            : undefined
+        }
+        onClose={() => setChangeSizeLineKey(null)}
+        onPick={pickChangedSize}
       />
 
       <ProductInfoPanel

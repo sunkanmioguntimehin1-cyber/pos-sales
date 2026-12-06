@@ -34,6 +34,8 @@ interface CartPanelProps {
   onAddCustomer: () => void;
   /** Keyed by cart line (product + size), not product alone. */
   onUpdateQty: (lineKey: string, delta: number) => void;
+  /** Open the size picker to move a sized line to another size. */
+  onChangeSize: (lineKey: string) => void;
   onRemove: (lineKey: string) => void;
   onInfo: (product: Product) => void;
   onClear: () => void;
@@ -66,6 +68,7 @@ export function CartPanel({
   onSelectCustomer,
   onAddCustomer,
   onUpdateQty,
+  onChangeSize,
   onRemove,
   onInfo,
   onClear,
@@ -297,9 +300,15 @@ export function CartPanel({
                     {formatMoney(item.price)} each{item.sku ? ` · ${item.sku}` : ''}
                   </span>
                   {lineSize && (
-                    <span className="rounded-md bg-[var(--primary-soft)] px-1.5 py-px text-[9.5px] font-extrabold text-[var(--primary)]">
-                      {lineSize}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onChangeSize(lineKey)}
+                      title={`Change size for ${item.name} (currently ${lineSize})`}
+                      aria-label={`Change size for ${item.name}, currently ${lineSize}`}
+                      className="flex items-center gap-0.5 rounded-md bg-[var(--primary-soft)] px-1.5 py-px text-[9.5px] font-extrabold text-[var(--primary)] transition-all hover:bg-[var(--primary)] hover:text-white active:scale-95"
+                    >
+                      {lineSize} · Change <IconChevronDown size={10} />
+                    </button>
                   )}
                 </div>
 

@@ -213,11 +213,29 @@ function effectiveSizeProfile(category, parentCategory) {
   return { requiresSize: false, sizeProfile: 'none' };
 }
 
+/** Shown whenever a product would end up in a top-level category. */
+const PARENT_CATEGORY_ERROR =
+  'Select a subcategory — parent categories cannot be assigned to products';
+
+/** Shown when a product would end up with no category at all. */
+const NO_CATEGORY_ERROR =
+  'Select a subcategory — every product needs a parent category and a subcategory under it';
+
 /**
  * Loads a category (and its parent) for product validation.
  * Returns { category, parent, effective } or { error } (400-worthy:
  * the id came from the request body, so a missing category is a bad
  * request, not a missing resource).
+ *
+ * Products live in subcategories only: a top-level (parent) category is
+ * a grouping heading, never assignable. That holds on create, on an
+ * update that moves a product, and on an update that leaves a legacy
+ * product sitting in a parent category — the save is rejected until a
+ * subcategory is chosen, so legacy rows are fixed on first edit rather
+ * than silently grandfathered. Reading, listing, POS sale and stock
+ * adjustment of such legacy products are unaffected. A subcategory
+ * whose parent row is missing (deleted outside the API) counts as
+ * top-level here, matching how the frontend tree renders orphans.
  */
 async function loadCategoryForProduct(categoryId) {
   if (!OBJECT_ID_RE.test(String(categoryId))) {
@@ -228,6 +246,10 @@ async function loadCategoryForProduct(categoryId) {
   const parent = category.parentId
     ? await Category.findById(category.parentId).lean()
     : null;
+  if (!parent) return { error: PARENT_CATEGORY_ERROR };
+  if (parent.parentId) {
+    return { error: 'Select a subcategory directly under a parent category — categories are two levels max' };
+  }
   return { category, parent, effective: effectiveSizeProfile(category, parent) };
 }
 
@@ -452,19 +474,22 @@ export async function createProduct(req, res) {
       return;
     }
 
-    // Category decides whether this product is stocked per size. No
-    // category (or a non-size category) means unsized: per-size data is
-    // rejected rather than silently stored where no screen can sell it.
+    // Category-first: every product is created under a subcategory
+    // (parent › subcategory), and that subcategory decides whether the
+    // product is stocked per size. No category, or a parent category,
+    // is rejected — the Add Product form picks the category before it
+    // shows any product fields, so a create without one is a caller bug.
     const hasCategory = categoryId !== undefined && categoryId !== null && categoryId !== '';
-    let effective = { requiresSize: false, sizeProfile: 'none' };
-    if (hasCategory) {
-      const loaded = await loadCategoryForProduct(categoryId);
-      if (loaded.error) {
-        res.status(400).json({ error: loaded.error });
-        return;
-      }
-      effective = loaded.effective;
+    if (!hasCategory) {
+      res.status(400).json({ error: NO_CATEGORY_ERROR });
+      return;
     }
+    const loaded = await loadCategoryForProduct(categoryId);
+    if (loaded.error) {
+      res.status(400).json({ error: loaded.error });
+      return;
+    }
+    const effective = loaded.effective;
 
     let sized = null; // { value, total, sex } when stocked per size
     if (effective.requiresSize) {
@@ -562,7 +587,7 @@ export async function createProduct(req, res) {
       costPrice,
       overheadCost,
       operatingCost,
-      ...(hasCategory ? { categoryId } : {}),
+      categoryId,
       image,
       // The opening quantity is the total across all locations, and the head
       // office is the only location holding it on day one. Written through the
@@ -711,15 +736,23 @@ export async function updateProduct(req, res) {
     const categoryChanged =
       String(targetCategoryId || '') !== String(existing.categoryId || '');
 
-    let effective = { requiresSize: false, sizeProfile: 'none' };
-    if (targetCategoryId) {
-      const loaded = await loadCategoryForProduct(targetCategoryId);
-      if (loaded.error) {
-        res.status(400).json({ error: loaded.error });
-        return;
-      }
-      effective = loaded.effective;
+    // The product must end up in a subcategory: clearing the category,
+    // moving to a parent category, and leaving a legacy product in a
+    // parent category (or with no category) are all rejected until a
+    // subcategory is chosen. Unrelated edits to such a legacy product
+    // therefore cannot save either — deliberately not grandfathered, so
+    // the catalogue converges on parent › subcategory. Stock endpoints
+    // and sales do not pass through here and keep working meanwhile.
+    if (!targetCategoryId) {
+      res.status(400).json({ error: NO_CATEGORY_ERROR });
+      return;
     }
+    const loaded = await loadCategoryForProduct(targetCategoryId);
+    if (loaded.error) {
+      res.status(400).json({ error: loaded.error });
+      return;
+    }
+    const effective = loaded.effective;
 
     // A sized product sitting in a non-size category (created before
     // categories drove sizing) keeps working as sized while its category
@@ -938,14 +971,10 @@ export async function updateProduct(req, res) {
     }
 
     if (categoryProvided) {
-      if (targetCategoryId) updates.categoryId = targetCategoryId;
+      updates.categoryId = targetCategoryId;
     }
 
-    if (
-      Object.keys(updates).length === 0 &&
-      !stockPlan &&
-      !(categoryProvided && !targetCategoryId)
-    ) {
+    if (Object.keys(updates).length === 0 && !stockPlan) {
       res.status(400).json({ error: 'No updatable fields provided' });
       return;
     }
@@ -966,7 +995,6 @@ export async function updateProduct(req, res) {
         }
       }
     }
-    if (categoryProvided && !targetCategoryId) clearedFields.push('categoryId');
     const formatError = skuFormatError(updates.sku) || barcodeFormatError(updates.barcode);
     if (formatError) {
       res.status(400).json({ error: formatError });
@@ -1910,6 +1938,19 @@ export async function updateCategory(req, res) {
         if (childCount > 0) {
           res.status(409).json({
             error: 'This category has subcategories, so it cannot become a subcategory itself',
+          });
+          return;
+        }
+      }
+      // Promoting a subcategory to top-level would strand its products
+      // in a parent category, which products may never sit in.
+      if (!fields.parentId && existing.parentId) {
+        const productCount = await Product.countDocuments({ categoryId });
+        if (productCount > 0) {
+          res.status(409).json({
+            error: `Cannot make this a top-level category while ${productCount} product(s) ` +
+              'are in it — parent categories cannot hold products. Move the products to ' +
+              'another subcategory first',
           });
           return;
         }

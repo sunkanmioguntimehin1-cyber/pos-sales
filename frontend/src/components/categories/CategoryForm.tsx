@@ -82,7 +82,9 @@ export function CategoryForm({ control, errors, parentOptions, parentLocked = fa
         <span className="text-[11px] text-subtle mt-1 block">
           {parentLocked
             ? 'This category has subcategories, so it must stay top-level. Move or delete its subcategories first.'
-            : 'Pick a parent to make this a subcategory (e.g. Rings under Jewellery). Categories go two levels deep at most.'}
+            : parentId
+              ? 'This will be a subcategory — products can be added under it. Categories go two levels deep at most.'
+              : 'No parent = a top-level (parent) category. Parent categories only group subcategories — products cannot be added directly under one, so add a subcategory under it afterwards. Pick a parent here to make this a subcategory instead (e.g. Rings under Jewellery).'}
         </span>
       </div>
 
