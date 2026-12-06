@@ -77,7 +77,8 @@ interface AddProductFormData {
   overheadCost?: number;
   operatingCost?: number;
   stock?: number;
-  categoryId?: string | null;
+  /** Subcategory id chosen in step 1 of Add Product; never a parent. */
+  categoryId: string;
   isActive?: boolean;
   taxable: boolean;
   image?: string;
@@ -97,12 +98,12 @@ interface UpdateProductFormData {
   overheadCost?: number;
   operatingCost?: number;
   stock?: number;
-  categoryId?: string | null;
+  categoryId: string;
   isActive?: boolean;
   image?: string;
 }
 
-export function ProductsScreen() {
+export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => void } = {}) {
   const [search, setSearch] = useState('');
   // Holds a category *id*: the backend filters with `categoryId = <value>`.
   const [catFilter, setCatFilter] = useState<string>(ALL);
@@ -398,6 +399,7 @@ export function ProductsScreen() {
         onClose={() => setIsAddModalOpen(false)}
         canViewCost={canViewCost}
         onAdd={handleAddProduct}
+        onOpenCategories={onOpenCategories}
       />
 
       <EditProductModal

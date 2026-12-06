@@ -6,7 +6,11 @@ import toast from 'react-hot-toast';
 import { ProductForm, ProductFormData, emptyFormData, cleanSizeStocks, deriveSizeLabel, sizeSelectionError } from './ProductForm';
 import { useCategories } from '@/lib/hooks';
 import { generateUniqueBarcode, barcodeFormatError } from '@/lib/utils/barcode';
-import { productsApi, effectiveSizeRequirement } from '@/lib/api/products';
+import {
+  productsApi, effectiveSizeRequirement, topLevelCategories, childCategories,
+  type Category,
+} from '@/lib/api/products';
+import { useCan } from '@/lib/auth/can';
 
 interface AddProductFormData {
   name: string;
@@ -23,7 +27,8 @@ interface AddProductFormData {
   operatingCost?: number;
   /** Omitted for sized products: opening qty is per size in sizeStocks. */
   stock?: number;
-  categoryId?: string | null;
+  /** Always a subcategory id — chosen in step 1, never a parent. */
+  categoryId: string;
   isActive?: boolean;
   taxable: boolean;
   image?: string;
@@ -40,6 +45,12 @@ interface AddProductModalProps {
    * closing as if the product had been saved.
    */
   onAdd: (product: AddProductFormData) => Promise<unknown>;
+  /**
+   * Opens the Categories screen (for a parent with no subcategories yet).
+   * Navigation is internal tab state, so the dashboard passes this down;
+   * without it the modal just tells the user where to go.
+   */
+  onOpenCategories?: () => void;
 }
 
 /** Extracts HTTP status + server message from an axios-style error. */
@@ -54,7 +65,14 @@ const generateProductCode = (): string => {
   return `PRD-${timestamp}-${random}`;
 };
 
-export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: AddProductModalProps) {
+/** "Ring sizes" / "Custom sizes" / "No sizes" for a category's effective rule. */
+function sizeRuleLabel(categories: Category[], category: Category): string {
+  const effective = effectiveSizeRequirement(categories, category);
+  if (!effective.requiresSize) return 'No sizes — plain stock';
+  return effective.sizeProfile === 'ring' ? 'Ring sizes (female/male)' : 'Custom sizes';
+}
+
+export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd, onOpenCategories }: AddProductModalProps) {
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [barcode, setBarcode] = useState<string>('');
   // 'auto' = we generated it (safe to silently regenerate on a clash);
@@ -64,13 +82,25 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
   const [barcodeNotice, setBarcodeNotice] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const { data: categories = [] } = useCategories();
+  // Category-first, two steps: 1 = parent category, then a subcategory
+  // under it; 2 = the product form, shaped by that subcategory. The
+  // form state lives in useForm below, so going back to step 1 and
+  // returning preserves everything already typed.
+  const [step, setStep] = useState<1 | 2>(1);
+  const [selectedParentId, setSelectedParentId] = useState<string>('');
+  const [selectedChildId, setSelectedChildId] = useState<string>('');
+  /** Visible note when changing subcategory reshaped size/stock data. */
+  const [conversionNotice, setConversionNotice] = useState<string | null>(null);
+  const { data: categories = [], isLoading: categoriesLoading } = useCategories();
+  const { has } = useCan();
+  const canManageCategories = has('products:manage');
   
   const {
     control,
     handleSubmit,
     reset,
     watch,
+    getValues,
     setValue,
     setError,
     clearErrors,
@@ -113,6 +143,117 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
     setBarcodeNotice('New barcode generated.');
   };
 
+  const parents = topLevelCategories(categories);
+  const selectedParent = parents.find(p => p.id === selectedParentId);
+  const selectedChildren = selectedParent ? childCategories(categories, selectedParent.id) : [];
+  const selectedChild = selectedChildren.find(c => c.id === selectedChildId);
+
+  const handleSelectParent = (parentId: string) => {
+    setSelectedParentId(parentId);
+    // Keep the child only if it belongs to the newly picked parent.
+    setSelectedChildId(current =>
+      childCategories(categories, parentId).some(c => c.id === current) ? current : '');
+  };
+
+  /**
+   * Step 1 → step 2. When the user came back via "Change category" and
+   * picks a subcategory whose size rule differs, the size/stock data
+   * already typed is converted explicitly — never silently saved in
+   * the wrong shape — and the conversion is announced on step 2.
+   */
+  const handleConfirmCategory = () => {
+    if (!selectedParent || !selectedChild) return;
+    const previousId = getValues('category');
+    const previous = categories.find(c => c.id === previousId);
+    setConversionNotice(null);
+
+    if (previous && previous.id !== selectedChild.id) {
+      const prevEffective = effectiveSizeRequirement(categories, previous);
+      const nextEffective = effectiveSizeRequirement(categories, selectedChild);
+      const rows = cleanSizeStocks(getValues('sizeStocks'));
+      const path = `${selectedParent.name} › ${selectedChild.name}`;
+
+      if (prevEffective.requiresSize && !nextEffective.requiresSize) {
+        const total = rows.reduce((sum, r) => sum + r.quantity, 0);
+        setValue('sex', '');
+        setValue('sizeStocks', []);
+        setValue('size', '');
+        setValue('stock', total > 0 ? String(total) : '');
+        setConversionNotice(
+          `Category changed to ${path}, which does not use sizes. The size rows and Female/Male were cleared` +
+          (total > 0
+            ? ` and their total (${total}) was put in the plain opening-stock field — check it before saving.`
+            : '. Enter the plain opening stock below.'),
+        );
+      } else if (!prevEffective.requiresSize && nextEffective.requiresSize) {
+        const plainStock = parseInt(getValues('stock') || '', 10);
+        setValue('sex', '');
+        setValue('sizeStocks', []);
+        setValue('size', '');
+        setValue('stock', '');
+        setConversionNotice(
+          `Category changed to ${path}, which needs ${nextEffective.sizeProfile === 'ring' ? 'ring' : 'custom'} sizes. ` +
+          (plainStock > 0
+            ? `The plain opening stock (${plainStock}) was not carried over — enter the quantity for each size below so they add up as you intend.`
+            : 'Enter the quantity for each size below.'),
+        );
+      } else if (prevEffective.requiresSize && nextEffective.requiresSize &&
+        prevEffective.sizeProfile !== nextEffective.sizeProfile) {
+        if (nextEffective.sizeProfile === 'custom') {
+          setValue('sex', '');
+          setValue('sizeStocks', rows);
+          setValue('size', rows.map(r => r.size).join(', '));
+          setConversionNotice(
+            `Category changed to ${path} (custom sizes). Your ring size rows were kept as custom size labels and Female/Male was cleared — rename labels if needed.`,
+          );
+        } else {
+          const kept = rows.filter(r => /^\d+$/.test(r.size) && Number(r.size) >= 5 && Number(r.size) <= 15);
+          const dropped = rows.filter(r => !kept.includes(r));
+          setValue('sex', '');
+          setValue('sizeStocks', kept);
+          setValue('size', kept.map(r => r.size).join(', '));
+          setConversionNotice(
+            `Category changed to ${path} (ring sizes). Choose Female or Male below` +
+            (kept.length > 0 ? ` — sizes ${kept.map(r => r.size).join(', ')} were kept (any outside the chosen range will be removed)` : '') +
+            (dropped.length > 0
+              ? `; ${dropped.map(r => `“${r.size}”`).join(', ')} ${dropped.length === 1 ? 'is' : 'are'} not a ring size and ${dropped.length === 1 ? 'was' : 'were'} removed`
+              : '') +
+            '.',
+          );
+        }
+      } else {
+        setConversionNotice(
+          `Category changed to ${path}. ` +
+          (nextEffective.requiresSize
+            ? 'The size entries you already typed were kept.'
+            : 'The plain opening stock you already typed was kept.'),
+        );
+      }
+    }
+
+    setValue('category', selectedChild.id, { shouldDirty: true });
+    clearErrors('category');
+    setSubmitError(null);
+    setStep(2);
+  };
+
+  const handleChangeCategory = () => {
+    // Back to step 1 with the current selection pre-picked; the form
+    // values stay exactly as typed until a different subcategory is
+    // confirmed (which converts size/stock data with a notice).
+    const current = categories.find(c => c.id === getValues('category'));
+    if (current?.parentId) {
+      setSelectedParentId(current.parentId);
+      setSelectedChildId(current.id);
+    }
+    setStep(1);
+  };
+
+  const handleOpenCategories = () => {
+    handleClose();
+    onOpenCategories?.();
+  };
+
   const validateForm = (data: ProductFormData): boolean => {
     let hasErrors = false;
     
@@ -129,6 +270,14 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
       hasErrors = true;
     }
     const category = categories.find(c => c.id === data.category);
+    if (!category || !category.parentId) {
+      // Should be unreachable through the two-step flow; never save a
+      // product into a parent category or with no category.
+      setError('category', { type: 'manual', message: 'Select a subcategory — parent categories cannot be assigned to products' });
+      setSubmitError('Select a subcategory first — parent categories cannot be assigned to products.');
+      setStep(1);
+      return false;
+    }
     const effective = effectiveSizeRequirement(categories, category);
     const sizeError = sizeSelectionError(effective, data);
     if (sizeError) {
@@ -183,7 +332,7 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
       overheadCost: Number.isNaN(overheadCost) ? undefined : overheadCost,
       operatingCost: Number.isNaN(operatingCost) ? undefined : operatingCost,
       stock: isSized ? undefined : stock,
-      categoryId: formData.category || undefined,
+      categoryId: formData.category,
       isActive: formData.status !== 'inactive',
       taxable: formData.taxable,
       image: imagePreview || undefined,
@@ -254,6 +403,10 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
 
   const handleClose = () => {
     reset(emptyFormData);
+    setStep(1);
+    setSelectedParentId('');
+    setSelectedChildId('');
+    setConversionNotice(null);
     setImagePreview(null);
     setBarcode('');
     setBarcodeSource('auto');
@@ -263,6 +416,50 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
     onClose();
   };
 
+  const stepIndicator = (
+    <div className="mb-4 flex items-center gap-2" aria-label={`Step ${step} of 2`}>
+      {([
+        { n: 1, label: 'Choose category' },
+        { n: 2, label: 'Product details' },
+      ] as const).map(({ n, label }) => (
+        <div key={n} className="flex items-center gap-2">
+          <span
+            className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[11px] font-bold ${
+              step === n
+                ? 'bg-[var(--primary)] text-white'
+                : 'bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted'
+            }`}
+            aria-current={step === n ? 'step' : undefined}
+          >
+            {n}
+          </span>
+          <span className={`text-[12px] font-semibold ${step === n ? 'text-[var(--text)]' : 'text-muted'}`}>
+            {label}
+          </span>
+          {n === 1 && <span className="text-subtle mx-1" aria-hidden>—</span>}
+        </div>
+      ))}
+      <span className="ml-auto text-[11px] text-subtle">Step {step} of 2</span>
+    </div>
+  );
+
+  const goToCategoriesButton = (label: string) =>
+    canManageCategories && onOpenCategories ? (
+      <button
+        type="button"
+        onClick={handleOpenCategories}
+        className="h-8 px-3 shrink-0 bg-[var(--surface-2)] border border-[var(--border-strong)] text-[var(--text)] rounded-lg text-[12px] font-semibold transition-all hover:border-[var(--primary)]"
+      >
+        {label}
+      </button>
+    ) : (
+      <span className="text-[11px] text-subtle">
+        {canManageCategories
+          ? 'Open Categories from the sidebar to add one.'
+          : 'Ask someone with category permission to add one in Categories.'}
+      </span>
+    );
+
   return (
     <Modal
       isOpen={isOpen}
@@ -270,44 +467,217 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
       title="Add New Product"
       width="lg"
       footer={
-        <>
-          <button 
-            onClick={handleClose} 
-            className="h-9 px-4 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-lg text-[13px] font-semibold transition-all"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={handleSubmit(onSubmit)}
-            disabled={isSubmitting}
-            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {isSubmitting ? 'Adding…' : 'Add Product'}
-          </button>
-        </>
+        step === 1 ? (
+          <>
+            <button
+              onClick={handleClose}
+              className="h-9 px-4 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-lg text-[13px] font-semibold transition-all"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleConfirmCategory}
+              disabled={!selectedChild}
+              className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Continue to product details
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              onClick={handleChangeCategory}
+              disabled={isSubmitting}
+              className="h-9 px-4 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-lg text-[13px] font-semibold transition-all disabled:opacity-50"
+            >
+              ← Change category
+            </button>
+            <button
+              onClick={handleClose}
+              className="h-9 px-4 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-lg text-[13px] font-semibold transition-all"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleSubmit(onSubmit)}
+              disabled={isSubmitting}
+              className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isSubmitting ? 'Adding…' : 'Add Product'}
+            </button>
+          </>
+        )
       }
     >
+      {stepIndicator}
       {submitError && (
         <div className="mb-4 rounded-lg border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[var(--danger-soft)] px-3 py-2.5 text-[12px] text-[var(--danger)]">
           {submitError}
         </div>
       )}
-      <ProductForm
-        key={isOpen ? 'add-open' : 'add-closed'}
-        control={control}
-        errors={errors}
-        setValue={setValue}
-        clearErrors={clearErrors}
-        imagePreview={imagePreview}
-        setImagePreview={setImagePreview}
-        showTax
-        canViewCost={canViewCost}
-        barcode={barcode}
-        onBarcodeChange={handleBarcodeChange}
-        onRegenerateBarcode={handleRegenerateBarcode}
-        barcodeError={barcodeError}
-        barcodeNotice={barcodeNotice}
-      />
+
+      {step === 1 ? (
+        <div>
+          <p className="text-[13px] text-muted mb-4">
+            First choose a <span className="font-semibold text-[var(--text)]">parent category</span>, then a{' '}
+            <span className="font-semibold text-[var(--text)]">subcategory</span> under it. Products are added
+            under a subcategory — a parent category only groups subcategories and cannot be selected for a
+            product. The product form then matches the subcategory (sizes, or plain stock).
+          </p>
+
+          {categoriesLoading ? (
+            <div className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 py-6 text-center text-[13px] text-muted">
+              Loading categories…
+            </div>
+          ) : parents.length === 0 ? (
+            <div className="rounded-lg border border-[color-mix(in_srgb,var(--warning)_40%,transparent)] bg-[var(--warning-soft)] px-3 py-3 text-[12px] text-[var(--text)] flex items-center justify-between gap-3">
+              <span>
+                <span className="font-semibold">No categories yet.</span> Create a parent category and a
+                subcategory under it first, then add the product.
+              </span>
+              {goToCategoriesButton('Go to Categories')}
+            </div>
+          ) : (
+            <>
+              <div className="text-[12px] font-semibold text-[var(--text)] mb-2">1. Parent category</div>
+              <div className="grid grid-cols-2 gap-2 mb-4" role="radiogroup" aria-label="Parent category">
+                {parents.map(parent => {
+                  const children = childCategories(categories, parent.id);
+                  const hasChildren = children.length > 0;
+                  const selected = selectedParentId === parent.id;
+                  return (
+                    <div
+                      key={parent.id}
+                      className={`rounded-lg border px-3 py-2.5 ${
+                        selected
+                          ? 'border-[var(--primary)] bg-[var(--primary)]/5'
+                          : 'border-[var(--border-strong)] bg-[var(--surface-2)]'
+                      } ${hasChildren ? '' : 'opacity-70'}`}
+                    >
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        disabled={!hasChildren}
+                        onClick={() => handleSelectParent(parent.id)}
+                        className="w-full text-left disabled:cursor-not-allowed"
+                      >
+                        <span className="block text-[13px] font-semibold text-[var(--text)]">{parent.name}</span>
+                        <span className="block text-[11px] text-subtle mt-0.5">
+                          {hasChildren
+                            ? `${children.length} subcategor${children.length === 1 ? 'y' : 'ies'}`
+                            : 'No subcategories yet'}
+                          {parent.requiresSize
+                            ? ` · needs ${parent.sizeProfile === 'ring' ? 'ring' : 'custom'} sizes`
+                            : ''}
+                        </span>
+                      </button>
+                      {!hasChildren && (
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-[var(--warning)] font-semibold">
+                            Add a subcategory first
+                          </span>
+                          {goToCategoriesButton('Add in Categories')}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="text-[12px] font-semibold text-[var(--text)] mb-2">
+                2. Subcategory{selectedParent ? ` under ${selectedParent.name}` : ''}
+              </div>
+              {!selectedParent ? (
+                <div className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 py-3 text-[12px] text-muted">
+                  Pick a parent category above and its subcategories will appear here.
+                </div>
+              ) : (
+                <div className="space-y-2" role="radiogroup" aria-label={`Subcategory under ${selectedParent.name}`}>
+                  {selectedChildren.map(child => {
+                    const selected = selectedChildId === child.id;
+                    return (
+                      <button
+                        key={child.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => setSelectedChildId(child.id)}
+                        className={`w-full text-left rounded-lg border px-3 py-2.5 transition-all ${
+                          selected
+                            ? 'border-[var(--primary)] bg-[var(--primary)]/5'
+                            : 'border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--primary)]'
+                        }`}
+                      >
+                        <span className="flex items-center justify-between gap-3">
+                          <span className="text-[13px] font-semibold text-[var(--text)]">
+                            {selectedParent.name} › {child.name}
+                          </span>
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--primary)]/10 text-[var(--primary)] whitespace-nowrap">
+                            {sizeRuleLabel(categories, child)}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 py-2.5">
+            <div>
+              <div className="text-[13px] font-semibold text-[var(--text)]">
+                {selectedParent && selectedChild
+                  ? `${selectedParent.name} › ${selectedChild.name}`
+                  : 'Subcategory selected'}
+              </div>
+              <div className="text-[11px] text-subtle">
+                {selectedChild ? sizeRuleLabel(categories, selectedChild) : ''}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleChangeCategory}
+              className="h-8 px-3 shrink-0 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-lg text-[12px] font-semibold transition-all"
+            >
+              Change category
+            </button>
+          </div>
+          {conversionNotice && (
+            <div className="mb-4 rounded-lg border border-[color-mix(in_srgb,var(--warning)_40%,transparent)] bg-[var(--warning-soft)] px-3 py-2.5 text-[12px] text-[var(--text)] flex items-start justify-between gap-3">
+              <span>{conversionNotice}</span>
+              <button
+                type="button"
+                onClick={() => setConversionNotice(null)}
+                className="shrink-0 text-muted hover:text-[var(--text)] font-semibold"
+                aria-label="Dismiss category change notice"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+          <ProductForm
+            key={isOpen ? 'add-open' : 'add-closed'}
+            control={control}
+            errors={errors}
+            setValue={setValue}
+            clearErrors={clearErrors}
+            imagePreview={imagePreview}
+            setImagePreview={setImagePreview}
+            showTax
+            canViewCost={canViewCost}
+            categoryMode="fixed"
+            barcode={barcode}
+            onBarcodeChange={handleBarcodeChange}
+            onRegenerateBarcode={handleRegenerateBarcode}
+            barcodeError={barcodeError}
+            barcodeNotice={barcodeNotice}
+          />
+        </>
+      )}
     </Modal>
   );
 }

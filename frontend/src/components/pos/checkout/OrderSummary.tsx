@@ -18,6 +18,9 @@ interface OrderSummaryProps {
   activeBranchName?: string;
   canComplete: boolean;
   blockedHint?: string;
+  /** Open the size picker to move a sized line to another size, without
+      leaving checkout — payment/split entries are untouched by the change. */
+  onChangeSize: (lineKey: string) => void;
   onComplete: () => void;
   onPrintProForma: () => void;
 }
@@ -36,6 +39,7 @@ export function OrderSummary({
   activeBranchName,
   canComplete,
   blockedHint,
+  onChangeSize,
   onComplete,
   onPrintProForma,
 }: OrderSummaryProps) {
@@ -67,8 +71,21 @@ export function OrderSummary({
                   </span>
                 )}
               </div>
-              <div className="text-[10.5px] text-subtle">
-                {item.qty} × {formatMoney(item.price)}
+              <div className="flex flex-wrap items-center gap-x-1.5 text-[10.5px] text-subtle">
+                <span>
+                  {item.qty} × {formatMoney(item.price)}
+                </span>
+                {item.selectedSize && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeSize(cartLineKey(item.id, item.selectedSize))}
+                    title={`Change size for ${item.name} (currently ${sizeLabel(item.sex, item.selectedSize)})`}
+                    aria-label={`Change size for ${item.name}, currently ${sizeLabel(item.sex, item.selectedSize)}`}
+                    className="font-bold text-[var(--primary)] transition-colors hover:underline"
+                  >
+                    Change size
+                  </button>
+                )}
               </div>
             </div>
             <div className="flex-shrink-0 text-[12px] font-semibold tabular-nums text-[var(--text)]">

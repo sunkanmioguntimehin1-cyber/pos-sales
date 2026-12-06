@@ -4,7 +4,7 @@ import { useForm } from 'react-hook-form';
 import { Modal } from '@/components/ui/Modal';
 import { ProductForm, ProductFormData, parseLegacySize, cleanSizeStocks, deriveSizeLabel, sizeSelectionError } from './ProductForm';
 import { useCategories, useProductStock } from '@/lib/hooks';
-import { Product, getProductCategoryId, productsApi, effectiveSizeRequirement } from '@/lib/api/products';
+import { Product, getProductCategoryId, productsApi, effectiveSizeRequirement, topLevelCategories } from '@/lib/api/products';
 import { generateUniqueBarcode, barcodeFormatError } from '@/lib/utils/barcode';
 
 interface EditProductFormData {
@@ -22,7 +22,8 @@ interface EditProductFormData {
   operatingCost?: number;
   /** Omitted for sized products: head-office target qty is per size. */
   stock?: number;
-  categoryId?: string | null;
+  /** Subcategory id; a legacy parent/no category must be fixed to save. */
+  categoryId: string;
   isActive?: boolean;
   image?: string;
 }
@@ -197,6 +198,19 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
   const wasSized = !!product &&
     ((product.sizeStocks?.length ?? 0) > 0 || parseLegacySize(product.size || '').sizeStocks.length > 0);
 
+  // Legacy placement: products used to be assignable to a parent
+  // category (or none). Reading/selling them still works, but saving
+  // an edit now requires choosing a subcategory — the server rejects
+  // the save otherwise, deliberately not grandfathering the old shape.
+  const storedCategoryId = product ? (getProductCategoryId(product) || '') : '';
+  const storedCategory = categories.find(c => c.id === storedCategoryId);
+  const storedIsParent = !!storedCategory &&
+    topLevelCategories(categories).some(c => c.id === storedCategory.id);
+  const chosenCategoryId = watch('category') || '';
+  const chosenCategory = categories.find(c => c.id === chosenCategoryId);
+  const chosenIsChild = !!chosenCategory && !!chosenCategory.parentId &&
+    categories.some(c => c.id === chosenCategory.parentId);
+
   /** Effective size rule for a category id, incl. legacy sized products. */
   const sizeRequirementFor = (categoryId: string) => {
     const category = categories.find(c => c.id === categoryId);
@@ -225,6 +239,14 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
     }
     if (canViewCost && (!data.cost || parseFloat(data.cost) < 0)) {
       setError('cost', { type: 'manual', message: 'Valid cost is required' });
+      hasErrors = true;
+    }
+    const chosen = categories.find(c => c.id === data.category);
+    if (!chosen || !chosen.parentId || !categories.some(c => c.id === chosen.parentId)) {
+      setError('category', {
+        type: 'manual',
+        message: 'Select a subcategory — parent categories cannot be assigned to products',
+      });
       hasErrors = true;
     }
     const requirement = sizeRequirementFor(data.category);
@@ -307,7 +329,7 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
         overheadCost: canViewCost && !Number.isNaN(overheadCost) ? overheadCost : undefined,
         operatingCost: canViewCost && !Number.isNaN(operatingCost) ? operatingCost : undefined,
         stock: isSized ? undefined : stock,
-        categoryId: formData.category || null,
+        categoryId: formData.category,
         isActive: formData.status !== 'inactive',
         image: imagePreview || undefined,
       });
@@ -381,6 +403,18 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
       {product && submitError && (
         <div className="mb-4 rounded-lg border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[var(--danger-soft)] px-3 py-2.5 text-[12px] text-[var(--danger)]">
           {submitError}
+        </div>
+      )}
+      {product && (storedIsParent || !storedCategoryId) && (
+        <div className="mb-4 rounded-lg border border-[color-mix(in_srgb,var(--warning)_40%,transparent)] bg-[var(--warning-soft)] px-3 py-2.5 text-[12px] text-[var(--text)]">
+          <span className="font-semibold">
+            {storedIsParent
+              ? `This product is in “${storedCategory?.name}”, a parent category.`
+              : 'This product has no category.'}
+          </span>{' '}
+          Products now live in a subcategory (parent › subcategory), so choose a subcategory below
+          before saving — the save will be rejected until you do.
+          {chosenIsChild && <> You have picked {categories.find(c => c.id === chosenCategory?.parentId)?.name} › {chosenCategory?.name}; saving will move the product there.</>}
         </div>
       )}
       {product && (

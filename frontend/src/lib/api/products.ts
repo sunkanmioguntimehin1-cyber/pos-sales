@@ -108,7 +108,14 @@ export interface CreateProductData {
   costPrice?: number;
   overheadCost?: number;
   operatingCost?: number;
-  categoryId?: string | null;
+  /**
+   * Required on create and must be a subcategory id (parent ›
+   * subcategory): parent categories cannot hold products, and the
+   * backend rejects a missing or top-level categoryId with 400.
+   * Updates use Partial<CreateProductData>; the resulting category
+   * must likewise be a subcategory.
+   */
+  categoryId: string;
   image?: string;
   stock?: number;
   lowStockThreshold?: number;

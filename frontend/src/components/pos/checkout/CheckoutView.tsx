@@ -61,6 +61,7 @@ interface CheckoutViewProps {
   onFillSplitRemaining: (line: SplitLine) => void;
 
   canComplete: boolean;
+  onChangeSize: (lineKey: string) => void;
   onBack: () => void;
   onComplete: () => void;
   onPrintProForma: () => void;
@@ -106,6 +107,7 @@ export function CheckoutView({
   onAddSplitLine,
   onFillSplitRemaining,
   canComplete,
+  onChangeSize,
   onBack,
   onComplete,
   onPrintProForma,
@@ -292,6 +294,7 @@ export function CheckoutView({
             activeBranchName={activeBranchName}
             canComplete={canComplete}
             blockedHint={blockedHint}
+            onChangeSize={onChangeSize}
             onComplete={onComplete}
             onPrintProForma={onPrintProForma}
           />

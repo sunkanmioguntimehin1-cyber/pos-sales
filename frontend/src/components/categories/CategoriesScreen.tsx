@@ -232,6 +232,16 @@ export function CategoriesScreen() {
                             {depth === 0 && c.childCount > 0 && (
                               <div className="text-[10px] text-subtle mt-px">{c.childCount} subcategor{c.childCount > 1 ? 'ies' : 'y'}</div>
                             )}
+                            {depth === 0 && c.childCount === 0 && (
+                              <div className="text-[10px] text-[var(--warning)] font-semibold mt-px">
+                                No subcategories — add one before products can go here
+                              </div>
+                            )}
+                            {depth === 0 && c.productCount > 0 && (
+                              <div className="text-[10px] text-[var(--warning)] font-semibold mt-px">
+                                {c.productCount} product{c.productCount > 1 ? 's' : ''} directly in this parent category — edit each product to move it to a subcategory
+                              </div>
+                            )}
                             {depth === 1 && c.parentName && (
                               <div className="text-[10px] text-subtle mt-px">under {c.parentName}</div>
                             )}
