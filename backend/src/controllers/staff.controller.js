@@ -59,6 +59,13 @@ async function isLastRolesManager(staff) {
 const LAST_ADMIN_ERROR =
   'This is the last active user who can manage roles — assign that permission to someone else first';
 
+/** A POS passcode is 4-6 digits, as a string so a leading zero survives. */
+function isValidPin(pin) {
+  return typeof pin === 'string' && /^\d{4,6}$/.test(pin);
+}
+
+const PIN_FORMAT_ERROR = 'Passcode must be 4 to 6 digits';
+
 /**
  * Strip the password/PIN hashes before sending a staff record to a client.
  *
@@ -221,6 +228,11 @@ export async function createStaff(req, res) {
       return;
     }
 
+    if (pin && !isValidPin(pin)) {
+      res.status(400).json({ error: PIN_FORMAT_ERROR });
+      return;
+    }
+
     // No branch named means the head office — the central store every
     // business starts from — rather than "works at all locations".
     const resolvedBranch = await resolveBranchId(branchId);
@@ -276,6 +288,11 @@ export async function updateStaff(req, res) {
   try {
     const { staffId } = req.params;
     const { name, email, phone, password, pin, role, status, branchId } = req.body;
+
+    if (pin && !isValidPin(pin)) {
+      res.status(400).json({ error: PIN_FORMAT_ERROR });
+      return;
+    }
 
     const staff = await Staff.findById(staffId);
     if (!staff) {
@@ -358,6 +375,61 @@ export async function updateStaff(req, res) {
     res.json({ staff: toPublicStaff(staff, rolesMap) });
   } catch (error) {
     respondWithError(res, error, { context: 'Update staff error', message: 'Failed to update staff' });
+  }
+}
+
+/**
+ * Admin passcode reset: a `staff:manage` holder sets (first passcode) or
+ * resets (forgotten passcode) another staff member's POS passcode — or their
+ * own, which is how a super admin who forgot theirs gets back in without
+ * knowing the current one.
+ *
+ * The current passcode is deliberately NOT required: recovering a forgotten
+ * one is the whole point, and the route's `staff:manage` check plus the role
+ * ceiling below are the authority. The ceiling is the same one updateStaff
+ * and deleteStaff apply — you cannot reset someone whose role grants a
+ * permission you do not hold, so a manager cannot take over a super admin's
+ * POS identity. Resetting yourself passes by construction (your own role's
+ * permissions are a subset of the permissions you hold), and a super admin
+ * holding every permission passes for everyone.
+ *
+ * Replacing `pinHash` is the invalidation: verifyPin compares against this
+ * single hash, so the old passcode stops working the moment this saves.
+ * There are no passcode sessions/tokens to revoke. The response carries the
+ * public staff record (`hasPin: true`) and never the PIN or its hash.
+ */
+export async function resetStaffPin(req, res) {
+  try {
+    const { staffId } = req.params;
+    const { pin } = req.body;
+
+    if (!isValidPin(pin)) {
+      res.status(400).json({ error: PIN_FORMAT_ERROR });
+      return;
+    }
+
+    const staff = await Staff.findById(staffId);
+    if (!staff) {
+      res.status(404).json({ error: 'Staff not found' });
+      return;
+    }
+
+    const targetPermissions = await permissionsOfRole(staff.role);
+    if (!isSubset(targetPermissions, callerPermissions(req))) {
+      res.status(403).json({
+        error: 'You cannot reset the passcode of a staff member whose role outranks yours',
+      });
+      return;
+    }
+
+    staff.pinHash = await bcrypt.hash(pin, 10);
+    await staff.save();
+    await staff.populate('branchId', 'name type');
+
+    const rolesMap = await getRolesMap();
+    res.json({ success: true, staff: toPublicStaff(staff, rolesMap) });
+  } catch (error) {
+    respondWithError(res, error, { context: 'Reset staff PIN error', message: 'Failed to reset passcode' });
   }
 }
 
@@ -448,14 +520,16 @@ export async function verifyPin(req, res) {
  * Unlike updateStaff this deliberately requires no `staff:manage` permission —
  * the whole point is that any staff can secure their own account. If a passcode
  * already exists the current one must be supplied, so possession of a live
- * session alone is not enough to overwrite it.
+ * session alone is not enough to overwrite it. Someone who has forgotten theirs
+ * goes through resetStaffPin instead: a `staff:manage` holder (including a
+ * super admin resetting their own) sets a new one from Staff management.
  */
 export async function setMyPin(req, res) {
   try {
     const { pin, currentPin } = req.body;
 
-    if (!/^\d{4,6}$/.test(pin ?? '')) {
-      res.status(400).json({ error: 'Passcode must be 4 to 6 digits' });
+    if (!isValidPin(pin)) {
+      res.status(400).json({ error: PIN_FORMAT_ERROR });
       return;
     }
 

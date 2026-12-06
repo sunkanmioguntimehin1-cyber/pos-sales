@@ -87,6 +87,63 @@ function duplicateCodeMessage(error) {
   return `A product with ${field}${value ? ` "${value}"` : ''} already exists`;
 }
 
+const SEX_SIZES = {
+  female: ['5', '6', '7', '8', '9', '10'],
+  male: ['7', '8', '9', '10', '11', '12', '13', '14', '15'],
+};
+
+function normalizeSex(value) {
+  const sex = String(value ?? '').trim().toLowerCase();
+  if (!sex) return '';
+  if (sex === 'female' || sex === 'male') return sex;
+  return null;
+}
+
+function normalizeSizeStocks(sex, sizeStocks) {
+  if (sizeStocks === undefined) return { provided: false, value: undefined, total: undefined };
+  if (!Array.isArray(sizeStocks)) {
+    return { error: 'sizeStocks must be an array' };
+  }
+
+  const normalizedSex = normalizeSex(sex);
+  if (!normalizedSex) {
+    return { error: 'Select Male or Female before setting per-size quantities' };
+  }
+
+  const allowed = new Set(SEX_SIZES[normalizedSex]);
+  const seen = new Set();
+  const cleaned = [];
+
+  for (const entry of sizeStocks) {
+    const size = String(entry?.size ?? '').trim();
+    const quantity = parseNonNegativeInteger(entry?.quantity);
+    if (!size) return { error: 'Each size entry must include a size' };
+    if (!allowed.has(size)) {
+      return { error: `Size "${size}" is not valid for ${normalizedSex} products` };
+    }
+    if (quantity === null) {
+      return { error: `Quantity for size ${size} must be a non-negative integer` };
+    }
+    if (seen.has(size)) return { error: `Duplicate size entry: ${size}` };
+    seen.add(size);
+    cleaned.push({ size, quantity });
+  }
+
+  cleaned.sort((a, b) => Number(a.size) - Number(b.size));
+  const total = cleaned.reduce((sum, entry) => sum + entry.quantity, 0);
+  return { provided: true, value: cleaned, total, sex: normalizedSex };
+}
+
+function formatSizeLabel(sex, sizeStocks, fallbackSize) {
+  const normalizedSex = normalizeSex(sex);
+  if (normalizedSex && Array.isArray(sizeStocks) && sizeStocks.length > 0) {
+    const label = normalizedSex === 'female' ? 'Female' : 'Male';
+    const sizes = sizeStocks.map((entry) => String(entry.size).trim()).filter(Boolean);
+    return sizes.length > 0 ? `${label} ${sizes.join(', ')}` : '';
+  }
+  return typeof fallbackSize === 'string' ? fallbackSize.trim() : (fallbackSize ?? '');
+}
+
 function canSeeCost(req) {
   return (req.user?.permissions || []).includes('products:cost');
 }
@@ -209,7 +266,7 @@ export async function getProduct(req, res) {
 
 export async function createProduct(req, res) {
   try {
-    const { name, sku, barcode, description, size, colour, price, costPrice, overheadCost, operatingCost, categoryId, image, stock, lowStockThreshold, isActive, taxable } = req.body;
+    const { name, sku, barcode, description, size, sex, sizeStocks, colour, price, costPrice, overheadCost, operatingCost, categoryId, image, stock, lowStockThreshold, isActive, taxable } = req.body;
 
     if (!name || price === undefined) {
       res.status(400).json({ error: 'Name and price are required' });
@@ -223,7 +280,20 @@ export async function createProduct(req, res) {
       return;
     }
 
-    const openingStock = stock === undefined ? 0 : parseNonNegativeInteger(stock);
+    const normalizedSex = normalizeSex(sex);
+    if (normalizedSex === null) {
+      res.status(400).json({ error: 'Sex must be female or male' });
+      return;
+    }
+
+    const normalizedSizeStocks = normalizeSizeStocks(normalizedSex, sizeStocks);
+    if (normalizedSizeStocks.error) {
+      res.status(400).json({ error: normalizedSizeStocks.error });
+      return;
+    }
+
+    const rawStock = normalizedSizeStocks.provided ? normalizedSizeStocks.total : stock;
+    const openingStock = rawStock === undefined ? 0 : parseNonNegativeInteger(rawStock);
     if (openingStock === null) {
       res.status(400).json({ error: 'Stock must be a non-negative integer' });
       return;
@@ -250,6 +320,7 @@ export async function createProduct(req, res) {
     }
 
     const headOfficeId = await getHeadOfficeId();
+    const resolvedSize = formatSizeLabel(normalizedSex, normalizedSizeStocks.value, size);
 
     const product = new Product({
       name,
@@ -259,7 +330,9 @@ export async function createProduct(req, res) {
       // to a server-generated EAN-13 here.
       barcode: suppliedBarcode || generateBarcode(),
       description,
-      size,
+      size: resolvedSize,
+      ...(normalizedSex ? { sex: normalizedSex } : {}),
+      ...(normalizedSizeStocks.provided ? { sizeStocks: normalizedSizeStocks.value } : {}),
       colour,
       price,
       costPrice,
@@ -354,12 +427,46 @@ export async function updateProduct(req, res) {
       if (req.body[field] !== undefined) updates[field] = req.body[field];
     }
 
+    const sexWasProvided = req.body.sex !== undefined;
+    const sizeStocksWasProvided = req.body.sizeStocks !== undefined;
+    let normalizedSex = undefined;
+    let normalizedSizeStocks = { provided: false, value: undefined, total: undefined };
+
+    if (sexWasProvided) {
+      normalizedSex = normalizeSex(req.body.sex);
+      if (normalizedSex === null) {
+        res.status(400).json({ error: 'Sex must be female or male' });
+        return;
+      }
+      updates.sex = normalizedSex;
+      if (!normalizedSex && !sizeStocksWasProvided) {
+        // Clearing sex also clears size breakdown.
+        updates.sizeStocks = [];
+      }
+    }
+
+    if (sizeStocksWasProvided) {
+      const sexForSizes = sexWasProvided ? normalizedSex : normalizeSex(req.body.sex);
+      const normalized = normalizeSizeStocks(sexForSizes, req.body.sizeStocks);
+      if (normalized.error) {
+        res.status(400).json({ error: normalized.error });
+        return;
+      }
+      normalizedSizeStocks = normalized;
+      updates.sizeStocks = normalized.value;
+      updates.sex = normalized.sex;
+      updates.size = formatSizeLabel(normalized.sex, normalized.value, updates.size);
+    }
+
     // `stock` is accepted for backwards compatibility with the edit form but
     // is not written directly onto the document — it is routed to a location
     // through the stock service, which owns the total.
-    const stockWasProvided = req.body.stock !== undefined;
+    const stockWasProvided = req.body.stock !== undefined || (normalizedSizeStocks.provided && normalizedSizeStocks.total !== undefined);
+    const requestedStockRaw = (normalizedSizeStocks.provided && normalizedSizeStocks.total !== undefined)
+      ? normalizedSizeStocks.total
+      : req.body.stock;
     const requestedStock = stockWasProvided
-      ? parseNonNegativeInteger(req.body.stock)
+      ? parseNonNegativeInteger(requestedStockRaw)
       : undefined;
     if (stockWasProvided && requestedStock === null) {
       res.status(400).json({ error: 'Stock must be a non-negative integer' });
@@ -833,10 +940,22 @@ export async function setProductStockTarget(req, res) {
   }
 }
 
+/**
+ * Why stock is being received (Inventory → Add Stock). Each reason maps onto
+ * an existing Movement Log type — deliveries and opening stock are receives,
+ * found stock is a correction — and names the log entry's ref, so the log
+ * says where the units came from instead of a bare "Manual adjustment".
+ */
+const RECEIVE_REASONS = {
+  supplier_delivery: { logType: 'receive', ref: 'Supplier delivery' },
+  opening_stock: { logType: 'receive', ref: 'Opening stock' },
+  correction: { logType: 'correction', ref: 'Count correction' },
+};
+
 export async function adjustStock(req, res) {
   try {
     const { productId } = req.params;
-    const { adjustment, type, branchId } = req.body;
+    const { adjustment, type, branchId, reason, note: rawNote } = req.body;
 
     if (adjustment === undefined) {
       res.status(400).json({ error: 'Adjustment amount required' });
@@ -845,6 +964,24 @@ export async function adjustStock(req, res) {
 
     if (type !== undefined && type !== 'set' && type !== 'adjust') {
       res.status(400).json({ error: "type must be 'set' or 'adjust'" });
+      return;
+    }
+
+    // Optional free-text note for the Movement Log (supplier name, delivery
+    // ref, …). Bounded so the log stays a log, not a document store.
+    let userNote;
+    if (rawNote !== undefined && rawNote !== null && rawNote !== '') {
+      if (typeof rawNote !== 'string' || rawNote.trim().length > 500) {
+        res.status(400).json({ error: 'Note must be text of at most 500 characters' });
+        return;
+      }
+      userNote = rawNote.trim() || undefined;
+    }
+
+    if (reason !== undefined && !Object.hasOwn(RECEIVE_REASONS, reason)) {
+      res.status(400).json({
+        error: `reason must be one of: ${Object.keys(RECEIVE_REASONS).join(', ')}`,
+      });
       return;
     }
 
@@ -859,6 +996,14 @@ export async function adjustStock(req, res) {
           ? 'Adjustment must be a non-negative integer'
           : 'Adjustment must be a non-zero integer',
       });
+      return;
+    }
+
+    // A receive reason only describes units coming in. Accepting one on a
+    // write-off or an absolute count would let the log claim a delivery
+    // that never happened.
+    if (reason !== undefined && (type === 'set' || amount <= 0)) {
+      res.status(400).json({ error: 'reason only applies when adding stock' });
       return;
     }
 
@@ -905,10 +1050,15 @@ export async function adjustStock(req, res) {
 
     // A zero delta is a no-op and would only clutter the log.
     if (delta !== 0) {
-      const logType = type === 'set' ? 'correction' : (amount > 0 ? 'receive' : 'damage');
-      const note = type === 'set'
+      const receiveReason = reason !== undefined ? RECEIVE_REASONS[reason] : undefined;
+      const logType = receiveReason
+        ? receiveReason.logType
+        : type === 'set' ? 'correction' : (amount > 0 ? 'receive' : 'damage');
+      const defaultNote = type === 'set'
         ? `Count correction from ${before} to ${amount}`
-        : (amount > 0 ? `Restocked +${amount}` : `Written off ${Math.abs(amount)}`);
+        : receiveReason
+          ? `${receiveReason.ref} +${amount}`
+          : (amount > 0 ? `Restocked +${amount}` : `Written off ${Math.abs(amount)}`);
       try {
         await recordMovements([{
           productId,
@@ -917,8 +1067,10 @@ export async function adjustStock(req, res) {
           quantity: delta,
           source: 'adjust',
           sourceId: product._id,
-          ref: 'Manual adjustment',
-          note,
+          ref: receiveReason ? receiveReason.ref : 'Manual adjustment',
+          // The caller's note (e.g. "Dangote truck, waybill 123") is the
+          // useful detail; the generated note is only the fallback.
+          note: userNote ?? defaultNote,
           staffId: req.user?.userId,
         }]);
       } catch (error) {

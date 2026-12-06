@@ -8,6 +8,13 @@ export interface PopulatedCategory {
   color: string;
 }
 
+export interface ProductSizeStock {
+  size: string;
+  quantity: number;
+}
+
+export type ProductSex = '' | 'female' | 'male';
+
 export interface Product {
   id: string;
   _id?: string;
@@ -16,6 +23,9 @@ export interface Product {
   barcode?: string;
   description?: string;
   size?: string;
+  sex?: ProductSex;
+  /** Per-size quantity breakdown. When present, total stock is the sum. */
+  sizeStocks?: ProductSizeStock[];
   colour?: string;
   price: number;
   costPrice?: number;
@@ -75,6 +85,8 @@ export interface CreateProductData {
   barcode?: string;
   description?: string;
   size?: string;
+  sex?: ProductSex;
+  sizeStocks?: ProductSizeStock[];
   colour?: string;
   price: number;
   costPrice?: number;
@@ -87,6 +99,13 @@ export interface CreateProductData {
   isActive?: boolean;
   taxable?: boolean;
 }
+
+/**
+ * Why units are being added to a branch (Inventory → Add Stock). Mirrors the
+ * backend's accepted reasons; each maps server-side onto an existing
+ * Movement Log type (`receive`, or `correction` for found stock).
+ */
+export type StockReceiveReason = 'supplier_delivery' | 'opening_stock' | 'correction';
 
 export interface Category {
   id: string;
@@ -163,11 +182,22 @@ export const productsApi = {
   delete: (productId: string) => 
     api.delete<{ message: string }>(`/api/products/${productId}`).then(res => res.data),
   
-  /** `branchId` defaults server-side to the head office when omitted. */
-  adjustStock: (productId: string, adjustment: number, type?: 'set' | 'adjust', branchId?: string) =>
+  /**
+   * `branchId` defaults server-side to the head office when omitted.
+   * `options.reason` (Add Stock only, positive adjustments) and
+   * `options.note` land on the Movement Log entry; the backend validates
+   * both and maps the reason onto its log type/ref.
+   */
+  adjustStock: (
+    productId: string,
+    adjustment: number,
+    type?: 'set' | 'adjust',
+    branchId?: string,
+    options?: { reason?: StockReceiveReason; note?: string },
+  ) =>
     api.post<{ product: Product }>(
       `/api/products/${productId}/stock`,
-      { adjustment, type, branchId }
+      { adjustment, type, branchId, reason: options?.reason, note: options?.note }
     ).then(res => res.data.product),
 
   /**

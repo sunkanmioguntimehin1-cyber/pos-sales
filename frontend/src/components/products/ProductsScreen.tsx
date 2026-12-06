@@ -44,6 +44,8 @@ interface AddProductFormData {
   productCode: string;
   description: string;
   size: string;
+  sex?: '' | 'female' | 'male';
+  sizeStocks?: { size: string; quantity: number }[];
   colour: string;
   barcode: string;
   sellingPrice: number;
@@ -62,6 +64,8 @@ interface UpdateProductFormData {
   name: string;
   description: string;
   size: string;
+  sex?: '' | 'female' | 'male';
+  sizeStocks?: { size: string; quantity: number }[];
   colour: string;
   barcode: string;
   sellingPrice: number;
@@ -121,6 +125,8 @@ export function ProductsScreen() {
       barcode: productData.barcode,
       description: productData.description,
       size: productData.size,
+      sex: productData.sex,
+      sizeStocks: productData.sizeStocks,
       colour: productData.colour,
       price: productData.sellingPrice,
       costPrice: productData.cost,
@@ -151,6 +157,8 @@ export function ProductsScreen() {
         barcode: productData.barcode,
         description: productData.description,
         size: productData.size,
+        sex: productData.sex,
+        sizeStocks: productData.sizeStocks,
         colour: productData.colour,
         price: productData.sellingPrice,
         costPrice: productData.cost,

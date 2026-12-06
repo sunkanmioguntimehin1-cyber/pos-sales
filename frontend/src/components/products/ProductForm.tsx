@@ -1,11 +1,18 @@
 'use client';
-import { useState, useRef, DragEvent, ChangeEvent } from 'react';
-import { Control, FieldErrors, Controller, useWatch } from 'react-hook-form';
+import { useState, useRef, useEffect, DragEvent, ChangeEvent } from 'react';
+import { Control, FieldErrors, Controller, UseFormSetValue, useWatch } from 'react-hook-form';
 import { IconX, IconUpload } from '@/components/ui/Icons';
 import { Barcode } from '@/components/ui/Barcode';
 import { barcodeFormatError } from '@/lib/utils/barcode';
 import { useCategories, useStore } from '@/lib/hooks';
 import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
+
+export interface ProductSizeStock {
+  size: string;
+  quantity: number;
+}
+
+export type ProductSex = '' | 'female' | 'male';
 
 /**
  * Mirrors the product schema. "Low/out of stock" is derived from `stock` vs
@@ -20,6 +27,8 @@ export interface ProductFormData {
   category: string;
   description: string;
   size: string;
+  sex: ProductSex;
+  sizeStocks: ProductSizeStock[];
   colour: string;
   sellingPrice: string;
   cost: string;
@@ -39,6 +48,8 @@ export const emptyFormData: ProductFormData = {
   category: '',
   description: '',
   size: '',
+  sex: '',
+  sizeStocks: [],
   colour: '',
   sellingPrice: '',
   cost: '',
@@ -56,9 +67,276 @@ const inputErrorCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(
 const labelCls = formLabelCls;
 const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
 
+const FEMALE_SIZES = ['5', '6', '7', '8', '9', '10'] as const;
+const MALE_SIZES = ['7', '8', '9', '10', '11', '12', '13', '14', '15'] as const;
+
+type SizeTab = 'female' | 'male' | 'custom';
+
+function getSizesForSex(sex: ProductSex): readonly string[] {
+  if (sex === 'female') return FEMALE_SIZES;
+  if (sex === 'male') return MALE_SIZES;
+  return [];
+}
+
+function normalizeSizeStocksForSex(sex: ProductSex, sizeStocks: ProductSizeStock[] | undefined): ProductSizeStock[] {
+  const allowed = new Set(getSizesForSex(sex));
+  const map = new Map<string, number>();
+  for (const entry of sizeStocks || []) {
+    const size = String(entry?.size ?? '').trim();
+    const qty = Number(entry?.quantity);
+    if (!allowed.has(size) || !Number.isFinite(qty) || qty < 0) continue;
+    map.set(size, Math.floor(qty));
+  }
+  return Array.from(allowed)
+    .filter((size) => map.has(size))
+    .map((size) => ({ size, quantity: map.get(size) ?? 0 }));
+}
+
+function sizeStocksTotal(sizeStocks: ProductSizeStock[] | undefined): number {
+  return (sizeStocks || []).reduce((sum, entry) => sum + (Number(entry.quantity) || 0), 0);
+}
+
+function formatSizeLabel(sex: ProductSex, sizeStocks: ProductSizeStock[] | undefined, fallbackSize: string): string {
+  if (sex === 'female' || sex === 'male') {
+    const sizes = normalizeSizeStocksForSex(sex, sizeStocks).map((entry) => entry.size);
+    if (sizes.length === 0) return '';
+    return `${sex === 'female' ? 'Female' : 'Male'} ${sizes.join(', ')}`;
+  }
+  return (fallbackSize || '').trim();
+}
+
+export function parseLegacySize(value: string): { sex: ProductSex; sizeStocks: ProductSizeStock[]; size: string } {
+  const raw = (value || '').trim();
+  if (!raw) return { sex: '', sizeStocks: [], size: '' };
+
+  const female = raw.match(/^Female\s+(.+)$/i);
+  if (female) {
+    const nums = female[1].split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+    const valid = nums.filter((n) => (FEMALE_SIZES as readonly string[]).includes(String(Number(n))));
+    if (valid.length > 0 && valid.length === nums.length) {
+      return {
+        sex: 'female',
+        sizeStocks: Array.from(new Set(valid.map((n) => String(Number(n))))).map((size) => ({ size, quantity: 0 })),
+        size: formatSizeLabel('female', Array.from(new Set(valid.map((n) => String(Number(n))))).map((size) => ({ size, quantity: 0 })), ''),
+      };
+    }
+  }
+
+  const male = raw.match(/^Male\s+(.+)$/i);
+  if (male) {
+    const nums = male[1].split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+    const valid = nums.filter((n) => (MALE_SIZES as readonly string[]).includes(String(Number(n))));
+    if (valid.length > 0 && valid.length === nums.length) {
+      return {
+        sex: 'male',
+        sizeStocks: Array.from(new Set(valid.map((n) => String(Number(n))))).map((size) => ({ size, quantity: 0 })),
+        size: formatSizeLabel('male', Array.from(new Set(valid.map((n) => String(Number(n))))).map((size) => ({ size, quantity: 0 })), ''),
+      };
+    }
+  }
+
+  return { sex: '', sizeStocks: [], size: raw };
+}
+
+function SizeQuantitySection({
+  control,
+  setValue,
+  errors,
+}: {
+  control: Control<ProductFormData>;
+  setValue: UseFormSetValue<ProductFormData>;
+  errors: FieldErrors<ProductFormData>;
+}) {
+  const sex = useWatch({ control, name: 'sex' }) || '';
+  const sizeStocks = useWatch({ control, name: 'sizeStocks' }) || [];
+  const customSize = useWatch({ control, name: 'size' }) || '';
+  const activeTab: SizeTab = sex === 'female' ? 'female' : sex === 'male' ? 'male' : 'custom';
+
+  const syncDerivedFields = (nextSex: ProductSex, nextSizeStocks: ProductSizeStock[], nextCustomSize = '') => {
+    setValue('sex', nextSex, { shouldDirty: true, shouldValidate: true });
+    setValue('sizeStocks', nextSizeStocks, { shouldDirty: true, shouldValidate: true });
+
+    if (nextSex === 'female' || nextSex === 'male') {
+      const normalized = normalizeSizeStocksForSex(nextSex, nextSizeStocks);
+      setValue('size', formatSizeLabel(nextSex, normalized, ''), { shouldDirty: true, shouldValidate: true });
+      setValue('stock', String(sizeStocksTotal(normalized)), { shouldDirty: true, shouldValidate: true });
+      return;
+    }
+
+    setValue('size', nextCustomSize, { shouldDirty: true, shouldValidate: true });
+  };
+
+  const handleTabChange = (tab: SizeTab) => {
+    if (tab === 'custom') {
+      syncDerivedFields('', [], typeof customSize === 'string' ? customSize : '');
+      return;
+    }
+
+    const nextStocks = normalizeSizeStocksForSex(tab, sizeStocks);
+    syncDerivedFields(tab, nextStocks, '');
+  };
+
+  const toggleSize = (size: string) => {
+    if (sex !== 'female' && sex !== 'male') return;
+    const current = normalizeSizeStocksForSex(sex, sizeStocks);
+    const exists = current.find((entry) => entry.size === size);
+    const next = exists
+      ? current.filter((entry) => entry.size !== size)
+      : [...current, { size, quantity: 0 }].sort((a, b) => Number(a.size) - Number(b.size));
+    syncDerivedFields(sex, next, '');
+  };
+
+  const updateSizeQuantity = (size: string, quantityValue: string) => {
+    if (sex !== 'female' && sex !== 'male') return;
+    const quantity = quantityValue === '' ? 0 : Math.max(0, Math.floor(Number(quantityValue) || 0));
+    const current = normalizeSizeStocksForSex(sex, sizeStocks);
+    const next = current.map((entry) => (entry.size === size ? { ...entry, quantity } : entry));
+    syncDerivedFields(sex, next, '');
+  };
+
+  const activeSizes = sex === 'female' ? FEMALE_SIZES : sex === 'male' ? MALE_SIZES : [];
+  const normalized = normalizeSizeStocksForSex(sex as ProductSex, sizeStocks);
+  const total = sizeStocksTotal(normalized);
+
+  return (
+    <div className="mb-4">
+      <SectionBar title="Sizes & stock" className="mb-4" />
+      <div className="flex gap-1 p-[3px] bg-[var(--surface-2)] rounded-lg border border-[var(--border-strong)] w-fit mb-3">
+        {([
+          { id: 'female', label: 'Female' },
+          { id: 'male', label: 'Male' },
+          { id: 'custom', label: 'Custom / Not listed' },
+        ] as const).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => handleTabChange(tab.id)}
+            className={`px-3 py-1.5 rounded-md text-[11px] font-semibold transition-all ${
+              activeTab === tab.id
+                ? 'bg-[var(--primary)] text-white'
+                : 'text-muted hover:text-[var(--text)]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {(sex === 'female' || sex === 'male') && (
+        <div className="space-y-2">
+          <div className="text-[11px] text-subtle">Select sizes and enter quantity for each selected size.</div>
+          <div className="space-y-2">
+            {activeSizes.map((size) => {
+              const entry = normalized.find((s) => s.size === size);
+              const checked = Boolean(entry);
+              return (
+                <div key={size} className={`flex items-center gap-3 rounded-lg border px-3 py-2 ${checked ? 'border-[var(--primary)] bg-[var(--primary)]/5' : 'border-[var(--border-strong)] bg-[var(--surface-2)]'}`}>
+                  <button
+                    type="button"
+                    onClick={() => toggleSize(size)}
+                    className="inline-flex items-center gap-2 text-[12px] font-semibold text-[var(--text)] min-w-[90px]"
+                    aria-pressed={checked}
+                    aria-label={`${sex === 'female' ? 'Female' : 'Male'} size ${size}`}
+                  >
+                    <span className={`inline-flex items-center justify-center w-4 h-4 rounded-[4px] border text-[10px] leading-none ${
+                      checked ? 'border-[var(--primary)] bg-[var(--primary)] text-white' : 'border-[var(--border-strong)] bg-transparent text-transparent'
+                    }`}>
+                      ✓
+                    </span>
+                    Size {size}
+                  </button>
+
+                  <div className="ml-auto flex items-center gap-2">
+                    <span className="text-[11px] text-subtle">Qty</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      disabled={!checked}
+                      value={checked ? String(entry?.quantity ?? 0) : ''}
+                      onChange={(e) => updateSizeQuantity(size, e.target.value)}
+                      className={`${inputCls} w-28 ${!checked ? 'opacity-50 cursor-not-allowed' : ''}`}
+                      placeholder="0"
+                      aria-label={`Quantity for size ${size}`}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center justify-between rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 py-2 mt-2">
+            <div>
+              <div className="text-[12px] font-semibold text-[var(--text)]">Total quantity</div>
+              <div className="text-[11px] text-subtle">Auto-calculated from selected size quantities.</div>
+            </div>
+            <div className="text-[18px] font-bold text-[var(--text)] tabular-nums">{total}</div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'custom' && (
+        <div className="space-y-3">
+          <div>
+            <label className={labelCls}>Size (custom)</label>
+            <Controller
+              name="size"
+              control={control}
+              render={({ field }) => (
+                <input
+                  {...field}
+                  type="text"
+                  className={inputCls}
+                  placeholder="Enter size (if not captured)"
+                  onChange={(e) => {
+                    field.onChange(e.target.value);
+                    setValue('sex', '', { shouldDirty: true });
+                    setValue('sizeStocks', [], { shouldDirty: true });
+                  }}
+                />
+              )}
+            />
+            <span className="text-[11px] text-subtle mt-1 block">Use this when size is not in Female/Male ranges.</span>
+          </div>
+
+          <div>
+            <label className={labelCls}>Stock *</label>
+            <Controller
+              name="stock"
+              control={control}
+              render={({ field }) => (
+                <>
+                  <input
+                    {...field}
+                    type="number"
+                    min="0"
+                    className={errors.stock ? inputErrorCls : inputCls}
+                    placeholder="0"
+                  />
+                  {errors.stock && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.stock.message}</span>}
+                </>
+              )}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Keep stock registered/validated for female/male modes (auto-calculated). */}
+      {activeTab !== 'custom' && (
+        <Controller
+          name="stock"
+          control={control}
+          render={({ field }) => <input {...field} type="hidden" />}
+        />
+      )}
+    </div>
+  );
+}
+
 interface ProductFormProps {
   control: Control<ProductFormData>;
   errors: FieldErrors<ProductFormData>;
+  setValue: UseFormSetValue<ProductFormData>;
   imagePreview: string | null;
   setImagePreview: React.Dispatch<React.SetStateAction<string | null>>;
   isEdit?: boolean;
@@ -85,7 +363,7 @@ interface ProductFormProps {
   barcodeNotice?: string | null;
 }
 
-export function ProductForm({ control, errors, imagePreview, setImagePreview, isEdit = false, showTax = false, canViewCost = true, barcode, onBarcodeChange, onRegenerateBarcode, barcodeError, barcodeNotice }: ProductFormProps) {
+export function ProductForm({ control, errors, setValue, imagePreview, setImagePreview, isEdit = false, showTax = false, canViewCost = true, barcode, onBarcodeChange, onRegenerateBarcode, barcodeError, barcodeNotice }: ProductFormProps) {
   // Categories live in the database; the previous hardcoded name list meant the
   // submitted value could never be a valid categoryId.
   const { data: categories = [] } = useCategories();
@@ -350,28 +628,18 @@ export function ProductForm({ control, errors, imagePreview, setImagePreview, is
         />
       </div>
 
-      <div className="grid grid-cols-2 gap-3 mb-4">
-        <div>
-          <label className={labelCls}>Size</label>
-          <Controller
-            name="size"
-            control={control}
-            render={({ field }) => (
-              <input {...field} type="text" className={inputCls} placeholder="e.g. M, 42, 10oz (optional)" />
-            )}
-          />
-        </div>
-        <div>
-          <label className={labelCls}>Colour</label>
-          <Controller
-            name="colour"
-            control={control}
-            render={({ field }) => (
-              <input {...field} type="text" className={inputCls} placeholder="e.g. Black, Red (optional)" />
-            )}
-          />
-        </div>
+      <div className="mb-4">
+        <label className={labelCls}>Colour</label>
+        <Controller
+          name="colour"
+          control={control}
+          render={({ field }) => (
+            <input {...field} type="text" className={inputCls} placeholder="e.g. Black, Red (optional)" />
+          )}
+        />
       </div>
+
+      <SizeQuantitySection control={control} setValue={setValue} errors={errors} />
 
       <SectionBar title="Pricing & tax" className="mb-4" />
       <div className={canViewCost ? "grid grid-cols-2 gap-3 mb-4" : "mb-4"}>

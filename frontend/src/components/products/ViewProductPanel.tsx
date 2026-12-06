@@ -115,6 +115,12 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
           </div>
 
           <div className="grid grid-cols-3 gap-3">
+            {product.sex ? (
+              <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-lg p-3">
+                <div className="form-label">Sex</div>
+                <div className="text-[13px] text-[var(--text)] font-medium capitalize">{product.sex}</div>
+              </div>
+            ) : null}
             {product.size ? (
               <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-lg p-3">
                 <div className="form-label">Size</div>
@@ -128,6 +134,24 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
               </div>
             ) : null}
           </div>
+
+          {Array.isArray(product.sizeStocks) && product.sizeStocks.length > 0 && (
+            <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-lg p-3">
+              <div className="form-label">Size Quantities</div>
+              <div className="flex flex-wrap gap-2 mt-2">
+                {product.sizeStocks.map((entry) => (
+                  <span key={entry.size} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--surface)] border border-[var(--border-strong)] text-[12px] text-[var(--text)]">
+                    <span className="font-semibold">Size {entry.size}</span>
+                    <span className="text-subtle">×</span>
+                    <span className="tabular-nums font-semibold">{entry.quantity}</span>
+                  </span>
+                ))}
+              </div>
+              <div className="mt-2 text-[11px] text-subtle">
+                Total: {product.sizeStocks.reduce((sum, entry) => sum + (Number(entry.quantity) || 0), 0)}
+              </div>
+            </div>
+          )}
 
           <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-lg p-3">
             <div className="form-label">Category</div>

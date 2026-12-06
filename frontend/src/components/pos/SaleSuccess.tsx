@@ -7,6 +7,7 @@ import {
   IconUser,
 } from '@/components/ui/Icons';
 import { formatMoney } from '@/lib/utils/currency';
+import { taxLabel } from '@/lib/utils/tax';
 import type { CompletedSale, Customer } from './types';
 
 interface SaleSuccessProps {
@@ -67,6 +68,10 @@ export function SaleSuccess({
               <IconUser size={13} /> Cashier
             </span>
             <span className="text-[var(--text)]">{sale.staffName}</span>
+          </div>
+          <div className="flex items-center justify-between gap-4 text-[12px]">
+            <span className="text-muted">{taxLabel(sale.taxRate, sale.taxIncluded)}</span>
+            <span className="font-medium tabular-nums text-[var(--text)]">{formatMoney(sale.tax)}</span>
           </div>
           <div className="flex items-center justify-between gap-4 text-[12px]">
             <span className="text-muted">Customer</span>

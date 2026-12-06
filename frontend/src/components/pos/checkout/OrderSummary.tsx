@@ -1,6 +1,7 @@
 'use client';
 import { IconLock, IconPrinter, IconReceipt, IconUser } from '@/components/ui/Icons';
 import { formatMoney } from '@/lib/utils/currency';
+import { taxLabel } from '@/lib/utils/tax';
 import type { CartItem, Customer } from '../types';
 
 interface OrderSummaryProps {
@@ -73,13 +74,20 @@ export function OrderSummary({
       <div className="border-t border-[var(--border)] px-4 py-3">
         <div className="flex flex-col gap-1.5">
           <div className="flex justify-between text-[12px] text-muted">
-            <span>Subtotal</span>
-            <span className="tabular-nums">{formatMoney(subtotal)}</span>
+            <span>{taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal'}</span>
+            <span className="tabular-nums">
+              {formatMoney(taxIncluded ? Math.round((subtotal - tax) * 100) / 100 : subtotal)}
+            </span>
           </div>
           <div className="flex justify-between text-[12px] text-muted">
-            <span>Tax ({taxRate.toFixed(2)}%){taxIncluded ? ' · included' : ''}</span>
+            <span>{taxLabel(taxRate, taxIncluded)}</span>
             <span className="tabular-nums">{formatMoney(tax)}</span>
           </div>
+          {taxIncluded && (
+            <div className="text-[10.5px] leading-relaxed text-subtle">
+              Prices include tax — already in the selling prices, not added on top.
+            </div>
+          )}
           {discountAmount > 0 && (
             <div className="flex justify-between text-[12px] text-[var(--warning)]">
               <span>Discount{discountRate > 0 ? ` (${discountRate.toFixed(2)}%)` : ''}</span>

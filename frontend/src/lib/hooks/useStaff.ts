@@ -147,6 +147,43 @@ export function useVerifyPin() {
   });
 }
 
+/**
+ * Admin set/reset of a staff member's POS passcode from Staff management.
+ * `hadPin` only picks the toast wording ("set" vs "reset"); the backend
+ * decides authority (`staff:manage` + role ceiling) and the caller keeps the
+ * modal open on error, so there is deliberately no onError toast here — the
+ * modal shows the server's message inline.
+ */
+export function useResetStaffPin() {
+  const user = useAuthStore((state) => state.user);
+  const setUser = useAuthStore((state) => state.setUser);
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ staffId, pin }: { staffId: string; pin: string; staffName?: string; hadPin?: boolean }) =>
+      staffApi.resetPin(staffId, pin),
+    onSuccess: async (_data, variables) => {
+      const who = variables.staffName ? ` for ${variables.staffName}` : '';
+      toast.success(
+        variables.hadPin === false
+          ? `Passcode set${who}. They can now complete sales at the POS.`
+          : `Passcode reset${who}. The old passcode no longer works.`
+      );
+      // Resetting your own passcode (the super-admin recovery case) flips
+      // `hasPin` on the auth user, which drives Settings > Security.
+      if (user && variables.staffId === user.id) {
+        try {
+          const { user: refreshed } = await authApi.getMe();
+          setUser(refreshed);
+        } catch {
+          // The passcode did save; a failed refresh is not worth surfacing.
+        }
+      }
+      queryClient.invalidateQueries({ queryKey: STAFF });
+    },
+  });
+}
+
 export function useSetMyPin() {
   const setUser = useAuthStore((state) => state.setUser);
   const queryClient = useQueryClient();

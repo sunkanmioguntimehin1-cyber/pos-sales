@@ -100,8 +100,13 @@ export function ViewStaffPanel({ isOpen, onClose, staff }: ViewStaffPanelProps) 
                 <IconLock size={14} />
               </div>
               <div>
-                <div className="text-[10px] text-subtle uppercase">PIN</div>
-                <div className="text-[13px] text-[var(--text)]">{'••••'}</div>
+                <div className="text-[10px] text-subtle uppercase">POS Passcode</div>
+                {/* Only whether one exists — the passcode/hash is never sent.
+                    "Not set" is actionable: a staff:manage holder can set one
+                    from the staff list's "Set passcode" action. */}
+                <div className="text-[13px] text-[var(--text)]">
+                  {staff.hasPin === false ? 'Not set yet' : 'Set (••••)'}
+                </div>
               </div>
             </div>
           </div>

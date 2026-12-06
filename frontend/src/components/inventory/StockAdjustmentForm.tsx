@@ -50,26 +50,34 @@ export function StockAdjustmentForm({ onSubmit, inventory, locationName }: Stock
       setError('type', { type: 'manual', message: 'Please select adjustment type' });
       hasErrors = true;
     }
-    if (!data.quantity || parseInt(data.quantity) <= 0) {
-      setError('quantity', { type: 'manual', message: 'Quantity must be greater than 0' });
+    // Whole units only: parseInt would silently turn "2.5" into 2.
+    if (!/^\d+$/.test(data.quantity.trim()) || parseInt(data.quantity, 10) <= 0) {
+      setError('quantity', { type: 'manual', message: 'Quantity must be a positive whole number' });
       hasErrors = true;
     }
-    if (data.minQuantity !== undefined && data.minQuantity !== '' && parseInt(data.minQuantity) < 0) {
-      setError('minQuantity', { type: 'manual', message: 'Minimum level cannot be negative' });
+    if (data.minQuantity !== undefined && data.minQuantity !== '' && !/^\d+$/.test(data.minQuantity.trim())) {
+      setError('minQuantity', { type: 'manual', message: 'Minimum level must be a whole number, 0 or more' });
       hasErrors = true;
     }
 
     return !hasErrors;
   };
 
-  const onFormSubmit = (data: StockAdjustmentFormData) => {
+  const onFormSubmit = async (data: StockAdjustmentFormData) => {
     if (!validateForm(data)) return;
 
-    // An empty min level just means the target is being left alone.
-    onSubmit({
-      ...data,
-      minQuantity: data.minQuantity?.trim() ? data.minQuantity : undefined,
-    });
+    try {
+      // An empty min level just means the target is being left alone.
+      await onSubmit({
+        ...data,
+        minQuantity: data.minQuantity?.trim() ? data.minQuantity : undefined,
+      });
+    } catch {
+      // The panel stays open on failure (the error is toasted by the API
+      // interceptor / screen); keep the entered values so it can be resent.
+      // Resetting unconditionally, as before, wiped them on failure too.
+      return;
+    }
     reset({
       productId: '',
       type: '',

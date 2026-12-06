@@ -1,4 +1,6 @@
+import mongoose from 'mongoose';
 import { StockTransfer } from '../models/stockTransfer.model.js';
+import { StockLog } from '../models/stockLog.model.js';
 import { Product } from '../models/product.model.js';
 import { Branch } from '../models/branch.model.js';
 import { respondWithError } from '../utils/respondWithError.js';
@@ -7,6 +9,26 @@ import {
   transferStock, getLocationStock, InsufficientStockError,
 } from '../services/stock.service.js';
 import { recordMovementsReliably, transferRef } from '../services/stockLog.service.js';
+
+const TRANSFER_STATUSES = ['pending', 'completed', 'cancelled', 'failed'];
+const MAX_TRANSFER_LINES = 100;
+const MAX_NOTES_LENGTH = 500;
+
+/**
+ * Canonical form of a client-supplied id, or null when it is not one.
+ *
+ * ObjectId hex is case-insensitive, so "ABC…" and "abc…" name the same
+ * branch/product. Comparing the raw strings let a same-branch transfer
+ * through under two casings (stock decremented then re-incremented on the
+ * same shelf, logged as a movement that never happened) and let duplicate
+ * product lines dodge the merge in normalizeItems. Every id is therefore
+ * validated and lowercased before it is compared, stored or queried, and a
+ * malformed id is a clean 400 here instead of a Mongoose CastError later.
+ */
+function canonicalId(value) {
+  if (typeof value !== 'string' || !mongoose.isValidObjectId(value)) return null;
+  return value.toLowerCase();
+}
 
 /**
  * Collapses duplicate lines for the same product into one.
@@ -24,7 +46,7 @@ function normalizeItems(items) {
     if (existing) {
       existing.quantity += item.quantity;
     } else {
-      merged.set(item.productId, { productId: item.productId, productName: item.productName, quantity: item.quantity });
+      merged.set(item.productId, { productId: item.productId, quantity: item.quantity });
     }
   }
 
@@ -33,30 +55,69 @@ function normalizeItems(items) {
 
 export async function getTransfers(req, res) {
   try {
-    const { branchId, startDate, endDate, limit } = req.query;
+    const { branchId, startDate, endDate, limit, status } = req.query;
 
     const filter = {};
 
     if (branchId && branchId !== 'all') {
+      const canonicalBranchId = canonicalId(branchId);
+      if (!canonicalBranchId) {
+        res.status(400).json({ error: 'branchId must be a valid branch id' });
+        return;
+      }
       // A transfer touches a location in either direction.
-      filter.$or = [{ fromBranchId: branchId }, { toBranchId: branchId }];
+      filter.$or = [{ fromBranchId: canonicalBranchId }, { toBranchId: canonicalBranchId }];
+    }
+
+    if (status && status !== 'all') {
+      if (!TRANSFER_STATUSES.includes(status)) {
+        res.status(400).json({ error: `status must be one of ${TRANSFER_STATUSES.join(', ')}` });
+        return;
+      }
+      filter.status = status;
     }
 
     if (startDate || endDate) {
       filter.createdAt = {};
-      if (startDate) filter.createdAt.$gte = new Date(startDate);
-      if (endDate) filter.createdAt.$lte = new Date(endDate);
+      if (startDate) {
+        const start = new Date(startDate);
+        if (Number.isNaN(start.getTime())) {
+          res.status(400).json({ error: 'startDate must be a valid date' });
+          return;
+        }
+        filter.createdAt.$gte = start;
+      }
+      if (endDate) {
+        const end = new Date(endDate);
+        if (Number.isNaN(end.getTime())) {
+          res.status(400).json({ error: 'endDate must be a valid date' });
+          return;
+        }
+        filter.createdAt.$lte = end;
+      }
     }
 
-    const transfers = await StockTransfer.find(filter)
-      .populate('fromBranchId', 'name type')
-      .populate('toBranchId', 'name type')
-      .populate('staffId', 'name')
-      .populate('items.productId', 'name sku')
-      .sort({ createdAt: -1 })
-      .limit(Math.min(Number(limit) || 100, 500));
+    // Bounded page, newest first. A non-numeric, fractional or negative
+    // limit used to flow straight into Mongoose; clamp to a sane page size
+    // instead, and report the full match count so the UI can say when it is
+    // only showing the latest transfers rather than silently truncating.
+    const parsedLimit = Math.floor(Number(limit));
+    const pageSize = Number.isFinite(parsedLimit) && parsedLimit > 0
+      ? Math.min(parsedLimit, 500)
+      : 100;
 
-    res.json({ transfers });
+    const [transfers, total] = await Promise.all([
+      StockTransfer.find(filter)
+        .populate('fromBranchId', 'name type')
+        .populate('toBranchId', 'name type')
+        .populate('staffId', 'name')
+        .populate('items.productId', 'name sku')
+        .sort({ createdAt: -1 })
+        .limit(pageSize),
+      StockTransfer.countDocuments(filter),
+    ]);
+
+    res.json({ transfers, total });
   } catch (error) {
     respondWithError(res, error, { context: 'Get transfers error', message: 'Failed to get transfers' });
   }
@@ -64,7 +125,11 @@ export async function getTransfers(req, res) {
 
 export async function getTransfer(req, res) {
   try {
-    const { transferId } = req.params;
+    const transferId = canonicalId(req.params.transferId);
+    if (!transferId) {
+      res.status(400).json({ error: 'Invalid transfer id' });
+      return;
+    }
 
     const transfer = await StockTransfer.findById(transferId)
       .populate('fromBranchId', 'name type')
@@ -89,20 +154,24 @@ export async function getTransfer(req, res) {
  * (or a forged replay) and must not silently return the wrong transfer.
  */
 function sameTransferPayload(transfer, { fromBranchId, toBranchId, lines }) {
-  if (String(transfer.fromBranchId?._id ?? transfer.fromBranchId) !== String(fromBranchId)) return false;
-  if (String(transfer.toBranchId?._id ?? transfer.toBranchId) !== String(toBranchId)) return false;
+  const storedId = (value) => String(value?._id ?? value).toLowerCase();
+  if (storedId(transfer.fromBranchId) !== fromBranchId) return false;
+  if (storedId(transfer.toBranchId) !== toBranchId) return false;
   const stored = new Map(
-    transfer.items.map((item) => [String(item.productId?._id ?? item.productId), item.quantity])
+    transfer.items.map((item) => [storedId(item.productId), item.quantity])
   );
   if (stored.size !== lines.length) return false;
-  return lines.every((line) => stored.get(String(line.productId)) === line.quantity);
+  return lines.every((line) => stored.get(line.productId) === line.quantity);
 }
 
 async function populateTransfer(transfer) {
+  // Same shape as the list/detail reads — items.productId populated — so a
+  // client never has to handle two forms of the same record.
   await transfer.populate([
     { path: 'fromBranchId', select: 'name type' },
     { path: 'toBranchId', select: 'name type' },
     { path: 'staffId', select: 'name' },
+    { path: 'items.productId', select: 'name sku' },
   ]);
   return transfer;
 }
@@ -112,8 +181,14 @@ export async function createTransfer(req, res) {
     // NOTE: `staffId` in the body is deliberately ignored. Attribution comes
     // from the authenticated token; a body-supplied staffId let any caller
     // forge who "handled" a transfer. The same applies to the movement log.
-    const { fromBranchId, toBranchId, items, notes } = req.body;
-    const idempotencyKey = req.body.idempotencyKey || req.headers['idempotency-key'];
+    const body = req.body ?? {};
+    const { items } = body;
+    const idempotencyKey = body.idempotencyKey || req.headers['idempotency-key'];
+    // Canonicalised before any comparison or query (see canonicalId): the
+    // same-branch check and the idempotency payload match must not be
+    // defeatable by id casing, and a malformed id is a 400, not a 500.
+    const fromBranchId = canonicalId(body.fromBranchId);
+    const toBranchId = canonicalId(body.toBranchId);
 
     if (!fromBranchId || !toBranchId) {
       res.status(400).json({ error: 'Both a source and a destination branch are required' });
@@ -128,6 +203,23 @@ export async function createTransfer(req, res) {
     if (!Array.isArray(items) || items.length === 0) {
       res.status(400).json({ error: 'A transfer needs at least one item' });
       return;
+    }
+
+    if (items.length > MAX_TRANSFER_LINES) {
+      res.status(400).json({ error: `A transfer can move at most ${MAX_TRANSFER_LINES} product lines` });
+      return;
+    }
+
+    // Notes are copied onto the transfer and every movement-log row, so
+    // they must be a bounded string — an object/array here used to reach
+    // Mongoose casting, and an unbounded note bloats the whole ledger.
+    let notes;
+    if (body.notes !== undefined && body.notes !== null && body.notes !== '') {
+      if (typeof body.notes !== 'string' || body.notes.trim().length > MAX_NOTES_LENGTH) {
+        res.status(400).json({ error: `Notes must be text of at most ${MAX_NOTES_LENGTH} characters` });
+        return;
+      }
+      notes = body.notes.trim() || undefined;
     }
 
     if (
@@ -148,13 +240,14 @@ export async function createTransfer(req, res) {
     const coercedItems = [];
     for (const item of items) {
       const quantity = parsePositiveInteger(item?.quantity);
-      if (!item?.productId || quantity === null) {
+      const productId = canonicalId(item?.productId);
+      if (!productId || quantity === null) {
         res.status(400).json({
           error: 'Each item needs a productId and a positive integer quantity',
         });
         return;
       }
-      coercedItems.push({ ...item, quantity });
+      coercedItems.push({ productId, quantity });
     }
     const lines = normalizeItems(coercedItems);
 
@@ -197,7 +290,10 @@ export async function createTransfer(req, res) {
 
     // VALIDATION PASS — no movements, so a rejected transfer leaves both
     // locations untouched. Availability is checked against the source
-    // location, not the business-wide total.
+    // location, not the business-wide total. An inactive (discontinued)
+    // product may still be transferred: deactivating stops it being sold,
+    // it must not strand its remaining units on a branch shelf with no way
+    // to send them back to head office.
     const productNames = new Map();
     for (const line of lines) {
       const product = await Product.findById(line.productId).select('name').lean();
@@ -230,7 +326,9 @@ export async function createTransfer(req, res) {
         toBranchId,
         items: lines.map((line) => ({
           productId: line.productId,
-          productName: productNames.get(String(line.productId)) || line.productName || 'Unknown product',
+          // Server-resolved name snapshot — a client-supplied productName
+          // is never trusted for the historical record.
+          productName: productNames.get(line.productId) || 'Unknown product',
           quantity: line.quantity,
         })),
         status: 'pending',
@@ -326,6 +424,23 @@ export async function createTransfer(req, res) {
         }
       }
 
+      if (!rollbackFailed) {
+        // Stock is back where it started, so the ledger must agree: a
+        // movement-log write that partially landed before throwing would
+        // otherwise keep rows claiming units moved, pointing at a transfer
+        // record that is about to be deleted. Remove this transfer's log
+        // rows first; if that cleanup itself fails, fall through to the
+        // 'failed' record below rather than deleting the evidence.
+        try {
+          await StockLog.deleteMany({ source: 'transfer', sourceId: transfer._id });
+        } catch (cleanupError) {
+          rollbackFailed = true;
+          console.error(
+            `❌ Failed to remove movement log rows for rolled-back transfer ${transfer._id}: ${cleanupError.message}`
+          );
+        }
+      }
+
       if (rollbackFailed) {
         // Stock may be split with no clean way back: keep the record,
         // marked 'failed', as the reconciliation evidence instead of
@@ -341,9 +456,23 @@ export async function createTransfer(req, res) {
         });
       }
 
-      const message = error instanceof InsufficientStockError
-        ? error.message
-        : 'Transfer failed and was rolled back';
+      // Name the product/branch on a stock race (the validation pass passed,
+      // then another sale/transfer took the units first) instead of the
+      // service's generic "at this location", and never claim a rollback
+      // that did not happen.
+      let message;
+      if (rollbackFailed) {
+        message =
+          'Transfer failed and could not be fully rolled back. ' +
+          'It is recorded as failed in the Transfers list — check stock at both locations before retrying.';
+      } else if (error instanceof InsufficientStockError) {
+        const productName = productNames.get(String(error.productId).toLowerCase());
+        message =
+          `Insufficient stock${productName ? ` for ${productName}` : ''} at ${fromBranch.name}: ` +
+          `${error.available} available, ${error.requested} requested`;
+      } else {
+        message = 'Transfer failed and was rolled back — no stock was moved';
+      }
       res.status(409).json({ error: message });
       return;
     }

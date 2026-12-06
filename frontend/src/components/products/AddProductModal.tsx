@@ -12,6 +12,8 @@ interface AddProductFormData {
   productCode: string;
   description: string;
   size: string;
+  sex?: '' | 'female' | 'male';
+  sizeStocks?: { size: string; quantity: number }[];
   colour: string;
   barcode: string;
   sellingPrice: number;
@@ -148,18 +150,25 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
     // Reuse the code shown in the form rather than generating a second one
     // (computed once so a barcode-clash retry keeps the same SKU).
     const productCode = formData.productCode.trim() || generateProductCode();
+    const sizeStocks = (formData.sex === 'female' || formData.sex === 'male')
+      ? (formData.sizeStocks || []).map((entry) => ({ size: String(entry.size), quantity: Math.max(0, Math.floor(Number(entry.quantity) || 0)) }))
+      : undefined;
+    const computedStock = sizeStocks ? sizeStocks.reduce((sum, entry) => sum + entry.quantity, 0) : stock;
+
     const payload = (barcodeValue: string): AddProductFormData => ({
       productCode,
       name: formData.name,
       description: formData.description.trim(),
       size: formData.size.trim(),
+      sex: (formData.sex === 'female' || formData.sex === 'male') ? formData.sex : '',
+      sizeStocks,
       colour: formData.colour.trim(),
       barcode: barcodeValue,
       sellingPrice,
       cost: canViewCost ? cost : undefined,
       overheadCost: Number.isNaN(overheadCost) ? undefined : overheadCost,
       operatingCost: Number.isNaN(operatingCost) ? undefined : operatingCost,
-      stock,
+      stock: computedStock,
       categoryId: formData.category || undefined,
       isActive: formData.status !== 'inactive',
       taxable: formData.taxable,
@@ -262,8 +271,10 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
       }
     >
       <ProductForm
+        key={isOpen ? 'add-open' : 'add-closed'}
         control={control}
         errors={errors}
+        setValue={setValue}
         imagePreview={imagePreview}
         setImagePreview={setImagePreview}
         showTax
