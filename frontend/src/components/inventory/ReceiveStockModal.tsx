@@ -4,7 +4,7 @@ import { Modal } from '@/components/ui/Modal';
 import { IconSearch } from '@/components/ui/Icons';
 import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
 import { useProductsPaged, useProductStock, type Branch, type Product } from '@/lib/hooks';
-import { ReceiveStockFormData, RECEIVE_REASON_OPTIONS, StockReceiveReason } from './types';
+import { ReceiveStockFormData, RECEIVE_REASON_OPTIONS, StockReceiveReason, sexLabel, sizeLabel } from './types';
 
 interface ReceiveStockModalProps {
   isOpen: boolean;
@@ -59,12 +59,14 @@ export function ReceiveStockModal({ isOpen, onClose, branches, defaultBranchId, 
   const [listOpen, setListOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
   const [selected, setSelected] = useState<Product | null>(null);
+  /** Size being received for a sized product; '' until chosen / unsized. */
+  const [size, setSize] = useState('');
   /** Branch the selected product's `stock` figure was scoped to when picked. */
   const [selectedStockBranchId, setSelectedStockBranchId] = useState<string | null>(null);
   const [quantity, setQuantity] = useState('');
   const [reason, setReason] = useState<StockReceiveReason>('supplier_delivery');
   const [note, setNote] = useState('');
-  const [errors, setErrors] = useState<{ product?: string; branch?: string; quantity?: string }>({});
+  const [errors, setErrors] = useState<{ product?: string; branch?: string; quantity?: string; size?: string }>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -82,6 +84,7 @@ export function ReceiveStockModal({ isOpen, onClose, branches, defaultBranchId, 
     setHighlighted(0);
     setSelected(null);
     setSelectedStockBranchId(null);
+    setSize('');
     setQuantity('');
     setReason('supplier_delivery');
     setNote('');
@@ -141,12 +144,46 @@ export function ReceiveStockModal({ isOpen, onClose, branches, defaultBranchId, 
     return selectedStockBranchId === branchId ? selected.stock : undefined;
   }, [selected, branchId, stockBreakdown, selectedStockBranchId]);
 
+  // The dropdown query is scoped to the chosen branch, so its copy of the
+  // selected product carries that branch's per-size quantities even after
+  // the branch selector changes (the picked snapshot may predate it).
+  const freshSelected = selected
+    ? products.find((product) => product.id === selected.id) ?? selected
+    : null;
+  const sized = !!freshSelected?.sizeStocks?.length;
+  // Per-size figures are only trustworthy for the branch they were fetched
+  // for: while a branch change is still refetching, the list holds the old
+  // branch's numbers, so the size preview waits instead of guessing.
+  const sizeFiguresCurrent =
+    !!selected &&
+    (selectedStockBranchId === branchId ||
+      (!productsFetching && products.some((product) => product.id === selected.id)));
+  const sizeOptions = sized ? freshSelected?.sizeStocks ?? [] : [];
+  const currentSizeStock =
+    sized && size
+      ? (() => {
+          // Prefer the per-branch breakdown when it carries sizes; fall
+          // back to the branch-scoped product copy.
+          const level = stockBreakdown?.stockLevels.find((entry) => entry.branchId === branchId) as
+            | { sizeStocks?: { size: string; quantity: number }[] }
+            | undefined;
+          const fromBreakdown = level?.sizeStocks?.find((entry) => entry.size === size)?.quantity;
+          if (fromBreakdown !== undefined) return fromBreakdown;
+          if (!sizeFiguresCurrent) return undefined;
+          return sizeOptions.find((entry) => entry.size === size)?.quantity ?? 0;
+        })()
+      : undefined;
+
   const parsedQuantity = /^\d+$/.test(quantity.trim()) ? parseInt(quantity.trim(), 10) : NaN;
   const quantityValid = Number.isSafeInteger(parsedQuantity) && parsedQuantity > 0;
 
   const pickProduct = (product: Product) => {
     setSelected(product);
     setSelectedStockBranchId(branchId || null);
+    // A size is never carried over from a previous product or guessed:
+    // sized stock must be received into the size actually delivered.
+    setSize('');
+    setErrors((prev) => ({ ...prev, size: undefined }));
     setSearch(product.name);
     setDebouncedSearch(product.name);
     setListOpen(false);
@@ -163,6 +200,7 @@ export function ReceiveStockModal({ isOpen, onClose, branches, defaultBranchId, 
     if (selected && value !== selected.name) {
       setSelected(null);
       setSelectedStockBranchId(null);
+      setSize('');
     }
   };
 
@@ -196,6 +234,7 @@ export function ReceiveStockModal({ isOpen, onClose, branches, defaultBranchId, 
 
     const nextErrors: typeof errors = {};
     if (!selected) nextErrors.product = 'Select a product from the list';
+    if (sized && !size) nextErrors.size = 'Select which size is being received';
     if (!selectedBranch) nextErrors.branch = 'Select the store receiving this stock';
     if (!quantityValid) nextErrors.quantity = 'Quantity must be a positive whole number';
     setErrors(nextErrors);
@@ -210,6 +249,7 @@ export function ReceiveStockModal({ isOpen, onClose, branches, defaultBranchId, 
       await onReceive({
         productId: selected.id,
         branchId: selectedBranch.id,
+        size: sized ? size : '',
         quantity: parsedQuantity,
         reason,
         note: note.trim() || undefined,
@@ -375,10 +415,16 @@ export function ReceiveStockModal({ isOpen, onClose, branches, defaultBranchId, 
                         {[product.sku && `Code ${product.sku}`, product.barcode && `Barcode ${product.barcode}`]
                           .filter(Boolean)
                           .join(' · ') || 'No code/barcode'}
+                        {product.sizeStocks?.length
+                          ? ` · ${sexLabel(product.sex) ? `${sexLabel(product.sex)} ` : ''}sizes ${product.sizeStocks.map((entry) => entry.size).join(', ')}`
+                          : ''}
                       </span>
                     </span>
                     <span className="text-[11px] font-semibold text-muted whitespace-nowrap tabular-nums">
-                      {product.stock} at {selectedBranch ? selectedBranch.name : 'all stores'}
+                      {product.sizeStocks?.length
+                        ? product.sizeStocks.reduce((sum, entry) => sum + entry.quantity, 0)
+                        : product.stock}{' '}
+                      at {selectedBranch ? selectedBranch.name : 'all stores'}
                     </span>
                   </button>
                 ))}
@@ -400,12 +446,46 @@ export function ReceiveStockModal({ isOpen, onClose, branches, defaultBranchId, 
             {[selected.sku && `Code ${selected.sku}`, selected.barcode && `Barcode ${selected.barcode}`]
               .filter(Boolean)
               .join(' · ')}
+            {sized
+              ? ` — ${sexLabel(freshSelected?.sex) ? `${sexLabel(freshSelected?.sex)} ` : ''}sizes ${sizeOptions.map((entry) => entry.size).join(', ')}`
+              : ''}
             {currentStock !== undefined && selectedBranch
               ? ` — ${currentStock} currently at ${selectedBranch.name}`
               : ''}
           </span>
         )}
       </div>
+
+      {sized && selected && (
+        <div className="mb-4">
+          <label htmlFor="receive-stock-size" className={formLabelCls}>
+            Size *{sexLabel(freshSelected?.sex) ? ` (${sexLabel(freshSelected?.sex)})` : ''}
+          </label>
+          <select
+            id="receive-stock-size"
+            className={errors.size ? selectErrorCls : selectCls}
+            value={size}
+            onChange={(e) => {
+              setSize(e.target.value);
+              setErrors((prev) => ({ ...prev, size: undefined }));
+            }}
+          >
+            <option value="">Select size…</option>
+            {sizeOptions.map((entry) => (
+              <option key={entry.size} value={entry.size}>
+                Size {entry.size}
+                {sizeFiguresCurrent && selectedBranch
+                  ? ` — ${entry.quantity} currently at ${selectedBranch.name}`
+                  : ''}
+              </option>
+            ))}
+          </select>
+          {errors.size && <span className="text-[11px] text-[var(--danger)] mt-1 block">{errors.size}</span>}
+          <span className="text-[11px] text-subtle mt-1 block">
+            Stock is received into this size only; receive each delivered size separately.
+          </span>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-3 mb-4">
         <div>
@@ -460,7 +540,30 @@ export function ReceiveStockModal({ isOpen, onClose, branches, defaultBranchId, 
         </span>
       </div>
 
-      {selected && selectedBranch && currentStock !== undefined && (
+      {selected && selectedBranch && sized && size && currentSizeStock !== undefined && (
+        <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5 text-[13px] text-[var(--text)] tabular-nums">
+          {quantityValid ? (
+            <>
+              <span className="font-semibold">
+                {selected.name} ({sizeLabel(freshSelected?.sex, size)})
+              </span>{' '}
+              at {selectedBranch.name}: {currentSizeStock} + {parsedQuantity} ={' '}
+              <span className="font-extrabold">{currentSizeStock + parsedQuantity}</span> after
+              receiving
+            </>
+          ) : (
+            <>
+              <span className="font-semibold">
+                {selected.name} ({sizeLabel(freshSelected?.sex, size)})
+              </span>{' '}
+              at {selectedBranch.name}: {currentSizeStock} currently — enter a quantity to
+              preview the new level
+            </>
+          )}
+        </div>
+      )}
+
+      {selected && selectedBranch && !sized && currentStock !== undefined && (
         <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5 text-[13px] text-[var(--text)] tabular-nums">
           {quantityValid ? (
             <>

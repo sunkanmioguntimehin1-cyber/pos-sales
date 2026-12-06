@@ -6,6 +6,10 @@ export interface BarcodeLabelProduct {
   name: string;
   price: number;
   barcode: string;
+  /** Size this label is for, when printing a sized product's label. */
+  size?: string;
+  /** Size range the size belongs to; ''/absent when unsized. */
+  sex?: '' | 'female' | 'male';
 }
 
 const esc = (v: string) =>
@@ -57,6 +61,7 @@ export function printBarcodeLabel(product: BarcodeLabelProduct): boolean {
     h1{font-size:15px;margin:0 0 2px;word-break:break-word}.price{font-size:16px;font-weight:700;margin:0 0 4px}
     svg{max-width:100%;height:auto}</style></head>
     <body><h1>${esc(product.name || 'Product')}</h1>
+    ${product.size ? `<p class="price">${esc(`${product.sex ? `${product.sex[0].toUpperCase()}${product.sex.slice(1)} · ` : ''}Size ${product.size}`)}</p>` : ''}
     <p class="price">${esc(formatMoney(product.price))}</p>
     ${svgMarkup}
     </body></html>`);

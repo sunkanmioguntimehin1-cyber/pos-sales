@@ -1,11 +1,18 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { productsApi, Product, CreateProductData, Category, StockReceiveReason } from '@/lib/api';
+import { productsApi, Product, CreateProductData, StockReceiveReason } from '@/lib/api';
+import type { Category, CreateCategoryData, UpdateCategoryData } from '@/lib/api/products';
 import { snapshotLists, patchLists, restoreLists } from './optimistic';
 import { MOVEMENTS_KEY } from './useStockMovements';
 
-export type { Product, Category, CreateProductData, ProductStockLevel, StockReceiveReason } from '@/lib/api/products';
-export { getProductCategoryName, getProductCategoryId } from '@/lib/api/products';
+export type {
+  Product, Category, CreateProductData, ProductStockLevel, StockReceiveReason,
+  SizeProfile, CreateCategoryData, UpdateCategoryData, ProductSizeStock, ProductSex, EffectiveSizeRequirement,
+} from '@/lib/api/products';
+export {
+  getProductCategoryName, getProductCategoryId, categoryPathLabel, categoryTreeRows,
+  topLevelCategories, childCategories, sizeProfileLabel, isSizedProduct, effectiveSizeRequirement,
+} from '@/lib/api/products';
 
 const PRODUCTS = ['products'] as const;
 const CATEGORIES = ['categories'] as const;
@@ -58,10 +65,12 @@ export function useCreateProduct() {
         {
           ...newProduct,
           id: `temp-${Date.now()}`,
-          stock: newProduct.stock || 0,
+          // Sized products book opening qty per size into head office;
+          // `stock` is omitted for them, so total is the size sum.
+          stock: newProduct.stock ?? (newProduct.sizeStocks ?? []).reduce((sum, e) => sum + (e.quantity || 0), 0),
           // New stock is booked into the head office, so on day one the total
           // and the location figure are the same number.
-          totalStock: newProduct.stock || 0,
+          totalStock: newProduct.stock ?? (newProduct.sizeStocks ?? []).reduce((sum, e) => sum + (e.quantity || 0), 0),
           lowStockThreshold: newProduct.lowStockThreshold || 10,
           isActive: newProduct.isActive ?? true,
           createdAt: new Date().toISOString(),
@@ -92,9 +101,21 @@ export function useUpdateProduct() {
     onMutate: async ({ productId, data }) => {
       const previous = await snapshotLists<Product>(queryClient, PRODUCTS);
 
+      // Strip undefined (e.g. `stock` omitted for sized products) so the
+      // optimistic row keeps its real figures until the refetch lands.
+      const patch: Record<string, unknown> = Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined));
+      if (typeof data.categoryId === 'string') {
+        const cat = (queryClient.getQueryData<Category[]>(CATEGORIES) ?? []).find(c => c.id === data.categoryId);
+        if (cat) {
+          patch.categoryId = {
+            _id: cat.id, id: cat.id, name: cat.name, color: cat.color ?? '',
+            parentId: cat.parentId, requiresSize: cat.requiresSize, sizeProfile: cat.sizeProfile,
+          };
+        }
+      }
       patchLists<Product>(queryClient, PRODUCTS, (old) =>
         old.map((product) =>
-          product.id === productId ? { ...product, ...data } : product
+          product.id === productId ? { ...product, ...patch } : product
         )
       );
 
@@ -108,6 +129,10 @@ export function useUpdateProduct() {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: PRODUCTS });
+      // Head-office per-size quantities may have moved; the Edit form seeds
+      // from this breakdown, so it must not serve stale figures.
+      queryClient.invalidateQueries({ queryKey: ['product-stock'] });
+      queryClient.invalidateQueries({ queryKey: MOVEMENTS_KEY });
     },
   });
 }
@@ -204,7 +229,7 @@ export function useCreateCategory() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (data: { name: string; description?: string; color?: string }) =>
+    mutationFn: (data: CreateCategoryData) =>
       productsApi.createCategory(data),
     onSuccess: () => {
       toast.success('Category added successfully!');
@@ -219,13 +244,14 @@ export function useUpdateCategory() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ categoryId, data }: { categoryId: string; data: Partial<Category> }) =>
+    mutationFn: ({ categoryId, data }: { categoryId: string; data: UpdateCategoryData }) =>
       productsApi.updateCategory(categoryId, data),
     onSuccess: () => {
       toast.success('Category updated successfully!');
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['categories'] });
+      queryClient.invalidateQueries({ queryKey: CATEGORIES });
+      queryClient.invalidateQueries({ queryKey: PRODUCTS });
     },
   });
 }

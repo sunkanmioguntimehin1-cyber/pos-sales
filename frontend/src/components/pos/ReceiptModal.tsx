@@ -3,7 +3,7 @@ import { useState } from 'react';
 import toast from 'react-hot-toast';
 import { Modal } from '@/components/ui/Modal';
 import { IconMail, IconPrinter } from '@/components/ui/Icons';
-import { Customer, CartItem } from './types';
+import { Customer, CartItem, sizeLabel } from './types';
 import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
 import { formatMoney } from '@/lib/utils/currency';
 import { printReceipt } from '@/lib/utils/printReceipt';
@@ -16,7 +16,7 @@ interface ReceiptModalProps {
   customer: Customer | null;
   cart: CartItem[];
   /** Server order lines; preferred over the cart when present. */
-  lines?: { name: string; quantity: number; unitPrice: number; totalPrice: number }[];
+  lines?: { name: string; quantity: number; unitPrice: number; totalPrice: number; size?: string; sex?: CartItem['sex'] }[];
   /** Saved order id — required to email the receipt. */
   orderId?: string;
   total: number;
@@ -40,6 +40,7 @@ export function ReceiptModal({ isOpen, onClose, customer, cart, lines, orderId, 
 
   const displayLines = lines ?? cart.map((item) => ({
     name: item.name, quantity: item.qty, unitPrice: item.price, totalPrice: item.price * item.qty,
+    size: item.selectedSize, sex: item.sex,
   }));
   const emailLooksValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const canEmail = Boolean(orderId) && emailLooksValid && !emailReceipt.isPending;
@@ -103,9 +104,13 @@ export function ReceiptModal({ isOpen, onClose, customer, cart, lines, orderId, 
         <SectionBar title="Receipt preview" />
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-4">
           {displayLines.map((item, index) => (
-            <div key={`${item.name}-${index}`} className="mb-2 flex justify-between gap-3 text-[12px]">
+            <div key={`${item.name}-${item.size ?? ''}-${index}`} className="mb-2 flex justify-between gap-3 text-[12px]">
               <span className="min-w-0 truncate text-[var(--text)]">
-                {item.name} <span className="text-subtle">× {item.quantity}</span>
+                {item.name}
+                {sizeLabel(item.sex, item.size) && (
+                  <span className="text-subtle"> ({sizeLabel(item.sex, item.size)})</span>
+                )}{' '}
+                <span className="text-subtle">× {item.quantity}</span>
               </span>
               <span className="tabular-nums text-muted">{formatMoney(item.totalPrice)}</span>
             </div>

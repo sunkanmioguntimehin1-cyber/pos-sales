@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/Icons';
 import { formatMoney } from '@/lib/utils/currency';
 import { taxLabel } from '@/lib/utils/tax';
-import type { CartItem, Customer, Product } from './types';
+import { cartLineKey, sizeLabel, type CartItem, type Customer, type Product } from './types';
 
 const tierBadge: Record<string, string> = {
   platinum: 'bg-[var(--primary-soft)] text-[var(--primary)]',
@@ -32,8 +32,9 @@ interface CartPanelProps {
   selectedCustomer: Customer | null;
   onSelectCustomer: (customer: Customer | null) => void;
   onAddCustomer: () => void;
-  onUpdateQty: (id: string, delta: number) => void;
-  onRemove: (id: string) => void;
+  /** Keyed by cart line (product + size), not product alone. */
+  onUpdateQty: (lineKey: string, delta: number) => void;
+  onRemove: (lineKey: string) => void;
   onInfo: (product: Product) => void;
   onClear: () => void;
   onCheckout: () => void;
@@ -265,10 +266,13 @@ export function CartPanel({
         )}
 
         {cart.map((item) => {
-          const atStockLimit = item.qty >= item.stock;
+          const lineKey = cartLineKey(item.id, item.selectedSize);
+          const atStockLimit = item.qty >= item.sizeStock;
+          const lineSize = sizeLabel(item.sex, item.selectedSize);
+          const lineName = lineSize ? `${item.name} (${lineSize})` : item.name;
           return (
             <div
-              key={item.id}
+              key={lineKey}
               className="flex gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-2.5"
             >
               <div className="h-11 w-11 flex-shrink-0 overflow-hidden rounded-lg bg-[var(--input-bg)]">
@@ -288,16 +292,23 @@ export function CartPanel({
                     {formatMoney(item.price * item.qty)}
                   </div>
                 </div>
-                <div className="mt-0.5 truncate text-[10.5px] tabular-nums text-subtle">
-                  {formatMoney(item.price)} each{item.sku ? ` · ${item.sku}` : ''}
+                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] tabular-nums text-subtle">
+                  <span>
+                    {formatMoney(item.price)} each{item.sku ? ` · ${item.sku}` : ''}
+                  </span>
+                  {lineSize && (
+                    <span className="rounded-md bg-[var(--primary-soft)] px-1.5 py-px text-[9.5px] font-extrabold text-[var(--primary)]">
+                      {lineSize}
+                    </span>
+                  )}
                 </div>
 
                 <div className="mt-1.5 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => onUpdateQty(item.id, -1)}
-                      aria-label={`Decrease quantity of ${item.name}`}
+                      onClick={() => onUpdateQty(lineKey, -1)}
+                      aria-label={`Decrease quantity of ${lineName}`}
                       className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--card)] text-muted transition-all hover:border-[var(--primary)] hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] active:scale-95"
                     >
                       <IconMinus size={12} />
@@ -307,10 +318,10 @@ export function CartPanel({
                     </span>
                     <button
                       type="button"
-                      onClick={() => onUpdateQty(item.id, 1)}
+                      onClick={() => onUpdateQty(lineKey, 1)}
                       disabled={atStockLimit}
-                      title={atStockLimit ? `Only ${item.stock} in stock` : `Add another ${item.name}`}
-                      aria-label={`Increase quantity of ${item.name}`}
+                      title={atStockLimit ? `Only ${item.sizeStock} of ${lineName} in stock` : `Add another ${lineName}`}
+                      aria-label={`Increase quantity of ${lineName}`}
                       className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--card)] text-muted transition-all hover:border-[var(--primary)] hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-40 active:scale-95"
                     >
                       <IconPlus size={12} />
@@ -328,8 +339,8 @@ export function CartPanel({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onRemove(item.id)}
-                      aria-label={`Remove ${item.name} from sale`}
+                      onClick={() => onRemove(lineKey)}
+                      aria-label={`Remove ${lineName} from sale`}
                       className="flex h-8 w-8 items-center justify-center rounded-md text-subtle transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
                     >
                       <IconTrash size={13} />

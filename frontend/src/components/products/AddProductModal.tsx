@@ -3,9 +3,10 @@ import { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { Modal } from '@/components/ui/Modal';
 import toast from 'react-hot-toast';
-import { ProductForm, ProductFormData, emptyFormData } from './ProductForm';
+import { ProductForm, ProductFormData, emptyFormData, cleanSizeStocks, deriveSizeLabel, sizeSelectionError } from './ProductForm';
+import { useCategories } from '@/lib/hooks';
 import { generateUniqueBarcode, barcodeFormatError } from '@/lib/utils/barcode';
-import { productsApi } from '@/lib/api/products';
+import { productsApi, effectiveSizeRequirement } from '@/lib/api/products';
 
 interface AddProductFormData {
   name: string;
@@ -20,8 +21,9 @@ interface AddProductFormData {
   cost?: number;
   overheadCost?: number;
   operatingCost?: number;
-  stock: number;
-  categoryId?: string;
+  /** Omitted for sized products: opening qty is per size in sizeStocks. */
+  stock?: number;
+  categoryId?: string | null;
   isActive?: boolean;
   taxable: boolean;
   image?: string;
@@ -42,8 +44,8 @@ interface AddProductModalProps {
 
 /** Extracts HTTP status + server message from an axios-style error. */
 function apiError(error: unknown): { status?: number; message?: string } {
-  const err = error as { response?: { status?: number; data?: { error?: string } } };
-  return { status: err?.response?.status, message: err?.response?.data?.error };
+  const err = error as { response?: { status?: number; data?: { error?: string; message?: string } } };
+  return { status: err?.response?.status, message: err?.response?.data?.error || err?.response?.data?.message };
 }
 
 const generateProductCode = (): string => {
@@ -61,6 +63,8 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
   const [barcodeError, setBarcodeError] = useState<string | null>(null);
   const [barcodeNotice, setBarcodeNotice] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const { data: categories = [] } = useCategories();
   
   const {
     control,
@@ -69,6 +73,7 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
     watch,
     setValue,
     setError,
+    clearErrors,
     formState: { errors },
   } = useForm<ProductFormData>({
     defaultValues: emptyFormData,
@@ -123,7 +128,13 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
       setError('cost', { type: 'manual', message: 'Valid cost is required' });
       hasErrors = true;
     }
-    if (!data.stock || parseInt(data.stock) < 0) {
+    const category = categories.find(c => c.id === data.category);
+    const effective = effectiveSizeRequirement(categories, category);
+    const sizeError = sizeSelectionError(effective, data);
+    if (sizeError) {
+      setError('sizeStocks', { type: 'manual', message: sizeError });
+      hasErrors = true;
+    } else if (!effective.requiresSize && (!data.stock || parseInt(data.stock) < 0)) {
       setError('stock', { type: 'manual', message: 'Valid stock is required' });
       hasErrors = true;
     }
@@ -150,17 +161,20 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
     // Reuse the code shown in the form rather than generating a second one
     // (computed once so a barcode-clash retry keeps the same SKU).
     const productCode = formData.productCode.trim() || generateProductCode();
-    const sizeStocks = (formData.sex === 'female' || formData.sex === 'male')
-      ? (formData.sizeStocks || []).map((entry) => ({ size: String(entry.size), quantity: Math.max(0, Math.floor(Number(entry.quantity) || 0)) }))
-      : undefined;
-    const computedStock = sizeStocks ? sizeStocks.reduce((sum, entry) => sum + entry.quantity, 0) : stock;
+    const category = categories.find(c => c.id === formData.category);
+    const effective = effectiveSizeRequirement(categories, category);
+    const isSized = effective.requiresSize;
+    // Sized: per-size opening head-office quantities, no plain stock.
+    // Non-sized: explicitly no sizes, so the product saves as single units.
+    const sizeStocks = isSized ? cleanSizeStocks(formData.sizeStocks) : [];
+    const sex = isSized && effective.sizeProfile === 'ring' ? formData.sex : '';
 
     const payload = (barcodeValue: string): AddProductFormData => ({
       productCode,
       name: formData.name,
       description: formData.description.trim(),
-      size: formData.size.trim(),
-      sex: (formData.sex === 'female' || formData.sex === 'male') ? formData.sex : '',
+      size: isSized ? deriveSizeLabel(sex, sizeStocks) : '',
+      sex,
       sizeStocks,
       colour: formData.colour.trim(),
       barcode: barcodeValue,
@@ -168,13 +182,14 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
       cost: canViewCost ? cost : undefined,
       overheadCost: Number.isNaN(overheadCost) ? undefined : overheadCost,
       operatingCost: Number.isNaN(operatingCost) ? undefined : operatingCost,
-      stock: computedStock,
+      stock: isSized ? undefined : stock,
       categoryId: formData.category || undefined,
       isActive: formData.status !== 'inactive',
       taxable: formData.taxable,
       image: imagePreview || undefined,
     });
 
+    setSubmitError(null);
     setIsSubmitting(true);
     try {
       let barcodeValue = barcode.trim();
@@ -218,8 +233,8 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
           setBarcodeError(message ?? 'That barcode is already in use');
           return;
         } else {
-          // Other failures are already toasted by the API interceptor;
-          // keep the form open with the user's input intact.
+          // Keep the form open with the user's input and the server's reason.
+          setSubmitError(message ?? 'Could not add this product. Please try again.');
           return;
         }
       }
@@ -229,8 +244,9 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
       const { status, message } = apiError(error);
       if (status === 409 && /barcode/i.test(message ?? '')) {
         setBarcodeError(message ?? 'That barcode is already in use');
+      } else {
+        setSubmitError(message ?? 'Could not add this product. Please try again.');
       }
-      // Otherwise the interceptor has toasted the failure; stay open.
     } finally {
       setIsSubmitting(false);
     }
@@ -243,6 +259,7 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
     setBarcodeSource('auto');
     setBarcodeError(null);
     setBarcodeNotice(null);
+    setSubmitError(null);
     onClose();
   };
 
@@ -270,11 +287,17 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
         </>
       }
     >
+      {submitError && (
+        <div className="mb-4 rounded-lg border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[var(--danger-soft)] px-3 py-2.5 text-[12px] text-[var(--danger)]">
+          {submitError}
+        </div>
+      )}
       <ProductForm
         key={isOpen ? 'add-open' : 'add-closed'}
         control={control}
         errors={errors}
         setValue={setValue}
+        clearErrors={clearErrors}
         imagePreview={imagePreview}
         setImagePreview={setImagePreview}
         showTax

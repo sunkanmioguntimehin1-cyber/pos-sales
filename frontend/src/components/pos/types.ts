@@ -5,6 +5,55 @@ export type Customer = ApiCustomer;
 
 export interface CartItem extends Product {
   qty: number;
+  /**
+   * The size chosen for this line ('' for unsized products). Named
+   * `selectedSize` because `Product.size` is the legacy free-text size
+   * label. Cart lines are keyed by product + selectedSize, so the same
+   * product in two sizes is two lines.
+   */
+  selectedSize: string;
+  /**
+   * Branch stock available to this line when it was added: the chosen
+   * size's quantity for sized products, the product's branch stock
+   * otherwise. Quantity steppers never go past it.
+   */
+  sizeStock: number;
+}
+
+/** A sized product carries per-size stock; unsized ones have none. */
+export function isSizedProduct(product: Pick<Product, 'sizeStocks'>): boolean {
+  return Array.isArray(product.sizeStocks) && product.sizeStocks.length > 0;
+}
+
+/**
+ * Branch quantity of one size. Products fetched with `branchId` carry that
+ * branch's per-size quantities in `sizeStocks`, which is how the till
+ * always fetches them.
+ */
+export function sizeStockFor(product: Pick<Product, 'sizeStocks'>, size: string): number {
+  return product.sizeStocks?.find((entry) => entry.size === size)?.quantity ?? 0;
+}
+
+/** Total branch stock across every size of a sized product. */
+export function totalSizeStock(product: Pick<Product, 'sizeStocks'>): number {
+  return (product.sizeStocks ?? []).reduce((sum, entry) => sum + (entry.quantity || 0), 0);
+}
+
+/** "Female" / "Male" / '' for display next to a size. */
+export function sexLabel(sex: Product['sex']): string {
+  return sex ? `${sex[0].toUpperCase()}${sex.slice(1)}` : '';
+}
+
+/** "Female · Size 42" for a sized line, '' when unsized. */
+export function sizeLabel(sex: Product['sex'], size: string | undefined): string {
+  if (!size) return '';
+  const label = sexLabel(sex);
+  return label ? `${label} · Size ${size}` : `Size ${size}`;
+}
+
+/** Identity of a cart line: one product in one size. */
+export function cartLineKey(productId: string, size: string): string {
+  return `${productId}::${size}`;
 }
 
 /** Per-location stock for a product, as returned by the stock breakdown endpoint. */
@@ -34,7 +83,15 @@ export interface CompletedSale {
   discount: number;
   discountRate: number;
   total: number;
-  lines: { name: string; quantity: number; unitPrice: number; totalPrice: number }[];
+  lines: {
+    name: string;
+    quantity: number;
+    unitPrice: number;
+    totalPrice: number;
+    /** Chosen size for sized products; '' when unsized. */
+    size?: string;
+    sex?: Product['sex'];
+  }[];
 }
 
 /**

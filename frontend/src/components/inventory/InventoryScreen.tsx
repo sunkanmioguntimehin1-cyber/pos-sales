@@ -2,13 +2,14 @@
 import { useState, useMemo } from 'react';
 import { IconStore, IconAlertTriangle, IconDownload } from '@/components/ui/Icons';
 import api from '@/lib/api/axios';
-import { InventoryItem, ReceiveStockFormData, StockAdjustmentFormData, StockLog } from './types';
+import { InventoryItem, ReceiveStockFormData, StockAdjustmentFormData, StockLog, isSizedItem, sizeLabel } from './types';
 import { InventoryTable } from './InventoryTable';
 import { StockAdjustmentForm } from './StockAdjustmentForm';
 import { ReceiveStockModal } from './ReceiveStockModal';
 import { SidePanel } from '@/components/ui/SidePanel';
 import { StockHistoryPanel } from './StockHistoryPanel';
-import { useProductsPaged, useStockMovements, useAdjustStock, useSetStockTarget, useBranches, getProductCategoryName } from '@/lib/hooks';
+import { useProductsPaged, useStockMovements, useSetStockTarget, useBranches, getProductCategoryName } from '@/lib/hooks';
+import { useSizeAwareAdjustStock } from './useSizeAwareAdjustStock';
 import { SectionBar } from '@/components/shared/SectionBar';
 import { Pagination } from '@/components/shared/Pagination';
 import toast from 'react-hot-toast';
@@ -82,7 +83,7 @@ export function InventoryScreen() {
   const { data: paged, isLoading, isFetching } = useProductsPaged({ branchId, page, limit: 25 });
   const products = paged?.items ?? [];
   const pagination = paged?.pagination ?? { page, limit: 25, total: products.length, pages: 1 };
-  const adjustStock = useAdjustStock();
+  const adjustStock = useSizeAwareAdjustStock();
   const setStockTarget = useSetStockTarget();
 
   // The Movement Log scoped to the same location as the table: "All locations"
@@ -96,6 +97,8 @@ export function InventoryScreen() {
     time: new Date(m.createdAt).toLocaleString(),
     type: m.type,
     product: m.productName,
+    size: m.size ?? '',
+    sex: m.sex ?? '',
     qty: m.quantity,
     ref: m.ref ?? 'Movement',
     user: m.staffName ?? '—',
@@ -114,13 +117,30 @@ export function InventoryScreen() {
 
   const inventory: InventoryItem[] = useMemo(() => {
     return products.map(p => {
-      const onHand = p.stock || 0;
+      const sized = Array.isArray(p.sizeStocks) && p.sizeStocks.length > 0;
+      // Sized products: `sizeStocks` quantities are scoped the same way
+      // `stock` is (the selected branch, else company-wide), and the
+      // on-hand total is their sum.
+      const onHand = sized
+        ? (p.sizeStocks ?? []).reduce((sum, entry) => sum + (entry.quantity || 0), 0)
+        : p.stock || 0;
       // The reorder point is the selected location's per-branch target when a
       // location is chosen (the API scopes `minQuantity` along with `stock`),
       // and the company-wide default otherwise.
       const reorder = p.minQuantity ?? p.lowStockThreshold ?? 0;
       let status: InventoryItem['status'] = 'ok';
       if (onHand === 0) status = 'out';
+      else if (sized && reorder > 0) {
+        // Per-size low-stock flag: the reorder threshold is applied to
+        // each size, not just the total, because one size can sell out
+        // while the product total still looks healthy. Any size at or
+        // below the threshold flags the row low; any size at or below a
+        // quarter of it (including a sold-out size) flags it critical.
+        // A threshold of 0 means "never flag" and is honoured above.
+        const quantities = (p.sizeStocks ?? []).map((entry) => entry.quantity || 0);
+        if (quantities.some((qty) => qty <= reorder * 0.25)) status = 'critical';
+        else if (quantities.some((qty) => qty <= reorder)) status = 'low';
+      }
       else if (onHand <= reorder * 0.25) status = 'critical';
       else if (onHand <= reorder) status = 'low';
 
@@ -128,6 +148,8 @@ export function InventoryScreen() {
         id: p.id,
         productCode: p.sku || p.barcode || p.id,
         name: p.name,
+        sex: p.sex ?? '',
+        sizeStocks: p.sizeStocks ?? [],
         category: getProductCategoryName(p) ?? 'Uncategorized',
         onHand,
         totalStock: p.totalStock ?? p.stock ?? 0,
@@ -200,11 +222,17 @@ export function InventoryScreen() {
       });
     }
 
+    if (isSizedItem(target) && !data.size) {
+      toast.error('Choose which size to adjust');
+      throw new Error('Adjustment size missing');
+    }
+
     await adjustStock.mutateAsync({
       productId: target.id,
       adjustment,
       type,
       branchId: selectedBranch?.id,
+      size: isSizedItem(target) ? data.size : '',
       // The form's Reason/Note used to be collected and dropped; it now
       // lands on the Movement Log entry.
       note: data.note?.trim() || undefined,
@@ -229,6 +257,7 @@ export function InventoryScreen() {
       branchId: data.branchId,
       reason: data.reason,
       note: data.note,
+      size: data.size ?? '',
     });
   };
 
@@ -251,6 +280,7 @@ export function InventoryScreen() {
       <div class="row"><span>Code</span><span>${esc(item.productCode)}</span></div>
       <div class="row"><span>Category</span><span>${esc(item.category)}</span></div>
       <div class="row"><span>${esc(onHandLabel)}</span><span>${item.onHand}</span></div>
+      ${isSizedItem(item) ? (item.sizeStocks ?? []).map((entry) => `<div class="row"><span>${esc(sizeLabel(item.sex, entry.size))}</span><span>${entry.quantity}</span></div>`).join('') : ''}
       <div class="row"><span>Reorder at</span><span>${item.reorder}</span></div>
       </body></html>`);
     win.document.close();
@@ -260,7 +290,7 @@ export function InventoryScreen() {
 
   /**
    * Downloads the selected store's inventory list (.xlsx: Product Name,
-   * Product Code, Qty). Every outcome is visible: a loading state on the
+   * Product Code, Size, Qty — sized products get one row per size). Every outcome is visible: a loading state on the
    * button, a success toast + inline confirmation naming the file, and
    * an inline error carrying the server's reason. Failures used to go
    * to console.error only, so a failed export looked like a dead button
@@ -371,7 +401,7 @@ export function InventoryScreen() {
         <div className="flex-1 min-w-[220px]">
           <div className="text-[13px] font-bold text-[var(--text)]">Export inventory list (Excel)</div>
           <p className="text-[12px] text-subtle mt-0.5">
-            Download an .xlsx file for one store with Product Name, Product Code and Qty columns.
+            Download an .xlsx file for one store with Product Name, Product Code, Size and Qty columns (sized products get one row per size).
           </p>
         </div>
         <div className="flex flex-col gap-1">

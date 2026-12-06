@@ -8,7 +8,7 @@ import {
 } from '@/components/ui/Icons';
 import { formatMoney } from '@/lib/utils/currency';
 import { taxLabel } from '@/lib/utils/tax';
-import type { CompletedSale, Customer } from './types';
+import { sizeLabel, type CompletedSale, type Customer } from './types';
 
 interface SaleSuccessProps {
   sale: CompletedSale;
@@ -78,6 +78,30 @@ export function SaleSuccess({
             <span className="truncate text-[var(--text)]">{customer?.name ?? 'Walk-in customer'}</span>
           </div>
         </div>
+
+        {sale.lines.length > 0 && (
+          <div className="scroll-area max-h-40 overflow-y-auto border-t border-[var(--border)] px-5 py-3">
+            {sale.lines.map((line, index) => (
+              <div
+                key={`${line.name}-${line.size ?? ''}-${index}`}
+                className="flex items-start justify-between gap-3 py-1 text-[12px]"
+              >
+                <span className="min-w-0 truncate text-[var(--text)]">
+                  {line.name}
+                  {sizeLabel(line.sex, line.size) && (
+                    <span className="ml-1.5 rounded-md bg-[var(--primary-soft)] px-1.5 py-px text-[9.5px] font-extrabold text-[var(--primary)]">
+                      {sizeLabel(line.sex, line.size)}
+                    </span>
+                  )}
+                  <span className="text-subtle"> × {line.quantity}</span>
+                </span>
+                <span className="flex-shrink-0 font-semibold tabular-nums text-[var(--text)]">
+                  {formatMoney(line.totalPrice)}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="flex flex-col gap-2 border-t border-[var(--border)] bg-[var(--surface-2)] p-4">
           <button

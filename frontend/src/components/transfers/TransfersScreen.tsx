@@ -29,6 +29,12 @@ const fmtDate = (iso: string) => {
   });
 };
 
+/** "Female · Size 42" for a sized transfer item, '' when unsized. */
+const itemSizeLabel = (item: { size?: string; sex?: string }): string =>
+  item.size
+    ? `${item.sex ? `${item.sex[0].toUpperCase()}${item.sex.slice(1)} · ` : ''}Size ${item.size}`
+    : '';
+
 const STATUS_HINTS: Record<TransferStatus, string> = {
   completed: 'Stock moved and logged at both locations',
   pending: 'Recorded but not confirmed complete — stock may already have moved; check both locations',
@@ -70,6 +76,7 @@ export function TransfersScreen() {
       t.items.some(
         (item) =>
           item.productName.toLowerCase().includes(term) ||
+          itemSizeLabel(item).toLowerCase().includes(term) ||
           (typeof item.productId === 'object' && item.productId?.sku
             ? item.productId.sku.toLowerCase().includes(term)
             : false)
@@ -225,6 +232,11 @@ export function TransfersScreen() {
                             style={{ backgroundColor: 'var(--input-bg)' }}
                           >
                             {item.productName}
+                            {itemSizeLabel(item) && (
+                              <span className="font-semibold" style={{ color: 'var(--primary)' }}>
+                                {' '}· {itemSizeLabel(item)}
+                              </span>
+                            )}
                             <span className="text-subtle"> ×{item.quantity}</span>
                           </span>
                         ))}

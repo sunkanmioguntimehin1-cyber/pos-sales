@@ -102,7 +102,13 @@ export function OrdersScreen() {
 
   const filtered = orders.filter(o =>
     (statusF === ALL_STATUSES || o.status === statusF) &&
-    (o.orderNumber.toLowerCase().includes(search.toLowerCase()) || (getOrderCustomerName(o) || 'Walk-in').toLowerCase().includes(search.toLowerCase()))
+    (o.orderNumber.toLowerCase().includes(search.toLowerCase()) ||
+      (getOrderCustomerName(o) || 'Walk-in').toLowerCase().includes(search.toLowerCase()) ||
+      o.items.some((item) =>
+        `${item.productName} ${item.sex ?? ''} ${item.size ? `size ${item.size}` : ''}`
+          .toLowerCase()
+          .includes(search.toLowerCase()),
+      ))
   );
 
   const handleExportCsv = () => {
@@ -326,8 +332,15 @@ export function OrdersScreen() {
             </p>
             <ul className="w-full flex flex-col gap-1 text-left">
               {pendingAction.order.items.map((item, i) => (
-                <li key={`${item.productId}-${i}`} className="flex items-center justify-between text-[12px] px-3 py-1.5 rounded-lg" style={{ backgroundColor: 'var(--input-bg)' }}>
-                  <span className="text-[var(--text)] font-medium">{item.productName}</span>
+                <li key={`${item.productId}-${item.size ?? ''}-${i}`} className="flex items-center justify-between text-[12px] px-3 py-1.5 rounded-lg" style={{ backgroundColor: 'var(--input-bg)' }}>
+                  <span className="text-[var(--text)] font-medium">
+                    {item.productName}
+                    {item.size && (
+                      <span className="ml-1.5 rounded-md bg-[var(--primary-soft)] px-1.5 py-px text-[9.5px] font-extrabold text-[var(--primary)]">
+                        {item.sex ? `${item.sex[0].toUpperCase()}${item.sex.slice(1)} · ` : ''}Size {item.size}
+                      </span>
+                    )}
+                  </span>
                   <span className="text-subtle tabular-nums">×{item.quantity}</span>
                 </li>
               ))}

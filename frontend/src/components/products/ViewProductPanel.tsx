@@ -1,10 +1,12 @@
 'use client';
+import { useState } from 'react';
 import { SidePanel } from '@/components/ui/SidePanel';
 import { SectionBar } from '@/components/shared/SectionBar';
 import toast from 'react-hot-toast';
 import { Barcode } from '@/components/ui/Barcode';
 import { printBarcodeLabel } from '@/lib/utils/barcodeLabel';
-import { Product, getProductCategoryName } from '@/lib/api/products';
+import { Product, getProductCategoryName, getProductCategoryId, categoryPathLabel } from '@/lib/api/products';
+import { useCategories } from '@/lib/hooks';
 
 interface ViewProductPanelProps {
   isOpen: boolean;
@@ -17,6 +19,15 @@ interface ViewProductPanelProps {
 }
 
 export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true, onEdit, onDelete }: ViewProductPanelProps) {
+  const { data: categories = [] } = useCategories();
+  const totalStock = product ? (product.totalStock ?? product.stock ?? 0) : 0;
+  const isSized = Array.isArray(product?.sizeStocks) && product.sizeStocks.length > 0;
+  const [labelPick, setLabelPick] = useState<{ productId: string; size: string } | null>(null);
+  const labelSizes = product?.sizeStocks ?? [];
+  const labelSize = (labelPick && labelPick.productId === product?.id &&
+    labelSizes.some(e => e.size === labelPick.size))
+    ? labelPick.size
+    : ((labelSizes.find(e => e.quantity > 0) ?? labelSizes[0])?.size ?? '');
   const margin = (p: Product) => {
     const finalPrice = p.price;
     const cost = p.costPrice || 0;
@@ -26,8 +37,9 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
 
   const getStatus = (p: Product): string => {
     if (!p.isActive) return 'inactive';
-    if (p.stock === 0) return 'out';
-    if (p.stock < (p.lowStockThreshold || 10)) return 'low';
+    const total = p.totalStock ?? p.stock ?? 0;
+    if (total === 0) return 'out';
+    if (total < (p.lowStockThreshold || 10)) return 'low';
     return 'active';
   };
 
@@ -44,7 +56,13 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
 
   const handlePrintLabel = () => {
     if (!product?.barcode) return;
-    const printed = printBarcodeLabel({ name: product.name, price: product.price, barcode: product.barcode });
+    const printed = printBarcodeLabel({
+      name: product.name,
+      price: product.price,
+      barcode: product.barcode,
+      size: isSized ? (labelSize || undefined) : (product.size || undefined),
+      sex: product.sex || '',
+    });
     if (!printed) {
       toast.error('Pop-up blocked — allow pop-ups to print the barcode label');
     }
@@ -100,6 +118,20 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
                     <Barcode value={product.barcode} height={34} width={1.5} displayValue />
                   </span>
                   <span className="text-[11px] text-muted font-mono">{product.barcode}</span>
+                  {isSized && (
+                    <select
+                      value={labelSize}
+                      onChange={e => product && setLabelPick({ productId: product.id, size: e.target.value })}
+                      aria-label="Size for printed label"
+                      className="h-8 px-2 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted rounded-lg text-[12px] font-semibold outline-none cursor-pointer"
+                    >
+                      {(product.sizeStocks ?? []).map(entry => (
+                        <option key={entry.size} value={entry.size}>
+                          {product.sex ? `${product.sex === 'female' ? 'Female' : 'Male'} ` : ''}Size {entry.size}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <button
                     type="button"
                     onClick={handlePrintLabel}
@@ -121,7 +153,7 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
                 <div className="text-[13px] text-[var(--text)] font-medium capitalize">{product.sex}</div>
               </div>
             ) : null}
-            {product.size ? (
+            {product.size && !isSized ? (
               <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-lg p-3">
                 <div className="form-label">Size</div>
                 <div className="text-[13px] text-[var(--text)] font-medium">{product.size}</div>
@@ -137,7 +169,7 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
 
           {Array.isArray(product.sizeStocks) && product.sizeStocks.length > 0 && (
             <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-lg p-3">
-              <div className="form-label">Size Quantities</div>
+              <div className="form-label">Size Quantities (all locations)</div>
               <div className="flex flex-wrap gap-2 mt-2">
                 {product.sizeStocks.map((entry) => (
                   <span key={entry.size} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--surface)] border border-[var(--border-strong)] text-[12px] text-[var(--text)]">
@@ -148,14 +180,15 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
                 ))}
               </div>
               <div className="mt-2 text-[11px] text-subtle">
-                Total: {product.sizeStocks.reduce((sum, entry) => sum + (Number(entry.quantity) || 0), 0)}
+                {product.sex ? `${product.sex === 'female' ? 'Female' : 'Male'} sizes · ` : ''}
+                Total stock across all locations: {totalStock}
               </div>
             </div>
           )}
 
           <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-lg p-3">
             <div className="form-label">Category</div>
-            <div className="text-[13px] text-[var(--text)] font-medium">{getProductCategoryName(product) || '-'}</div>
+            <div className="text-[13px] text-[var(--text)] font-medium">{categoryPathLabel(categories, getProductCategoryId(product)) || getProductCategoryName(product) || '-'}</div>
           </div>
 
           {product.description ? (
@@ -194,15 +227,15 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
           <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-lg p-4">
             <div className="flex items-center justify-between">
               <div>
-                <div className="form-label">Stock</div>
-                <div className={`text-[24px] font-extrabold tabular-nums ${product.stock === 0 ? 'text-[var(--danger)]' : product.stock < (product.lowStockThreshold || 10) ? 'text-[var(--warning)]' : 'text-[var(--text)]'}`}>
-                  {product.stock}
+                <div className="form-label">Total Stock (all locations)</div>
+                <div className={`text-[24px] font-extrabold tabular-nums ${totalStock === 0 ? 'text-[var(--danger)]' : totalStock < (product.lowStockThreshold || 10) ? 'text-[var(--warning)]' : 'text-[var(--text)]'}`}>
+                  {totalStock}
                 </div>
               </div>
               <div className="text-right">
                 <div className="form-label">Status</div>
-                <div className={`text-[14px] font-semibold ${product.stock === 0 ? 'text-[var(--danger)]' : product.stock < (product.lowStockThreshold || 10) ? 'text-[var(--warning)]' : 'text-[var(--success)]'}`}>
-                  {product.stock === 0 ? 'Out of Stock' : product.stock < (product.lowStockThreshold || 10) ? 'Low Stock' : 'In Stock'}
+                <div className={`text-[14px] font-semibold ${totalStock === 0 ? 'text-[var(--danger)]' : totalStock < (product.lowStockThreshold || 10) ? 'text-[var(--warning)]' : 'text-[var(--success)]'}`}>
+                  {totalStock === 0 ? 'Out of Stock' : totalStock < (product.lowStockThreshold || 10) ? 'Low Stock' : 'In Stock'}
                 </div>
               </div>
             </div>

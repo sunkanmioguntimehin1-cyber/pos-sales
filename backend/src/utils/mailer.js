@@ -117,8 +117,10 @@ export async function sendReceiptEmail({ to, storeName, order, taxRate, taxInclu
   const date = order.createdAt ? new Date(order.createdAt) : new Date();
   const dateText = date.toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
 
+  const itemLabel = (item) =>
+    item.size ? `${item.productName} (Size ${item.size})` : item.productName;
   const itemLines = (order.items || []).map(
-    (item) => `${item.productName} × ${item.quantity} — ${formatNaira(item.totalPrice)}`
+    (item) => `${itemLabel(item)} × ${item.quantity} — ${formatNaira(item.totalPrice)}`
   );
   const paymentLines = Array.isArray(order.payments) && order.payments.length > 0
     ? order.payments.map((p) => {
@@ -167,7 +169,7 @@ export async function sendReceiptEmail({ to, storeName, order, taxRate, taxInclu
         ${staffName ? `<br>Served by: ${escapeHtml(staffName)}` : ''}
       </p>
       <table style="width:100%;border-collapse:collapse;font-size:14px;">
-        ${(order.items || []).map((item) => row(`${item.productName} × ${item.quantity}`, formatNaira(item.totalPrice))).join('')}
+        ${(order.items || []).map((item) => row(`${itemLabel(item)} × ${item.quantity}`, formatNaira(item.totalPrice))).join('')}
       </table>
       <hr style="border:none;border-top:1px solid #e5e7eb;margin:12px 0;">
       <table style="width:100%;border-collapse:collapse;font-size:14px;">

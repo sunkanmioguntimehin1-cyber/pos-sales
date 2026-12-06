@@ -1,11 +1,16 @@
 import api from './axios';
 import { appendPagination, toPagedResult, type PaginationMeta, type PaginationParams, type PagedResult } from './pagination';
 
+export type SizeProfile = 'none' | 'ring' | 'custom';
+
 export interface PopulatedCategory {
   _id: string;
   id: string;
   name: string;
   color: string;
+  parentId?: string | null;
+  requiresSize?: boolean;
+  sizeProfile?: SizeProfile;
 }
 
 export interface ProductSizeStock {
@@ -24,7 +29,11 @@ export interface Product {
   description?: string;
   size?: string;
   sex?: ProductSex;
-  /** Per-size quantity breakdown. When present, total stock is the sum. */
+  /**
+   * Per-size quantities. Unscoped: company-wide sum per size (cache).
+   * With `?branchId=`: that location's quantity per size. Edit forms seed
+   * head-office targets from the stock breakdown, not from this cache.
+   */
   sizeStocks?: ProductSizeStock[];
   colour?: string;
   price: number;
@@ -68,6 +77,8 @@ export interface ProductStockLevel {
   branchId: string;
   branchName: string;
   branchType: 'head_office' | 'branch';
+  /** Size label for sized products; ''/absent for unsized stock rows. */
+  size?: string;
   quantity: number;
   /** That location's reorder target; `lowStockThreshold` when never set. */
   minQuantity?: number;
@@ -86,13 +97,18 @@ export interface CreateProductData {
   description?: string;
   size?: string;
   sex?: ProductSex;
+  /**
+   * Per-size quantities. On create: opening head-office qty per size.
+   * On update: head-office target qty per size (server logs the delta).
+   * Send [] + sex '' for a product in a category that does not use sizes.
+   */
   sizeStocks?: ProductSizeStock[];
   colour?: string;
   price: number;
   costPrice?: number;
   overheadCost?: number;
   operatingCost?: number;
-  categoryId?: string;
+  categoryId?: string | null;
   image?: string;
   stock?: number;
   lowStockThreshold?: number;
@@ -112,6 +128,105 @@ export interface Category {
   name: string;
   description?: string;
   color?: string;
+  /** Null = top-level category. Two levels max: a child's parent is top-level. */
+  parentId: string | null;
+  /** Products in this category must carry per-size stock (sizeStocks). */
+  requiresSize: boolean;
+  /** 'ring' = female 5-10 / male 7-15; 'custom' = free-form size labels. */
+  sizeProfile: SizeProfile;
+}
+
+export interface CreateCategoryData {
+  name: string;
+  description?: string;
+  color?: string;
+  parentId?: string | null;
+  requiresSize?: boolean;
+  sizeProfile?: SizeProfile;
+}
+
+export type UpdateCategoryData = Partial<CreateCategoryData>;
+
+/** Defensive normalisation: older/flat categories arrive as top-level, no sizes. */
+function normalizeCategory(raw: Partial<Category> & { id: string; name: string; parentId?: unknown }): Category {
+  const parent = raw.parentId as string | { id?: string; _id?: string } | null | undefined;
+  const parentId = !parent ? null : typeof parent === 'object' ? (parent.id ?? parent._id ?? null) : parent;
+  const requiresSize = raw.requiresSize === true;
+  const sizeProfile: SizeProfile = !requiresSize
+    ? 'none'
+    : raw.sizeProfile === 'ring' || raw.sizeProfile === 'custom' ? raw.sizeProfile : 'custom';
+  return { ...raw, parentId, requiresSize, sizeProfile } as Category;
+}
+
+/** Top-level categories (incl. orphans whose parent is missing), name-sorted. */
+export function topLevelCategories(categories: Category[]): Category[] {
+  const ids = new Set(categories.map(c => c.id));
+  return categories
+    .filter(c => !c.parentId || !ids.has(c.parentId))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function childCategories(categories: Category[], parentId: string): Category[] {
+  return categories
+    .filter(c => c.parentId === parentId)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Flattened tree rows: each parent followed by its children (depth 1). */
+export function categoryTreeRows(categories: Category[]): { category: Category; depth: 0 | 1 }[] {
+  const rows: { category: Category; depth: 0 | 1 }[] = [];
+  for (const parent of topLevelCategories(categories)) {
+    rows.push({ category: parent, depth: 0 });
+    for (const child of childCategories(categories, parent.id)) {
+      rows.push({ category: child, depth: 1 });
+    }
+  }
+  return rows;
+}
+
+/** "Jewellery › Rings" for a child, plain name for a parent, undefined if unknown. */
+export function categoryPathLabel(categories: Category[], categoryId: string | null | undefined): string | undefined {
+  if (!categoryId) return undefined;
+  const category = categories.find(c => c.id === categoryId);
+  if (!category) return undefined;
+  const parent = category.parentId ? categories.find(c => c.id === category.parentId) : undefined;
+  return parent ? `${parent.name} › ${category.name}` : category.name;
+}
+
+export interface EffectiveSizeRequirement {
+  requiresSize: boolean;
+  sizeProfile: SizeProfile;
+  /** True when the requirement comes from the parent category. */
+  inherited: boolean;
+}
+
+/**
+ * A subcategory inherits its parent's size requirement when it does not
+ * declare its own (mirrors the backend); its own declaration wins.
+ */
+export function effectiveSizeRequirement(
+  categories: Category[],
+  category: Category | undefined,
+): EffectiveSizeRequirement {
+  if (!category) return { requiresSize: false, sizeProfile: 'none', inherited: false };
+  if (category.requiresSize) {
+    return { requiresSize: true, sizeProfile: category.sizeProfile === 'ring' ? 'ring' : 'custom', inherited: false };
+  }
+  const parent = category.parentId ? categories.find(c => c.id === category.parentId) : undefined;
+  if (parent?.requiresSize) {
+    return { requiresSize: true, sizeProfile: parent.sizeProfile === 'ring' ? 'ring' : 'custom', inherited: true };
+  }
+  return { requiresSize: false, sizeProfile: 'none', inherited: false };
+}
+
+export function sizeProfileLabel(category: Pick<Category, 'requiresSize' | 'sizeProfile'>): string | null {
+  if (!category.requiresSize) return null;
+  return category.sizeProfile === 'ring' ? 'Ring sizes' : 'Custom sizes';
+}
+
+/** A product is sized when it carries per-size stock rows. */
+export function isSizedProduct(product: Pick<Product, 'sizeStocks'>): boolean {
+  return Array.isArray(product.sizeStocks) && product.sizeStocks.length > 0;
 }
 
 /** Reads the category name off a product regardless of whether it is populated. */
@@ -214,14 +329,17 @@ export const productsApi = {
   getStock: (productId: string) =>
     api.get<ProductStockBreakdown>(`/api/products/${productId}/stock`).then(res => res.data),
   
-  getCategories: () => 
-    api.get<{ categories: Category[] }>('/api/products/categories').then(res => res.data.categories),
-  
-  createCategory: (data: { name: string; description?: string; color?: string }) => 
-    api.post<{ category: Category }>('/api/products/categories', data).then(res => res.data.category),
-  
-  updateCategory: (categoryId: string, data: Partial<Category>) => 
-    api.put<{ category: Category }>(`/api/products/categories/${categoryId}`, data).then(res => res.data.category),
+  getCategories: () =>
+    api.get<{ categories: Category[] }>('/api/products/categories')
+      .then(res => (res.data.categories ?? []).map(normalizeCategory)),
+
+  createCategory: (data: CreateCategoryData) =>
+    api.post<{ category: Category }>('/api/products/categories', data)
+      .then(res => normalizeCategory(res.data.category)),
+
+  updateCategory: (categoryId: string, data: UpdateCategoryData) =>
+    api.put<{ category: Category }>(`/api/products/categories/${categoryId}`, data)
+      .then(res => normalizeCategory(res.data.category)),
   
   deleteCategory: (categoryId: string) => 
     api.delete<{ message: string }>(`/api/products/categories/${categoryId}`).then(res => res.data),

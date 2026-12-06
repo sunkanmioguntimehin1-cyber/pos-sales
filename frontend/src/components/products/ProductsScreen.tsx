@@ -8,8 +8,9 @@ import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { SkeletonTable } from '@/components/ui/Skeleton';
 import {
   useProductsPaged, useCategories, useCreateProduct, useUpdateProduct, useDeleteProduct, Product,
-  getProductCategoryName,
+  getProductCategoryName, getProductCategoryId,
 } from '@/lib/hooks';
+import { topLevelCategories, childCategories, categoryPathLabel } from '@/lib/api/products';
 import { SectionBar } from '@/components/shared/SectionBar';
 import { Pagination } from '@/components/shared/Pagination';
 import { downloadCsv, datedCsvName } from '@/lib/utils/csv';
@@ -25,11 +26,34 @@ const ALL = 'All';
  * Module scope on purpose: these were declared below the `filteredProducts`
  * filter that calls them, which threw a TDZ ReferenceError at render time.
  */
+function totalStockOf(p: Product): number {
+  return p.totalStock ?? p.stock ?? 0;
+}
+
 function getProductStatus(p: Product): string {
   if (!p.isActive) return 'inactive';
-  if (p.stock === 0) return 'out';
-  if (p.stock < (p.lowStockThreshold || 10)) return 'low';
+  if (totalStockOf(p) === 0) return 'out';
+  if (totalStockOf(p) < (p.lowStockThreshold || 10)) return 'low';
   return 'active';
+}
+
+/** "Female · Size 7 ×3" chips for a sized product; null when not sized. */
+function sizeChips(p: Product) {
+  if (!Array.isArray(p.sizeStocks) || p.sizeStocks.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-1 mt-1">
+      {p.sex && (
+        <span className="inline-flex items-center px-1.5 py-px rounded text-[10px] font-bold bg-[var(--primary)]/10 text-[var(--primary)] capitalize">
+          {p.sex}
+        </span>
+      )}
+      {p.sizeStocks.map(entry => (
+        <span key={entry.size} className="inline-flex items-center px-1.5 py-px rounded text-[10px] font-semibold bg-[var(--surface-2)] border border-[var(--border)] text-muted tabular-nums">
+          Size {entry.size} ×{entry.quantity}
+        </span>
+      ))}
+    </div>
+  );
 }
 
 function statusBadge(s: string, stock?: number) {
@@ -52,8 +76,8 @@ interface AddProductFormData {
   cost?: number;
   overheadCost?: number;
   operatingCost?: number;
-  stock: number;
-  categoryId?: string;
+  stock?: number;
+  categoryId?: string | null;
   isActive?: boolean;
   taxable: boolean;
   image?: string;
@@ -72,8 +96,8 @@ interface UpdateProductFormData {
   cost?: number;
   overheadCost?: number;
   operatingCost?: number;
-  stock: number;
-  categoryId?: string;
+  stock?: number;
+  categoryId?: string | null;
   isActive?: boolean;
   image?: string;
 }
@@ -203,15 +227,16 @@ export function ProductsScreen() {
   const handleExportCsv = () => {
     downloadCsv(
       datedCsvName('products'),
-      ['Name', 'SKU', 'Barcode', 'Category', 'Price (NGN)', ...(canViewCost ? ['Cost (NGN)'] : []), 'Stock', 'Status', 'Taxable'],
+      ['Name', 'SKU', 'Barcode', 'Category', 'Sizes', 'Price (NGN)', ...(canViewCost ? ['Cost (NGN)'] : []), 'Total Stock', 'Status', 'Taxable'],
       filteredProducts.map(p => [
         p.name,
         p.sku ?? '',
         p.barcode ?? '',
-        getProductCategoryName(p) ?? '',
+        categoryPathLabel(categories, getProductCategoryId(p)) ?? getProductCategoryName(p) ?? '',
+        (p.sizeStocks ?? []).map(e => `${p.sex ? `${p.sex} ` : ''}${e.size} x${e.quantity}`).join('; '),
         p.price.toFixed(2),
         ...(canViewCost ? [(p.costPrice ?? 0).toFixed(2)] : []),
-        p.stock,
+        totalStockOf(p),
         getProductStatus(p),
         p.taxable !== false ? 'yes' : 'no',
       ]),
@@ -257,9 +282,30 @@ export function ProductsScreen() {
               onChange={e => { setSearch(e.target.value); setPage(1); }} 
             />
           </div>
-          <select className={selectCls} value={catFilter} onChange={e => { setCatFilter(e.target.value); setPage(1); }}>
+          <select
+            className={selectCls}
+            value={catFilter}
+            onChange={e => { setCatFilter(e.target.value); setPage(1); }}
+            aria-label="Filter by category (a top-level category includes its subcategories)"
+          >
             <option value={ALL}>All Categories</option>
-            {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            {topLevelCategories(categories).map(parent => {
+              const children = childCategories(categories, parent.id);
+              const parentOption = (
+                <option key={parent.id} value={parent.id}>
+                  {parent.name}{children.length > 0 ? ' (incl. subcategories)' : ''}
+                </option>
+              );
+              if (children.length === 0) return parentOption;
+              return (
+                <optgroup key={parent.id} label={parent.name}>
+                  {parentOption}
+                  {children.map(child => (
+                    <option key={child.id} value={child.id}>{parent.name} › {child.name}</option>
+                  ))}
+                </optgroup>
+              );
+            })}
           </select>
           <select className={selectCls} value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setPage(1); }}>
             <option value="All">All Status</option>
@@ -313,15 +359,16 @@ export function ProductsScreen() {
                         <div>
                           <div className="font-semibold text-[var(--text)] text-[13px]">{p.name}</div>
                           <div className="text-[10px] text-subtle mt-px">{p.sku || 'No SKU'}</div>
+                          {sizeChips(p)}
                         </div>
                       </div>
                     </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
-                      <span className="text-xs text-muted">{getProductCategoryName(p) || '-'}</span>
+                      <span className="text-xs text-muted">{categoryPathLabel(categories, getProductCategoryId(p)) || getProductCategoryName(p) || '-'}</span>
                     </td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)] font-bold tabular-nums text-[var(--text)]">{formatMoney(p.price)}</td>
-                    <td className={`px-3.5 py-3 border-b border-[var(--border)] font-bold tabular-nums ${p.stock === 0 ? 'text-[var(--danger)]' : p.stock < (p.lowStockThreshold || 10) ? 'text-[var(--warning)]' : 'text-[var(--text)]'}`}>{p.stock}</td>
-                    <td className="px-3.5 py-3 border-b border-[var(--border)]">{statusBadge(getProductStatus(p), p.stock)}</td>
+                    <td className={`px-3.5 py-3 border-b border-[var(--border)] font-bold tabular-nums ${totalStockOf(p) === 0 ? 'text-[var(--danger)]' : totalStockOf(p) < (p.lowStockThreshold || 10) ? 'text-[var(--warning)]' : 'text-[var(--text)]'}`}>{totalStockOf(p)}</td>
+                    <td className="px-3.5 py-3 border-b border-[var(--border)]">{statusBadge(getProductStatus(p), totalStockOf(p))}</td>
                     <td className="px-3.5 py-3 border-b border-[var(--border)]" onClick={e => e.stopPropagation()}>
                       {canManage && (
                         <div className="flex gap-1">

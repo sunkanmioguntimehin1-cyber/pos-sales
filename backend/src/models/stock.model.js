@@ -13,6 +13,11 @@ const stockSchema = new Schema(
   {
     productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
     branchId: { type: Schema.Types.ObjectId, ref: 'Branch', required: true },
+    // '' = unsized stock. A sized product has one row per size it is
+    // stocked in at this branch (size '7', 'M', ...); an unsized product
+    // has exactly the '' row. Rows are the source of truth for quantity —
+    // Product.stock / Product.sizeStocks are reconciled caches of them.
+    size: { type: String, trim: true, default: '' },
     quantity: { type: Number, default: 0, min: 0 },
     /**
      * This location's minimum/target stock level for the product — the level
@@ -28,11 +33,31 @@ const stockSchema = new Schema(
   { timestamps: true }
 );
 
-// One row per product per location, enforced by the database rather than by
-// convention: every read in stock.service.js assumes findOne() is unambiguous.
-stockSchema.index({ productId: 1, branchId: 1 }, { unique: true });
+// One row per product per location per size, enforced by the database
+// rather than by convention: every read in stock.service.js assumes
+// findOne() is unambiguous. (The pre-size unique index on
+// { productId, branchId } is dropped by the boot backfill in
+// stock.service.js — Mongoose never drops indexes it no longer declares,
+// and the old one would forbid a second size row at a branch.)
+stockSchema.index({ productId: 1, branchId: 1, size: 1 }, { unique: true });
 stockSchema.index({ branchId: 1 });
 
 applyIdVirtual(stockSchema);
 
 export const Stock = mongoose.model('Stock', stockSchema);
+
+// Same boot-safety as Product: if pre-existing duplicate rows block the
+// unique index, log loudly and keep serving rather than crashing; the
+// service's atomic conditional writes still guard quantities.
+Stock.on('index', (error) => {
+  if (error) {
+    console.error(
+      `❌ Stock index creation failed — duplicate product/branch/size rows probably ` +
+      `already exist. The server keeps running, but one-row-per-size is NOT ` +
+      `enforced by the database until duplicates are removed and the server restarted. (${error.message})`
+    );
+  }
+});
+Stock.init().catch((error) => {
+  console.error(`❌ Stock indexes not ready: ${error.message}`);
+});

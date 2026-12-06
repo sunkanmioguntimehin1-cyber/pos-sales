@@ -3,7 +3,7 @@ import toast from 'react-hot-toast';
 import { ordersApi, Order, CreateOrderData } from '@/lib/api';
 import { toBranchQueryId } from '@/lib/utils/branchQuery';
 
-export type { Order, CreateOrderData } from '@/lib/api/orders';
+export type { Order, OrderItem, CreateOrderData } from '@/lib/api/orders';
 export { getOrderCustomerName, getOrderStaffName, getOrderBranchName } from '@/lib/api/orders';
 
 export function useOrders(filters?: { status?: string; branchId?: string; customerId?: string; startDate?: string; endDate?: string; page?: number; limit?: number; enabled?: boolean }) {

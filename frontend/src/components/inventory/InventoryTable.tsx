@@ -1,7 +1,7 @@
 'use client';
 import { useMemo, useState } from 'react';
 import { IconSearch, IconPlus, IconEdit, IconHistory, IconPrinter, IconSliders, IconDownload } from '@/components/ui/Icons';
-import { InventoryItem, StockLog } from './types';
+import { InventoryItem, StockLog, isSizedItem, sexLabel, sizeLabel, worstSize } from './types';
 import { useCan } from '@/lib/auth/can';
 import { SectionBar } from '@/components/shared/SectionBar';
 
@@ -34,17 +34,66 @@ const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--bo
 const logIcon = (t: string) => t === 'sale' ? '🛍️' : t === 'receive' ? '📦' : t === 'damage' ? '⚠️' : t === 'transfer' ? '↔️' : '🔧';
 const logColorCls = (t: string) => t === 'sale' ? 'text-[var(--danger)] bg-[var(--danger-soft)]' : t === 'receive' ? 'text-[var(--success)] bg-[var(--success-soft)]' : t === 'damage' ? 'text-[var(--danger)] bg-[var(--danger-soft)]' : t === 'transfer' ? 'text-[var(--primary)] bg-[var(--primary-soft)]' : 'text-[var(--warning)] bg-[var(--warning-soft)]';
 const stockColorCls = (s: string) => s === 'ok' ? 'text-[var(--text)]' : s === 'low' ? 'text-[var(--warning)]' : 'text-[var(--danger)]';
-const stockBadge = (s: string, onHand?: number) => {
-  if (s === 'ok')       return <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--success-soft)] text-[var(--success)]">In stock{typeof onHand === 'number' ? ` — ${onHand} left` : ''}</span>;
-  if (s === 'low')      return <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--warning-soft)] text-[var(--warning)]">Low — {onHand ?? 0} left</span>;
-  if (s === 'critical') return <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--danger-soft)] text-[var(--danger)]">Critical — {onHand ?? 0} left</span>;
+const stockBadge = (item: InventoryItem) => {
+  const s = item.status;
+  const onHand = item.onHand;
+  // Sized rows flag per size (see InventoryScreen), so the badge names
+  // the size that triggered it instead of a healthy-looking total.
+  const worst = isSizedItem(item) ? worstSize(item) : undefined;
+  const sizedDetail = worst ? `size ${worst.size}: ${worst.quantity} left` : null;
+  if (s === 'ok')       return <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--success-soft)] text-[var(--success)]">In stock — {onHand} left</span>;
+  if (s === 'low')      return <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--warning-soft)] text-[var(--warning)]">Low — {sizedDetail ?? `${onHand} left`}</span>;
+  if (s === 'critical') return <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--danger-soft)] text-[var(--danger)]">Critical — {sizedDetail ?? `${onHand} left`}</span>;
   return <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--danger-soft)] text-[var(--danger)]">Out of stock</span>;
 };
+
+/** Per-size quantity chips, shaded against the reorder threshold. */
+function SizeChips({ item }: { item: InventoryItem }) {
+  if (!isSizedItem(item)) return null;
+  return (
+    <div className="mt-1.5 flex max-w-[340px] flex-wrap items-center gap-1">
+      {sexLabel(item.sex) && (
+        <span className="text-[10px] font-bold uppercase tracking-wide text-subtle">
+          {sexLabel(item.sex)}
+        </span>
+      )}
+      {(item.sizeStocks ?? []).map((entry) => {
+        const cls =
+          entry.quantity <= 0
+            ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+            : item.reorder > 0 && entry.quantity <= item.reorder * 0.25
+              ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+              : item.reorder > 0 && entry.quantity <= item.reorder
+                ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
+                : 'bg-[var(--input-bg)] text-muted';
+        return (
+          <span
+            key={entry.size}
+            title={`${sizeLabel(item.sex, entry.size)}: ${entry.quantity} on hand`}
+            className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${cls}`}
+          >
+            {entry.size}
+            <span className="font-extrabold">{entry.quantity}</span>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
 
 export function InventoryTable({ inventory, logs, onReceiveStock, onAdjustStock, onViewHistory, onPrint, onExport, onHandLabel = 'On Hand', adjustDisabledReason, showTotal = true }: InventoryTableProps) {
   const [tab, setTab] = useState<'stock' | 'logs'>('stock');
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('All');
+  // Movement-log size filter ('all' = every entry, sized and unsized).
+  const [logSizeFilter, setLogSizeFilter] = useState('all');
+  const logSizes = useMemo(
+    () =>
+      Array.from(new Set(logs.map((log) => log.size).filter((size): size is string => !!size))).sort(
+        (a, b) => a.localeCompare(b, undefined, { numeric: true }),
+      ),
+    [logs],
+  );
   const { has } = useCan();
   // Adjusting and receiving stock are the same responsibility (and the same
   // backend permission); creating products is not done from Inventory.
@@ -59,16 +108,19 @@ export function InventoryTable({ inventory, logs, onReceiveStock, onAdjustStock,
   );
 
   const filteredLogs = logs.filter(log =>
-    !search ||
-    log.product.toLowerCase().includes(search.toLowerCase()) ||
-    log.ref.toLowerCase().includes(search.toLowerCase()) ||
-    log.user.toLowerCase().includes(search.toLowerCase())
+    (logSizeFilter === 'all' || log.size === logSizeFilter) &&
+    (!search ||
+      log.product.toLowerCase().includes(search.toLowerCase()) ||
+      log.ref.toLowerCase().includes(search.toLowerCase()) ||
+      log.user.toLowerCase().includes(search.toLowerCase()) ||
+      (log.size ? `size ${log.size}`.includes(search.toLowerCase()) : false))
   );
 
   const filtered = inventory.filter(item =>
     (catFilter === 'All' || item.category === catFilter) &&
     (item.name.toLowerCase().includes(search.toLowerCase()) ||
-     item.productCode.toLowerCase().includes(search.toLowerCase()))
+     item.productCode.toLowerCase().includes(search.toLowerCase()) ||
+     (item.sex ? item.sex.includes(search.toLowerCase()) : false))
   );
 
   return (
@@ -105,6 +157,17 @@ export function InventoryTable({ inventory, logs, onReceiveStock, onAdjustStock,
             {categories.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
         )}
+        {tab === 'logs' && logSizes.length > 0 && (
+          <select
+            className={selectCls}
+            value={logSizeFilter}
+            onChange={e => setLogSizeFilter(e.target.value)}
+            aria-label="Filter movement log by size"
+          >
+            <option value="all">All sizes</option>
+            {logSizes.map(size => <option key={size} value={size}>Size {size}</option>)}
+          </select>
+        )}
         <div className="flex-1" />
         {tab === 'stock' && (
           <>
@@ -121,6 +184,7 @@ export function InventoryTable({ inventory, logs, onReceiveStock, onAdjustStock,
             {onExport && (
               <button
                 onClick={onExport}
+                title="Excel list with Product Name, Product Code, Size and Qty columns"
                 className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-lg text-[13px] font-semibold transition-all"
               >
                 <IconDownload size={12} /> Export XLS
@@ -197,7 +261,10 @@ function StockTable({ items, onViewHistory, onPrint, onHandLabel, showTotal }: {
               key={item.id} 
               className={`hover:bg-[var(--input-bg)] transition-colors ${(item.status === 'critical' || item.status === 'out') ? 'bg-[color-mix(in_srgb,var(--danger)_4%,transparent)]' : ''}`}
             >
-              <td className="px-3.5 py-3 border-b border-[var(--border)] font-semibold text-[var(--text)] text-[13px]">{item.name}</td>
+              <td className="px-3.5 py-3 border-b border-[var(--border)] font-semibold text-[var(--text)] text-[13px]">
+                {item.name}
+                <SizeChips item={item} />
+              </td>
               <td className="px-3.5 py-3 border-b border-[var(--border)]">
                 <span className="font-mono text-[11px] text-subtle">{item.productCode}</span>
               </td>
@@ -208,7 +275,7 @@ function StockTable({ items, onViewHistory, onPrint, onHandLabel, showTotal }: {
               <td className="px-3.5 py-3 border-b border-[var(--border)] text-subtle tabular-nums text-xs">{item.reserved}</td>
               <td className={`px-3.5 py-3 border-b border-[var(--border)] font-extrabold tabular-nums ${stockColorCls(item.status)}`}>{item.available}</td>
               <td className="px-3.5 py-3 border-b border-[var(--border)] text-subtle tabular-nums text-xs">{item.reorder}</td>
-              <td className="px-3.5 py-3 border-b border-[var(--border)]">{stockBadge(item.status, item.onHand)}</td>
+              <td className="px-3.5 py-3 border-b border-[var(--border)]">{stockBadge(item)}</td>
               <td className="px-3.5 py-3 border-b border-[var(--border)]">
                 <div className="flex items-center gap-1">
                   <button
@@ -252,7 +319,14 @@ function LogsTable({ logs }: { logs: StockLog[] }) {
             {logIcon(log.type)}
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-[13px] font-semibold text-[var(--text)]">{log.product}</div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-semibold text-[var(--text)]">
+              {log.product}
+              {log.size && (
+                <span className="rounded-md bg-[var(--primary-soft)] px-1.5 py-px text-[9.5px] font-extrabold text-[var(--primary)]">
+                  {sizeLabel(log.sex, log.size)}
+                </span>
+              )}
+            </div>
             <div className="text-[11px] text-subtle mt-px">
               {log.fromBranch && log.toBranch ? `${log.fromBranch} → ${log.toBranch} · ` : ''}{log.ref} · {log.user}
             </div>

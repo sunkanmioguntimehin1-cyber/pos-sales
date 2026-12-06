@@ -7,9 +7,20 @@ import { respondWithError } from '../utils/respondWithError.js';
 import { generateBarcode, isEan13 } from '../utils/barcode.js';
 import { parsePagination, paginationMeta } from '../utils/pagination.js';
 import { parseInteger, parseNonNegativeInteger } from '../utils/quantity.js';
+import {
+  getHeadOfficeId, getProductStockLevels, setLocationStock, adjustLocationStock,
+  getLocationStock, InsufficientStockError, reconcileProductStock, reconcileProductTotals,
+  normalizeStockSize, productIsSized,
+} from '../services/stock.service.js';
+import { recordMovements, getMovements as getStockMovements } from '../services/stockLog.service.js';
 
 /** Cost fields are visible/editable only with `products:cost`. */
 const COST_FIELDS = ['costPrice', 'overheadCost', 'operatingCost'];
+
+/** Category fields the product payloads carry so clients can render size UI. */
+const CATEGORY_POPULATE = 'name color parentId requiresSize sizeProfile';
+
+const OBJECT_ID_RE = /^[a-fA-F0-9]{24}$/;
 
 /**
  * Normalises a supplied SKU/barcode: trims, and treats blank as absent.
@@ -87,7 +98,11 @@ function duplicateCodeMessage(error) {
   return `A product with ${field}${value ? ` "${value}"` : ''} already exists`;
 }
 
-const SEX_SIZES = {
+/**
+ * Ring sizes, mirroring the product form's constants exactly (integers
+ * only — the form offers no half sizes, so the API accepts none either).
+ */
+const RING_SIZES = {
   female: ['5', '6', '7', '8', '9', '10'],
   male: ['7', '8', '9', '10', '11', '12', '13', '14', '15'],
 };
@@ -99,49 +114,154 @@ function normalizeSex(value) {
   return null;
 }
 
-function normalizeSizeStocks(sex, sizeStocks) {
-  if (sizeStocks === undefined) return { provided: false, value: undefined, total: undefined };
+/**
+ * Validates a sizeStocks payload against a size profile.
+ *  - ring: sex female|male required, sizes integers in that sex's range
+ *    (canonicalised, so "07" is size "7");
+ *  - custom: any non-empty labels (S/M/L, "UK 9", ...), sex must be ''.
+ * Returns { value, total, sex } or { error }. An empty array is a valid
+ * shape here; callers decide whether at least one size is required.
+ */
+function normalizeSizeStocks({ profile, sex, sizeStocks }) {
   if (!Array.isArray(sizeStocks)) {
     return { error: 'sizeStocks must be an array' };
   }
 
   const normalizedSex = normalizeSex(sex);
-  if (!normalizedSex) {
-    return { error: 'Select Male or Female before setting per-size quantities' };
+  if (normalizedSex === null) {
+    return { error: 'Sex must be female or male' };
   }
 
-  const allowed = new Set(SEX_SIZES[normalizedSex]);
+  if (profile === 'ring') {
+    if (!normalizedSex) {
+      return { error: 'Select Female or Male for ring sizes' };
+    }
+  } else if (normalizedSex) {
+    return { error: 'Sex only applies to ring-size products' };
+  }
+
+  const allowed = profile === 'ring' ? new Set(RING_SIZES[normalizedSex]) : null;
   const seen = new Set();
   const cleaned = [];
 
   for (const entry of sizeStocks) {
-    const size = String(entry?.size ?? '').trim();
+    let size = String(entry?.size ?? '').trim();
     const quantity = parseNonNegativeInteger(entry?.quantity);
     if (!size) return { error: 'Each size entry must include a size' };
-    if (!allowed.has(size)) {
-      return { error: `Size "${size}" is not valid for ${normalizedSex} products` };
+    if (size.length > 32) return { error: `Size "${size}" is too long (32 characters max)` };
+    if (allowed) {
+      // Canonical integer form: "7.0" and "07" are size 7, "7.5" is not
+      // a size this shop stocks.
+      if (!/^\d+$/.test(size) || !allowed.has(String(Number(size)))) {
+        return {
+          error: `Size "${size}" is not valid for ${normalizedSex} ring products ` +
+            `(allowed: ${RING_SIZES[normalizedSex].join(', ')})`,
+        };
+      }
+      size = String(Number(size));
     }
     if (quantity === null) {
       return { error: `Quantity for size ${size} must be a non-negative integer` };
     }
-    if (seen.has(size)) return { error: `Duplicate size entry: ${size}` };
-    seen.add(size);
+    const dedupeKey = size.toLowerCase();
+    if (seen.has(dedupeKey)) return { error: `Duplicate size entry: ${size}` };
+    seen.add(dedupeKey);
     cleaned.push({ size, quantity });
   }
 
-  cleaned.sort((a, b) => Number(a.size) - Number(b.size));
+  if (profile === 'ring') {
+    cleaned.sort((a, b) => Number(a.size) - Number(b.size));
+  }
   const total = cleaned.reduce((sum, entry) => sum + entry.quantity, 0);
-  return { provided: true, value: cleaned, total, sex: normalizedSex };
+  return { value: cleaned, total, sex: profile === 'ring' ? normalizedSex : '' };
 }
 
+/** Legacy display label kept in Product.size for lists/receipts. */
 function formatSizeLabel(sex, sizeStocks, fallbackSize) {
-  const normalizedSex = normalizeSex(sex);
-  if (normalizedSex && Array.isArray(sizeStocks) && sizeStocks.length > 0) {
-    const label = normalizedSex === 'female' ? 'Female' : 'Male';
+  if (Array.isArray(sizeStocks) && sizeStocks.length > 0) {
     const sizes = sizeStocks.map((entry) => String(entry.size).trim()).filter(Boolean);
-    return sizes.length > 0 ? `${label} ${sizes.join(', ')}` : '';
+    if (sizes.length === 0) return '';
+    const normalizedSex = normalizeSex(sex);
+    if (normalizedSex) {
+      return `${normalizedSex === 'female' ? 'Female' : 'Male'} ${sizes.join(', ')}`;
+    }
+    return sizes.join(', ');
   }
   return typeof fallbackSize === 'string' ? fallbackSize.trim() : (fallbackSize ?? '');
+}
+
+/**
+ * A category's effective size requirement. A subcategory inherits its
+ * parent's requirement when it does not declare its own, so "Rings
+ * (requires ring sizes) → Wedding bands" sizes its products without
+ * repeating the setting on every child. A child declaring its own
+ * requirement wins over the parent's.
+ */
+function effectiveSizeProfile(category, parentCategory) {
+  if (category?.requiresSize) {
+    return {
+      requiresSize: true,
+      sizeProfile: category.sizeProfile === 'ring' ? 'ring' : 'custom',
+    };
+  }
+  if (parentCategory?.requiresSize) {
+    return {
+      requiresSize: true,
+      sizeProfile: parentCategory.sizeProfile === 'ring' ? 'ring' : 'custom',
+    };
+  }
+  return { requiresSize: false, sizeProfile: 'none' };
+}
+
+/**
+ * Loads a category (and its parent) for product validation.
+ * Returns { category, parent, effective } or { error } (400-worthy:
+ * the id came from the request body, so a missing category is a bad
+ * request, not a missing resource).
+ */
+async function loadCategoryForProduct(categoryId) {
+  if (!OBJECT_ID_RE.test(String(categoryId))) {
+    return { error: 'Invalid categoryId' };
+  }
+  const category = await Category.findById(categoryId).lean();
+  if (!category) return { error: 'Selected category does not exist' };
+  const parent = category.parentId
+    ? await Category.findById(category.parentId).lean()
+    : null;
+  return { category, parent, effective: effectiveSizeProfile(category, parent) };
+}
+
+/** Sizes this product is known in: cache order first, then stray rows. */
+function knownSizes(product, stockRows = []) {
+  const sizes = [];
+  for (const entry of product?.sizeStocks || []) {
+    const size = normalizeStockSize(entry?.size);
+    if (size && !sizes.includes(size)) sizes.push(size);
+  }
+  for (const row of stockRows) {
+    const size = normalizeStockSize(row?.size);
+    if (size && !sizes.includes(size)) sizes.push(size);
+  }
+  return sizes;
+}
+
+/**
+ * Validates a size supplied to a stock endpoint (adjust/receive/target):
+ * required and known for sized products, rejected for unsized ones.
+ * Returns an error string or null.
+ */
+async function sizeEndpointError(product, size) {
+  if (!productIsSized(product)) {
+    return size
+      ? `Size "${size}" was supplied but this product is not stocked per size`
+      : null;
+  }
+  if (!size) return 'Size is required — this product is stocked per size';
+  const rows = await Stock.find({ productId: product._id }).select('size').lean();
+  const known = knownSizes(product, rows);
+  return known.includes(size)
+    ? null
+    : `Size "${size}" is not a size of this product (known sizes: ${known.join(', ')})`;
 }
 
 function canSeeCost(req) {
@@ -156,15 +276,50 @@ function canSeeCost(req) {
  */
 function presentProduct(product, req) {
   const presented = product.toObject();
+  presented.sizeStocks = presented.sizeStocks || [];
+  presented.sex = presented.sex || '';
   if (!canSeeCost(req)) {
     for (const field of COST_FIELDS) delete presented[field];
   }
   return presented;
 }
-import {
-  getHeadOfficeId, getProductStockLevels, setLocationStock, adjustLocationStock, getLocationStock, InsufficientStockError, reconcileProductStock,
-} from '../services/stock.service.js';
-import { recordMovements, getMovements as getStockMovements } from '../services/stockLog.service.js';
+
+/**
+ * Re-scopes product documents to one branch for the response (never
+ * saved): `stock` becomes the branch total, `sizeStocks` the branch's
+ * per-size quantities (every known size present, 0 where the branch
+ * holds none), `totalStock` stays the company-wide total, and
+ * `minQuantity` the branch shelf target.
+ */
+async function applyBranchScope(products, branchId) {
+  const rows = await Stock.find({
+    productId: { $in: products.map((product) => product._id) },
+    branchId,
+  }).select('productId size quantity minQuantity').lean();
+
+  const rowsByProduct = new Map();
+  for (const row of rows) {
+    const key = String(row.productId);
+    if (!rowsByProduct.has(key)) rowsByProduct.set(key, []);
+    rowsByProduct.get(key).push(row);
+  }
+
+  for (const product of products) {
+    const productRows = rowsByProduct.get(String(product._id)) || [];
+    product.$locals.totalStock = product.stock;
+    product.stock = productRows.reduce((sum, row) => sum + (row.quantity || 0), 0);
+    const target = productRows.reduce((sum, row) => sum + (row.minQuantity || 0), 0);
+    product.$locals.minQuantity = target > 0 ? target : (product.lowStockThreshold ?? 0);
+
+    const sizes = knownSizes(product, productRows);
+    product.sizeStocks = sizes.map((size) => ({
+      size,
+      quantity: productRows
+        .filter((row) => normalizeStockSize(row.size) === size)
+        .reduce((sum, row) => sum + (row.quantity || 0), 0),
+    }));
+  }
+}
 
 export async function getProducts(req, res) {
   try {
@@ -179,7 +334,14 @@ export async function getProducts(req, res) {
     const filter = {};
 
     if (category && category !== 'all') {
-      filter.categoryId = category;
+      if (!OBJECT_ID_RE.test(String(category))) {
+        res.status(400).json({ error: 'Invalid category' });
+        return;
+      }
+      // Filtering by a parent category includes its subcategories'
+      // products — that is what picking the parent in a picker means.
+      const children = await Category.find({ parentId: category }).select('_id').lean();
+      filter.categoryId = { $in: [category, ...children.map((child) => child._id)] };
     }
 
     if (isActive !== undefined) {
@@ -203,40 +365,33 @@ export async function getProducts(req, res) {
     const [products, total] = await Promise.all([
       Product.find(filter)
         .select(exclusions.join(' '))
-        .populate('categoryId', 'name color')
+        .populate('categoryId', CATEGORY_POPULATE)
         .sort({ name: 1 })
         .skip(pagination.skip)
         .limit(pagination.limit),
       Product.countDocuments(filter),
     ]);
 
-    // `?branchId=` re-scopes the returned `stock` to that location without
-    // touching the stored total, so the POS can show what is sellable at the
-    // selected till rather than the business-wide figure. It also swaps in the
-    // location's minimum target, so the Inventory screen's Low/Critical flags
-    // compare against that shelf's own level rather than the product default.
+    for (const product of products) {
+      product.sizeStocks = product.sizeStocks || [];
+      product.sex = product.sex || '';
+    }
+
+    // `?branchId=` re-scopes the returned stock/sizeStocks to that
+    // location without touching the stored company-wide figures, so the
+    // POS can show what is sellable at the selected till. Without it,
+    // sizeStocks is the company-wide per-size cache.
     if (branchId) {
+      if (!OBJECT_ID_RE.test(String(branchId))) {
+        res.status(400).json({ error: 'Invalid branchId' });
+        return;
+      }
       const branch = await Branch.findById(branchId).select('name type').lean();
       if (!branch) {
         res.status(404).json({ error: 'Branch not found' });
         return;
       }
-
-      const rows = await Stock.find({
-        productId: { $in: products.map((product) => product._id) },
-        branchId: branch._id,
-      }).select('productId quantity minQuantity').lean();
-
-      const byProduct = new Map(rows.map((row) => [String(row.productId), row]));
-      for (const product of products) {
-        // Assigning to the document only affects the response — nothing here
-        // is saved, so the denormalised total stays intact. `totalStock` is
-        // carried alongside so the UI can show "3 here / 40 company-wide", and
-        // `minQuantity` is the location's shelf target for the same request.
-        product.$locals.totalStock = product.stock;
-        product.stock = byProduct.get(String(product._id))?.quantity ?? 0;
-        product.$locals.minQuantity = byProduct.get(String(product._id))?.minQuantity ?? product.lowStockThreshold ?? 0;
-      }
+      await applyBranchScope(products, branch._id);
     }
 
     res.json({ products, pagination: paginationMeta(pagination, total) });
@@ -248,12 +403,29 @@ export async function getProducts(req, res) {
 export async function getProduct(req, res) {
   try {
     const { productId } = req.params;
+    const { branchId } = req.query;
 
-    const product = await Product.findById(productId).populate('categoryId', 'name color');
+    const product = await Product.findById(productId).populate('categoryId', CATEGORY_POPULATE);
 
     if (!product) {
       res.status(404).json({ error: 'Product not found' });
       return;
+    }
+
+    product.sizeStocks = product.sizeStocks || [];
+    product.sex = product.sex || '';
+
+    if (branchId) {
+      if (!OBJECT_ID_RE.test(String(branchId))) {
+        res.status(400).json({ error: 'Invalid branchId' });
+        return;
+      }
+      const branch = await Branch.findById(branchId).select('name type').lean();
+      if (!branch) {
+        res.status(404).json({ error: 'Branch not found' });
+        return;
+      }
+      await applyBranchScope([product], branch._id);
     }
 
     // Detail keeps the image; cost fields still need `products:cost`, or
@@ -280,28 +452,80 @@ export async function createProduct(req, res) {
       return;
     }
 
-    const normalizedSex = normalizeSex(sex);
-    if (normalizedSex === null) {
-      res.status(400).json({ error: 'Sex must be female or male' });
-      return;
+    // Category decides whether this product is stocked per size. No
+    // category (or a non-size category) means unsized: per-size data is
+    // rejected rather than silently stored where no screen can sell it.
+    const hasCategory = categoryId !== undefined && categoryId !== null && categoryId !== '';
+    let effective = { requiresSize: false, sizeProfile: 'none' };
+    if (hasCategory) {
+      const loaded = await loadCategoryForProduct(categoryId);
+      if (loaded.error) {
+        res.status(400).json({ error: loaded.error });
+        return;
+      }
+      effective = loaded.effective;
     }
 
-    const normalizedSizeStocks = normalizeSizeStocks(normalizedSex, sizeStocks);
-    if (normalizedSizeStocks.error) {
-      res.status(400).json({ error: normalizedSizeStocks.error });
-      return;
+    let sized = null; // { value, total, sex } when stocked per size
+    if (effective.requiresSize) {
+      if (sizeStocks === undefined) {
+        res.status(400).json({
+          error: 'This category requires sizes — provide sizeStocks with at least one size',
+        });
+        return;
+      }
+      const normalized = normalizeSizeStocks({
+        profile: effective.sizeProfile, sex, sizeStocks,
+      });
+      if (normalized.error) {
+        res.status(400).json({ error: normalized.error });
+        return;
+      }
+      if (normalized.value.length === 0) {
+        res.status(400).json({
+          error: 'This category requires sizes — provide at least one size in sizeStocks',
+        });
+        return;
+      }
+      sized = normalized;
+    } else {
+      if (Array.isArray(sizeStocks) && sizeStocks.length > 0) {
+        res.status(400).json({
+          error: 'This category does not require sizes — sizeStocks must be empty. ' +
+            'Choose a size category to stock this product per size.',
+        });
+        return;
+      }
+      if (sizeStocks !== undefined && !Array.isArray(sizeStocks)) {
+        res.status(400).json({ error: 'sizeStocks must be an array' });
+        return;
+      }
+      const normalizedSex = normalizeSex(sex);
+      if (normalizedSex === null) {
+        res.status(400).json({ error: 'Sex must be female or male' });
+        return;
+      }
+      if (normalizedSex) {
+        res.status(400).json({
+          error: 'Sex only applies to ring-size products — choose a ring category or clear it',
+        });
+        return;
+      }
     }
 
-    const rawStock = normalizedSizeStocks.provided ? normalizedSizeStocks.total : stock;
+    // Opening stock: for a sized product, sizeStocks quantities are the
+    // opening head-office quantity per size (the stock field is derived);
+    // for an unsized product, the stock field is the HQ opening quantity.
+    const rawStock = sized ? sized.total : stock;
     const openingStock = rawStock === undefined ? 0 : parseNonNegativeInteger(rawStock);
     if (openingStock === null) {
       res.status(400).json({ error: 'Stock must be a non-negative integer' });
       return;
     }
-    if (
-      lowStockThreshold !== undefined &&
-      parseNonNegativeInteger(lowStockThreshold) === null
-    ) {
+    const threshold = lowStockThreshold === undefined
+      ? 10
+      : parseNonNegativeInteger(lowStockThreshold);
+    if (threshold === null) {
       res.status(400).json({ error: 'Low stock threshold must be a non-negative integer' });
       return;
     }
@@ -320,9 +544,9 @@ export async function createProduct(req, res) {
     }
 
     const headOfficeId = await getHeadOfficeId();
-    const resolvedSize = formatSizeLabel(normalizedSex, normalizedSizeStocks.value, size);
+    const resolvedSize = formatSizeLabel(sized?.sex, sized?.value, size);
 
-    const product = new Product({
+    let product = new Product({
       name,
       sku: cleanSku,
       // Every product gets a scannable barcode. The form generates one
@@ -331,20 +555,20 @@ export async function createProduct(req, res) {
       barcode: suppliedBarcode || generateBarcode(),
       description,
       size: resolvedSize,
-      ...(normalizedSex ? { sex: normalizedSex } : {}),
-      ...(normalizedSizeStocks.provided ? { sizeStocks: normalizedSizeStocks.value } : {}),
+      sex: sized ? sized.sex : '',
+      sizeStocks: sized ? sized.value : [],
       colour,
       price,
       costPrice,
       overheadCost,
       operatingCost,
-      categoryId,
+      ...(hasCategory ? { categoryId } : {}),
       image,
       // The opening quantity is the total across all locations, and the head
       // office is the only location holding it on day one. Written through the
-      // service so the per-location row and this total can never disagree.
+      // service so the per-location rows and this total can never disagree.
       stock: openingStock,
-      lowStockThreshold: lowStockThreshold || 10,
+      lowStockThreshold: threshold,
       // Previously dropped, so "Inactive" products were silently created active
       // and kept showing up in the POS.
       ...(isActive === undefined ? {} : { isActive: Boolean(isActive) }),
@@ -374,37 +598,63 @@ export async function createProduct(req, res) {
     }
 
     try {
-      // New stock is always booked into the head office. Writing it here rather
-      // than on the product document is what lets a later transfer move the same
-      // units to a branch without inventing stock. The HQ row inherits the
-      // product threshold as its minimum target.
-      await setLocationStock(product._id, headOfficeId, openingStock, {
-        minQuantity: lowStockThreshold || 10,
-      });
+      // New stock is always booked into the head office — one row per
+      // size for a sized product. The shelf target rides on the first
+      // size row so the branch target is the threshold, not threshold ×
+      // number of sizes.
+      const logEntries = [];
+      if (sized) {
+        for (const [index, entry] of sized.value.entries()) {
+          await setLocationStock(product._id, headOfficeId, entry.quantity, {
+            size: entry.size,
+            minQuantity: index === 0 ? threshold : 0,
+          });
+          logEntries.push({
+            productId: product._id,
+            branchId: headOfficeId,
+            size: entry.size,
+            type: 'receive',
+            quantity: entry.quantity,
+            source: 'create',
+            sourceId: product._id,
+            ref: product.sku || 'New product',
+            note: 'Opening stock',
+            staffId: req.user?.userId,
+          });
+        }
+      } else {
+        await setLocationStock(product._id, headOfficeId, openingStock, {
+          size: '',
+          minQuantity: threshold,
+        });
+        logEntries.push({
+          productId: product._id,
+          branchId: headOfficeId,
+          size: '',
+          type: 'receive',
+          quantity: openingStock,
+          source: 'create',
+          sourceId: product._id,
+          ref: product.sku || 'New product',
+          note: 'Opening stock',
+          staffId: req.user?.userId,
+        });
+      }
 
       // The opening quantity is a movement like any other: it enters the log so
       // the Movement Log shows where a brand-new product's stock came from. If
-      // the log write fails, the product and its stock row are removed again —
+      // the log write fails, the product and its stock rows are removed again —
       // stock that exists without a ledger entry is exactly what the log is
       // meant to prevent, and the caller can simply retry the create.
-      await recordMovements([{
-        productId: product._id,
-        branchId: headOfficeId,
-        type: 'receive',
-        quantity: openingStock,
-        source: 'create',
-        sourceId: product._id,
-        ref: product.sku || 'New product',
-        note: 'Opening stock',
-        staffId: req.user?.userId,
-      }]);
+      await recordMovements(logEntries);
+      await reconcileProductTotals(product._id);
     } catch (error) {
       await Stock.deleteMany({ productId: product._id });
       await Product.findByIdAndDelete(product._id);
       throw error;
     }
 
-    await product.populate('categoryId', 'name color');
+    product = await Product.findById(product._id).populate('categoryId', CATEGORY_POPULATE);
 
     res.status(201).json({ product: presentProduct(product, req) });
   } catch (error) {
@@ -417,60 +667,15 @@ export async function updateProduct(req, res) {
     const { productId } = req.params;
     // Allowlist rather than spreading req.body: passing the raw body through
     // let a client overwrite immutable fields (_id, createdAt) or anything
-    // else on the document.
+    // else on the document. categoryId/sex/sizeStocks/stock are handled
+    // separately below — they interact with stock rows, not just fields.
     const MUTABLE_FIELDS = [
       'name', 'sku', 'barcode', 'description', 'size', 'colour', 'price', 'costPrice',
-      'overheadCost', 'operatingCost', 'categoryId', 'image', 'lowStockThreshold', 'isActive', 'taxable',
+      'overheadCost', 'operatingCost', 'image', 'lowStockThreshold', 'isActive', 'taxable',
     ];
     const updates = {};
     for (const field of MUTABLE_FIELDS) {
       if (req.body[field] !== undefined) updates[field] = req.body[field];
-    }
-
-    const sexWasProvided = req.body.sex !== undefined;
-    const sizeStocksWasProvided = req.body.sizeStocks !== undefined;
-    let normalizedSex = undefined;
-    let normalizedSizeStocks = { provided: false, value: undefined, total: undefined };
-
-    if (sexWasProvided) {
-      normalizedSex = normalizeSex(req.body.sex);
-      if (normalizedSex === null) {
-        res.status(400).json({ error: 'Sex must be female or male' });
-        return;
-      }
-      updates.sex = normalizedSex;
-      if (!normalizedSex && !sizeStocksWasProvided) {
-        // Clearing sex also clears size breakdown.
-        updates.sizeStocks = [];
-      }
-    }
-
-    if (sizeStocksWasProvided) {
-      const sexForSizes = sexWasProvided ? normalizedSex : normalizeSex(req.body.sex);
-      const normalized = normalizeSizeStocks(sexForSizes, req.body.sizeStocks);
-      if (normalized.error) {
-        res.status(400).json({ error: normalized.error });
-        return;
-      }
-      normalizedSizeStocks = normalized;
-      updates.sizeStocks = normalized.value;
-      updates.sex = normalized.sex;
-      updates.size = formatSizeLabel(normalized.sex, normalized.value, updates.size);
-    }
-
-    // `stock` is accepted for backwards compatibility with the edit form but
-    // is not written directly onto the document — it is routed to a location
-    // through the stock service, which owns the total.
-    const stockWasProvided = req.body.stock !== undefined || (normalizedSizeStocks.provided && normalizedSizeStocks.total !== undefined);
-    const requestedStockRaw = (normalizedSizeStocks.provided && normalizedSizeStocks.total !== undefined)
-      ? normalizedSizeStocks.total
-      : req.body.stock;
-    const requestedStock = stockWasProvided
-      ? parseNonNegativeInteger(requestedStockRaw)
-      : undefined;
-    if (stockWasProvided && requestedStock === null) {
-      res.status(400).json({ error: 'Stock must be a non-negative integer' });
-      return;
     }
 
     if (!canSeeCost(req) && COST_FIELDS.some((field) => updates[field] !== undefined)) {
@@ -479,17 +684,269 @@ export async function updateProduct(req, res) {
       });
       return;
     }
-
-    if (Object.keys(updates).length === 0 && !stockWasProvided) {
-      res.status(400).json({ error: 'No updatable fields provided' });
+    if (
+      updates.lowStockThreshold !== undefined &&
+      parseNonNegativeInteger(updates.lowStockThreshold) === null
+    ) {
+      res.status(400).json({ error: 'Low stock threshold must be a non-negative integer' });
       return;
     }
 
     // Existence first: writing stock for a product that does not exist would
     // leave an orphan Stock row behind the 404.
-    const existing = await Product.findById(productId).select('_id').lean();
+    const existing = await Product.findById(productId).lean();
     if (!existing) {
       res.status(404).json({ error: 'Product not found' });
+      return;
+    }
+    const stockRows = await Stock.find({ productId: existing._id }).lean();
+    const headOfficeId = await getHeadOfficeId();
+    const wasSized = productIsSized(existing);
+
+    // --- Category / size mode -------------------------------------------
+    const categoryProvided = req.body.categoryId !== undefined;
+    const targetCategoryId = categoryProvided
+      ? (req.body.categoryId === null || req.body.categoryId === '' ? null : req.body.categoryId)
+      : (existing.categoryId || null);
+    const categoryChanged =
+      String(targetCategoryId || '') !== String(existing.categoryId || '');
+
+    let effective = { requiresSize: false, sizeProfile: 'none' };
+    if (targetCategoryId) {
+      const loaded = await loadCategoryForProduct(targetCategoryId);
+      if (loaded.error) {
+        res.status(400).json({ error: loaded.error });
+        return;
+      }
+      effective = loaded.effective;
+    }
+
+    // A sized product sitting in a non-size category (created before
+    // categories drove sizing) keeps working as sized while its category
+    // is unchanged; moving it to another non-size category is a
+    // sized→unsized conversion and goes through the guard below.
+    const legacySized = wasSized && !effective.requiresSize && !categoryChanged;
+    const sizedMode = effective.requiresSize || legacySized;
+    const profile = effective.requiresSize
+      ? effective.sizeProfile
+      : (existing.sex ? 'ring' : 'custom');
+
+    const sexProvided = req.body.sex !== undefined;
+    const sizeStocksProvided = req.body.sizeStocks !== undefined;
+    const stockProvided = req.body.stock !== undefined;
+
+    // Plan the stock write; executed after the document update so the
+    // stock service's size guard sees the product's new shape.
+    let stockPlan = null; // { kind: 'sized'|'convert-to-sized'|'unsized', ... }
+
+    if (sizedMode) {
+      const sexChanged = sexProvided &&
+        normalizeSex(req.body.sex) !== normalizeSex(existing.sex);
+      if (normalizeSex(req.body.sex) === null && sexProvided) {
+        res.status(400).json({ error: 'Sex must be female or male' });
+        return;
+      }
+      const sizeStocksRequired = categoryChanged || !wasSized || sexChanged;
+      if (!sizeStocksProvided && sizeStocksRequired) {
+        res.status(400).json({
+          error: 'This category requires sizes — provide sizeStocks with the ' +
+            'head-office quantity for each size',
+        });
+        return;
+      }
+      if (!sizeStocksProvided && stockProvided) {
+        res.status(400).json({
+          error: 'This product is stocked per size — provide sizeStocks ' +
+            '(head-office quantity per size) instead of a single stock figure',
+        });
+        return;
+      }
+
+      if (sizeStocksProvided) {
+        // Clearing sizes on a legacy sized product converts it back to
+        // unsized, guarded by the same no-stock rule as a category move.
+        if (legacySized && Array.isArray(req.body.sizeStocks) && req.body.sizeStocks.length === 0) {
+          const sizedUnits = stockRows
+            .filter((row) => normalizeStockSize(row.size) !== '')
+            .reduce((sum, row) => sum + (row.quantity || 0), 0);
+          if (sizedUnits > 0) {
+            res.status(409).json({
+              error: `Cannot remove sizes while ${sizedUnits} unit(s) of sized stock ` +
+                'exist — sell, transfer or adjust them to zero first',
+            });
+            return;
+          }
+          updates.sex = '';
+          updates.sizeStocks = [];
+          if (req.body.size === undefined) updates.size = '';
+          stockPlan = { kind: 'unsized', fromSized: true };
+        } else {
+          const sexForSizes = sexProvided
+            ? req.body.sex
+            : (profile === 'ring' ? existing.sex : '');
+          const normalized = normalizeSizeStocks({
+            profile, sex: sexForSizes, sizeStocks: req.body.sizeStocks,
+          });
+          if (normalized.error) {
+            res.status(400).json({ error: normalized.error });
+            return;
+          }
+          if (normalized.value.length === 0) {
+            res.status(400).json({
+              error: 'This category requires sizes — provide at least one size in sizeStocks',
+            });
+            return;
+          }
+
+          if (!wasSized) {
+            // Unsized → sized conversion is only safe when every unit
+            // already sits unsized at head office and the new size
+            // split accounts for exactly those units. Anything else
+            // would invent or destroy stock, so the user reshapes
+            // stock first (adjust/transfer), then converts.
+            const straySized = stockRows.filter(
+              (row) => normalizeStockSize(row.size) !== '' && (row.quantity || 0) > 0
+            );
+            const hqUnsizedRow = stockRows.find(
+              (row) => normalizeStockSize(row.size) === '' &&
+                String(row.branchId) === String(headOfficeId)
+            );
+            const branchUnits = stockRows
+              .filter((row) => String(row.branchId) !== String(headOfficeId))
+              .reduce((sum, row) => sum + (row.quantity || 0), 0);
+            const hqQuantity = hqUnsizedRow
+              ? (hqUnsizedRow.quantity || 0)
+              : stockRows.length === 0
+                ? (existing.stock || 0)
+                : 0;
+            if (straySized.length > 0 || branchUnits > 0 || hqQuantity !== normalized.total) {
+              res.status(409).json({
+                error: 'Cannot convert to per-size stock yet: head office holds ' +
+                  `${hqQuantity} unsized unit(s), other branches hold ${branchUnits}, ` +
+                  `and the size quantities sum to ${normalized.total}. Adjust/transfer ` +
+                  'stock so all units are at head office and the size total matches, then retry.',
+              });
+              return;
+            }
+            stockPlan = {
+              kind: 'convert-to-sized',
+              sizes: normalized.value,
+              hqUnsizedRow: hqUnsizedRow || null,
+              hqQuantity,
+            };
+          } else {
+            // Sized → sized: sizeStocks are head-office TARGETS per
+            // size. Removing a size is only allowed once it holds no
+            // stock anywhere — never silently destroy units.
+            const unsizedUnits = stockRows
+              .filter((row) => normalizeStockSize(row.size) === '')
+              .reduce((sum, row) => sum + (row.quantity || 0), 0);
+            if (unsizedUnits > 0) {
+              res.status(409).json({
+                error: `This product holds ${unsizedUnits} unsized unit(s) alongside its ` +
+                  'sizes — adjust them into sizes before editing per-size quantities',
+              });
+              return;
+            }
+            const newSizes = new Set(normalized.value.map((entry) => entry.size));
+            const removedSizes = knownSizes(existing, stockRows)
+              .filter((size) => !newSizes.has(size));
+            for (const removed of removedSizes) {
+              const units = stockRows
+                .filter((row) => normalizeStockSize(row.size) === removed)
+                .reduce((sum, row) => sum + (row.quantity || 0), 0);
+              if (units > 0) {
+                res.status(409).json({
+                  error: `Cannot remove size ${removed} while it holds ${units} unit(s) — ` +
+                    'sell, transfer or adjust it to zero first',
+                });
+                return;
+              }
+            }
+            stockPlan = { kind: 'sized', sizes: normalized.value, removedSizes };
+          }
+
+          updates.sex = normalized.sex;
+          // Provisional cache (head-office targets); reconciliation
+          // after the stock write replaces quantities with the
+          // company-wide per-size sums.
+          updates.sizeStocks = normalized.value;
+          updates.size = formatSizeLabel(normalized.sex, normalized.value, updates.size);
+        }
+      }
+    } else {
+      // Unsized target category.
+      if (sizeStocksProvided) {
+        if (!Array.isArray(req.body.sizeStocks)) {
+          res.status(400).json({ error: 'sizeStocks must be an array' });
+          return;
+        }
+        if (req.body.sizeStocks.length > 0) {
+          res.status(400).json({
+            error: 'This category does not require sizes — sizeStocks must be empty. ' +
+              'Choose a size category to stock this product per size.',
+          });
+          return;
+        }
+      }
+      if (sexProvided) {
+        const normalizedSex = normalizeSex(req.body.sex);
+        if (normalizedSex === null) {
+          res.status(400).json({ error: 'Sex must be female or male' });
+          return;
+        }
+        if (normalizedSex) {
+          res.status(400).json({
+            error: 'Sex only applies to ring-size products — choose a ring category or clear it',
+          });
+          return;
+        }
+      }
+
+      if (wasSized) {
+        // Sized → unsized: only once no sized stock exists anywhere.
+        const sizedUnits = stockRows
+          .filter((row) => normalizeStockSize(row.size) !== '')
+          .reduce((sum, row) => sum + (row.quantity || 0), 0);
+        if (sizedUnits > 0) {
+          res.status(409).json({
+            error: `Cannot move this product to a non-size category while ${sizedUnits} ` +
+              'unit(s) of sized stock exist — sell, transfer or adjust them to zero first',
+          });
+          return;
+        }
+        updates.sex = '';
+        updates.sizeStocks = [];
+        if (req.body.size === undefined) updates.size = '';
+        stockPlan = { kind: 'unsized', fromSized: true };
+      } else if (stockProvided) {
+        stockPlan = { kind: 'unsized', fromSized: false };
+      }
+      // Normalise stray sex/sizeStocks on plain unsized edits.
+      if (!wasSized && sexProvided) updates.sex = '';
+      if (!wasSized && sizeStocksProvided) updates.sizeStocks = [];
+    }
+
+    // Unsized stock target (head-office absolute figure, as before).
+    let requestedStock;
+    if (stockPlan?.kind === 'unsized' && stockProvided) {
+      requestedStock = parseNonNegativeInteger(req.body.stock);
+      if (requestedStock === null) {
+        res.status(400).json({ error: 'Stock must be a non-negative integer' });
+        return;
+      }
+    }
+
+    if (categoryProvided) {
+      if (targetCategoryId) updates.categoryId = targetCategoryId;
+    }
+
+    if (
+      Object.keys(updates).length === 0 &&
+      !stockPlan &&
+      !(categoryProvided && !targetCategoryId)
+    ) {
+      res.status(400).json({ error: 'No updatable fields provided' });
       return;
     }
 
@@ -509,6 +966,7 @@ export async function updateProduct(req, res) {
         }
       }
     }
+    if (categoryProvided && !targetCategoryId) clearedFields.push('categoryId');
     const formatError = skuFormatError(updates.sku) || barcodeFormatError(updates.barcode);
     if (formatError) {
       res.status(400).json({ error: formatError });
@@ -545,36 +1003,161 @@ export async function updateProduct(req, res) {
       }
     }
 
-    if (stockWasProvided) {
-      // The edit form's stock box is an absolute figure, so it sets the head
-      // office quantity and leaves any other location untouched. Like every
-      // stock write it enters the Movement Log; if the log write fails the
-      // quantity is put back rather than left unlogged.
-      const headOfficeId = await getHeadOfficeId();
-      const before = await getLocationStock(productId, headOfficeId);
-      await setLocationStock(productId, headOfficeId, requestedStock);
-      const delta = requestedStock - before;
-      if (delta !== 0) {
-        try {
-          await recordMovements([{
-            productId,
-            branchId: headOfficeId,
-            type: 'correction',
-            quantity: delta,
-            source: 'adjust',
-            sourceId: productId,
-            ref: 'Product edit',
-            note: `Stock set from ${before} to ${requestedStock} via product edit`,
-            staffId: req.user?.userId,
-          }]);
-        } catch (error) {
-          await setLocationStock(productId, headOfficeId, before);
-          throw error;
+    if (stockPlan) {
+      // Snapshot for rollback: if the movement log write fails, stock
+      // and the product's size shape go back where they were rather
+      // than leaving unlogged stock behind.
+      const snapshot = {
+        categoryId: existing.categoryId || null,
+        sex: existing.sex || '',
+        sizeStocks: existing.sizeStocks || [],
+        size: existing.size || '',
+      };
+      const hqBefore = new Map(
+        stockRows
+          .filter((row) => String(row.branchId) === String(headOfficeId))
+          .map((row) => [normalizeStockSize(row.size), row.quantity || 0])
+      );
+
+      try {
+        const logEntries = [];
+
+        if (stockPlan.kind === 'sized' || stockPlan.kind === 'convert-to-sized') {
+          if (stockPlan.kind === 'sized') {
+            // Removed sizes hold zero everywhere (guarded above); drop
+            // their rows so the size stops being known.
+            if (stockPlan.removedSizes.length > 0) {
+              await Stock.deleteMany({
+                productId: existing._id,
+                size: { $in: stockPlan.removedSizes },
+              });
+            }
+          } else if (stockPlan.hqUnsizedRow) {
+            await Stock.deleteOne({ _id: stockPlan.hqUnsizedRow._id });
+            if (stockPlan.hqQuantity > 0) {
+              logEntries.push({
+                productId,
+                branchId: headOfficeId,
+                size: '',
+                type: 'correction',
+                quantity: -stockPlan.hqQuantity,
+                source: 'adjust',
+                sourceId: productId,
+                ref: 'Product edit',
+                note: 'Converted unsized head-office stock to per-size rows',
+                staffId: req.user?.userId,
+              });
+            }
+          }
+
+          for (const [index, entry] of stockPlan.sizes.entries()) {
+            const before = stockPlan.kind === 'convert-to-sized'
+              ? 0
+              : (hqBefore.get(entry.size) ?? 0);
+            await setLocationStock(productId, headOfficeId, entry.quantity, {
+              size: entry.size,
+              // A brand-new size row starts with no shelf target, except
+              // a conversion's first row inherits the threshold so the
+              // branch target survives the reshuffle.
+              ...(stockPlan.kind === 'convert-to-sized' && index === 0
+                ? { minQuantity: existing.lowStockThreshold ?? 0 }
+                : {}),
+            });
+            const delta = entry.quantity - before;
+            if (delta !== 0) {
+              logEntries.push({
+                productId,
+                branchId: headOfficeId,
+                size: entry.size,
+                type: 'correction',
+                quantity: delta,
+                source: 'adjust',
+                sourceId: productId,
+                ref: 'Product edit',
+                note: stockPlan.kind === 'convert-to-sized'
+                  ? 'Converted unsized head-office stock to per-size rows'
+                  : `Size ${entry.size} head-office stock set from ${before} to ${entry.quantity} via product edit`,
+                staffId: req.user?.userId,
+              });
+            }
+          }
+        } else {
+          // Unsized: the edit form's stock box is an absolute head-office
+          // figure; other locations are untouched. After a sized→unsized
+          // conversion with no stock figure, HQ starts at zero.
+          if (stockPlan.fromSized) {
+            await Stock.deleteMany({
+              productId: existing._id,
+              size: { $ne: '' },
+            });
+          }
+          // Any pre-existing unsized HQ units (a mismatch shape) are
+          // preserved unless the caller explicitly sets a new figure —
+          // conversion must never silently destroy stock.
+          const before = hqBefore.get('') ?? 0;
+          const target = requestedStock ?? before;
+          if (stockPlan.fromSized || requestedStock !== undefined) {
+            await setLocationStock(productId, headOfficeId, target, { size: '' });
+            const delta = target - before;
+            if (delta !== 0) {
+              logEntries.push({
+                productId,
+                branchId: headOfficeId,
+                size: '',
+                type: 'correction',
+                quantity: delta,
+                source: 'adjust',
+                sourceId: productId,
+                ref: 'Product edit',
+                note: `Stock set from ${before} to ${target} via product edit`,
+                staffId: req.user?.userId,
+              });
+            }
+          }
         }
+
+        await recordMovements(logEntries);
+        await reconcileProductTotals(productId);
+      } catch (error) {
+        // Best-effort rollback of rows + size shape, then surface.
+        try {
+          await Stock.deleteMany({ productId: existing._id, branchId: headOfficeId });
+          for (const row of stockRows.filter(
+            (r) => String(r.branchId) === String(headOfficeId)
+          )) {
+            await Stock.create({
+              productId: existing._id,
+              branchId: headOfficeId,
+              size: normalizeStockSize(row.size),
+              quantity: row.quantity || 0,
+              minQuantity: row.minQuantity ?? 0,
+            });
+          }
+          // Removed-size zero rows at other branches are not restored:
+          // they held nothing and reappear if the size is re-added.
+          await Product.findByIdAndUpdate(
+            { _id: productId },
+            {
+              $set: {
+                sex: snapshot.sex,
+                sizeStocks: snapshot.sizeStocks,
+                size: snapshot.size,
+                ...(snapshot.categoryId ? { categoryId: snapshot.categoryId } : {}),
+              },
+              ...(snapshot.categoryId ? {} : { $unset: { categoryId: 1 } }),
+            }
+          );
+          await reconcileProductTotals(productId);
+        } catch (rollbackError) {
+          console.error(
+            `❌ Product edit rollback failed for ${productId}: ${rollbackError.message}`
+          );
+        }
+        throw error;
       }
     }
 
-    const product = await Product.findById(productId).populate('categoryId', 'name color');
+    const product = await Product.findById(productId).populate('categoryId', CATEGORY_POPULATE);
 
     res.json({ product: presentProduct(product, req) });
   } catch (error) {
@@ -593,12 +1176,13 @@ export async function deleteProduct(req, res) {
     }
 
     // Hard delete stays, but the units it removes enter the Movement Log
-    // first — one correction row per location holding stock — so the ledger
-    // can answer where they went after the product is gone. Logging happens
-    // while the product still exists so entries carry its real name, and a
-    // log failure aborts the delete rather than removing stock silently.
+    // first — one correction row per location+size holding stock — so the
+    // ledger can answer where they went after the product is gone. Logging
+    // happens while the product still exists so entries carry its real
+    // name, and a log failure aborts the delete rather than removing
+    // stock silently.
     const stockRows = await Stock.find({ productId: product._id })
-      .select('branchId quantity')
+      .select('branchId size quantity')
       .lean();
     await recordMovements(
       stockRows
@@ -606,6 +1190,7 @@ export async function deleteProduct(req, res) {
         .map((row) => ({
           productId: product._id,
           branchId: row.branchId,
+          size: normalizeStockSize(row.size),
           type: 'correction',
           quantity: -row.quantity,
           source: 'adjust',
@@ -618,9 +1203,8 @@ export async function deleteProduct(req, res) {
 
     await Product.findByIdAndDelete(product._id);
 
-    // Per-location rows are the source of truth; leaving them behind would
-    // resurrect the product's stock if the same id were ever reused, and would
-    // keep the aggregate query in syncProductStockTotal honest.
+    // Per-location/size rows are the source of truth; leaving them behind
+    // would resurrect the product's stock if the same id were ever reused.
     await Stock.deleteMany({ productId: product._id });
 
     res.json({ message: 'Product deleted successfully' });
@@ -629,7 +1213,7 @@ export async function deleteProduct(req, res) {
   }
 }
 
-/** Maps a product's location rows into the API breakdown shape. */
+/** Maps a product's location/size rows into the API breakdown shape. */
 function toStockBreakdown(stockLevels) {
   const total = stockLevels.reduce((sum, level) => sum + level.quantity, 0);
   return {
@@ -638,6 +1222,7 @@ function toStockBreakdown(stockLevels) {
       branchId: level.branchId?._id ? String(level.branchId._id) : level.branchId,
       branchName: level.branchId?.name,
       branchType: level.branchId?.type,
+      size: normalizeStockSize(level.size),
       quantity: level.quantity,
       minQuantity: level.minQuantity ?? 0,
       updatedAt: level.updatedAt,
@@ -674,10 +1259,11 @@ function sheetNameForStore(store, usedNames) {
 }
 
 /**
- * One store's inventory list: exactly the columns the shop asked for —
- * "Product Name", "Product Code", "Qty" — with every product present
- * (a product with no stock row at this store counts as 0, it is not
- * omitted) and Qty as a real number so the sheet can be summed/filtered.
+ * One store's inventory list: "Product Name", "Product Code", "Size",
+ * "Qty" — one row per product+size at this store (a sized product gets a
+ * row per known size, 0 where the store holds none; an unsized product
+ * one row with a blank Size). Qty is a real number so the sheet can be
+ * summed/filtered.
  */
 function addInventorySheet(workbook, sheetName, products, stockByProduct) {
   const worksheet = workbook.addWorksheet(sheetName);
@@ -685,6 +1271,7 @@ function addInventorySheet(workbook, sheetName, products, stockByProduct) {
   worksheet.columns = [
     { header: 'Product Name', key: 'name', width: 42 },
     { header: 'Product Code', key: 'code', width: 22 },
+    { header: 'Size', key: 'size', width: 12 },
     { header: 'Qty', key: 'qty', width: 12 },
   ];
 
@@ -698,26 +1285,57 @@ function addInventorySheet(workbook, sheetName, products, stockByProduct) {
   headerRow.alignment = { vertical: 'middle' };
   headerRow.height = 20;
 
+  const rows = [];
+  for (const product of products) {
+    const bySize = stockByProduct.get(String(product._id)) || new Map();
+    const sizes = knownSizes(product, [...bySize.keys()].map((size) => ({ size })));
+    if (sizes.length === 0) {
+      const qty = [...bySize.values()].reduce((sum, value) => sum + value, 0);
+      rows.push({ name: product.name, code: product.sku || product.barcode || '', size: '', qty });
+    } else {
+      for (const size of sizes) {
+        rows.push({
+          name: product.name,
+          code: product.sku || product.barcode || '',
+          size,
+          qty: bySize.get(size) ?? 0,
+        });
+      }
+      // Stray unsized units beside sized rows (a mismatch state the boot
+      // migration logs) still belong on the count sheet.
+      if ((bySize.get('') || 0) > 0) {
+        rows.push({
+          name: product.name,
+          code: product.sku || product.barcode || '',
+          size: '',
+          qty: bySize.get(''),
+        });
+      }
+    }
+  }
+
   // Keep the header visible while scrolling a long list, and let the
   // reader filter/sort without disturbing the exported order.
   worksheet.views = [{ state: 'frozen', ySplit: 1 }];
   worksheet.autoFilter = {
     from: { row: 1, column: 1 },
-    to: { row: Math.max(1, products.length + 1), column: 3 },
+    to: { row: Math.max(1, rows.length + 1), column: 4 },
   };
   worksheet.pageSetup = { fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
   worksheet.printTitlesRow = '1:1';
 
-  for (const product of products) {
-    const qty = Number(stockByProduct.get(String(product._id)) ?? 0);
+  for (const entry of rows) {
+    const qty = Number(entry.qty ?? 0);
     const row = worksheet.addRow({
-      name: product.name,
-      code: product.sku || product.barcode || '',
+      name: entry.name,
+      code: entry.code,
+      size: entry.size,
       qty: Number.isFinite(qty) ? qty : 0,
     });
-    // Codes are identifiers, not numbers: text format preserves leading
-    // zeros instead of Excel reinterpreting "00123" as 123.
+    // Codes and sizes are identifiers, not numbers: text format preserves
+    // leading zeros instead of Excel reinterpreting "00123" as 123.
     row.getCell('code').numFmt = '@';
+    row.getCell('size').numFmt = '@';
     row.getCell('qty').numFmt = '0';
     row.getCell('qty').alignment = { horizontal: 'right' };
   }
@@ -725,14 +1343,27 @@ function addInventorySheet(workbook, sheetName, products, stockByProduct) {
   return worksheet;
 }
 
+/** Groups stock rows into productId → (size → qty) for the export. */
+function stockMapByProduct(stockRows) {
+  const byProduct = new Map();
+  for (const row of stockRows) {
+    const key = String(row.productId);
+    if (!byProduct.has(key)) byProduct.set(key, new Map());
+    const bySize = byProduct.get(key);
+    const size = normalizeStockSize(row.size);
+    bySize.set(size, (bySize.get(size) || 0) + (row.quantity || 0));
+  }
+  return byProduct;
+}
+
 /**
  * Export the inventory list for one store/branch as an XLSX file:
  * GET /api/products/export/inventory?branchId=<branch id>
  *
  * `branchId=all` exports every store (head office first) as one sheet
- * per store in a single workbook; each sheet keeps the same three
- * columns. Quantities are that store's own branch stock, never the
- * company-wide total.
+ * per store in a single workbook; each sheet keeps the same four
+ * columns. Quantities are that store's own branch stock per size, never
+ * the company-wide total.
  */
 export async function exportInventoryXlsx(req, res) {
   try {
@@ -747,7 +1378,7 @@ export async function exportInventoryXlsx(req, res) {
 
     // All products, sorted by name the way a person reads a list
     // (case-insensitive, numeric-aware) rather than Mongo's byte order.
-    const products = await Product.find().select('name sku barcode').lean();
+    const products = await Product.find().select('name sku barcode sizeStocks').lean();
     products.sort((a, b) =>
       String(a.name).localeCompare(String(b.name), undefined, {
         sensitivity: 'base',
@@ -778,10 +1409,10 @@ export async function exportInventoryXlsx(req, res) {
 
       const stockRows = await Stock.find({
         branchId: { $in: branches.map((branch) => branch._id) },
-      }).select('productId branchId quantity').lean();
-      const stockByBranch = new Map(branches.map((branch) => [String(branch._id), new Map()]));
+      }).select('productId branchId size quantity').lean();
+      const stockByBranch = new Map(branches.map((branch) => [String(branch._id), []]));
       for (const row of stockRows) {
-        stockByBranch.get(String(row.branchId))?.set(String(row.productId), row.quantity);
+        stockByBranch.get(String(row.branchId))?.push(row);
       }
 
       const usedSheetNames = new Set();
@@ -790,14 +1421,14 @@ export async function exportInventoryXlsx(req, res) {
           workbook,
           sheetNameForStore(branch, usedSheetNames),
           products,
-          stockByBranch.get(String(branch._id)) ?? new Map()
+          stockMapByProduct(stockByBranch.get(String(branch._id)) ?? [])
         );
       }
       fileName = `inventory-all-stores-${dateStr}.xlsx`;
     } else {
       // A malformed id is a client error with a plain-English reason,
       // not a CastError leaking the internal field name.
-      if (!/^[a-fA-F0-9]{24}$/.test(branchId)) {
+      if (!OBJECT_ID_RE.test(branchId)) {
         res.status(400).json({
           error: 'Invalid branchId — select a store from the list and try again',
         });
@@ -813,17 +1444,14 @@ export async function exportInventoryXlsx(req, res) {
       }
 
       const stockRows = await Stock.find({ branchId: branch._id })
-        .select('productId quantity')
+        .select('productId size quantity')
         .lean();
-      const stockByProduct = new Map(
-        stockRows.map((row) => [String(row.productId), row.quantity])
-      );
 
       addInventorySheet(
         workbook,
         sheetNameForStore(branch, new Set()),
         products,
-        stockByProduct
+        stockMapByProduct(stockRows)
       );
       fileName = `inventory-${slugifyStoreName(branch.name)}-${dateStr}.xlsx`;
     }
@@ -849,18 +1477,21 @@ export async function exportInventoryXlsx(req, res) {
  * The Movement Log: every recorded stock change, newest first.
  *
  * The source of truth for the Inventory screen's Movement Log tab and the
- * Stock History panel. Entries are one per location per movement, so a
- * transfer surfaces as an out row and an in row sharing a ref. Filters are
- * optional and composable; without one it returns the latest movements across
- * the whole business.
+ * Stock History panel. Entries are one per location+size per movement, so
+ * a transfer surfaces as an out row and an in row sharing a ref. Filters
+ * are optional and composable (including `size`); without one it returns
+ * the latest movements across the whole business.
  */
 export async function getMovements(req, res) {
   try {
-    const { productId, branchId, type, startDate, endDate, limit } = req.query;
+    const { productId, branchId, type, size, startDate, endDate, limit } = req.query;
     const movements = await getStockMovements({
       productId,
       branchId,
       type,
+      // Only pass size when the caller actually filtered by it: absent
+      // means all sizes, '' means unsized movements.
+      ...(size !== undefined ? { size } : {}),
       startDate,
       endDate,
       limit,
@@ -871,7 +1502,7 @@ export async function getMovements(req, res) {
   }
 }
 
-/** Per-location breakdown of where a product's stock is held. */
+/** Per-location, per-size breakdown of where a product's stock is held. */
 export async function getProductStock(req, res) {
   try {
     const { productId } = req.params;
@@ -889,7 +1520,8 @@ export async function getProductStock(req, res) {
 }
 
 /**
- * Sets the minimum/target stock level for one product at one location.
+ * Sets the minimum/target stock level for one product at one location
+ * (one size row for a sized product — `size` in the body).
  *
  * A separate responsibility from moving units: a store can plan a shelf (say
  * "keep 40 phone cases at Accra Mall") before the first units ever arrive.
@@ -899,6 +1531,7 @@ export async function setProductStockTarget(req, res) {
   try {
     const { productId, branchId } = req.params;
     const { minQuantity } = req.body;
+    const size = normalizeStockSize(req.body.size);
 
     if (minQuantity === undefined) {
       res.status(400).json({ error: 'minQuantity is required' });
@@ -911,7 +1544,7 @@ export async function setProductStockTarget(req, res) {
     }
 
     const [product, branch] = await Promise.all([
-      Product.findById(productId).select('name sku').lean(),
+      Product.findById(productId).select('name sku sizeStocks').lean(),
       Branch.findById(branchId).select('_id').lean(),
     ]);
     if (!product) {
@@ -922,16 +1555,21 @@ export async function setProductStockTarget(req, res) {
       res.status(404).json({ error: 'Branch not found' });
       return;
     }
+    const sizeError = await sizeEndpointError(product, size);
+    if (sizeError) {
+      res.status(400).json({ error: sizeError });
+      return;
+    }
 
     await Stock.findOneAndUpdate(
-      { productId, branchId },
+      { productId, branchId, size },
       { $set: { minQuantity: safe }, $setOnInsert: { quantity: 0 } },
       { upsert: true, new: true }
     );
 
     // A target-only write moves no units, but it is still a stock-row write
-    // outside the stock service, so reconcile the denormalised total from
-    // the branch rows to keep Product.stock honest.
+    // outside the stock service, so reconcile the denormalised caches from
+    // the branch rows to keep Product.stock/sizeStocks honest.
     await reconcileProductStock(productId);
 
     res.json(toStockBreakdown(await getProductStockLevels(productId)));
@@ -955,7 +1593,13 @@ const RECEIVE_REASONS = {
 export async function adjustStock(req, res) {
   try {
     const { productId } = req.params;
-    const { adjustment, type, branchId, reason, note: rawNote } = req.body;
+    const { type, branchId, reason, note: rawNote } = req.body;
+    // `adjustment` is the established field; `quantity` is accepted as an
+    // alias for receive-style callers.
+    const adjustment = req.body.adjustment !== undefined
+      ? req.body.adjustment
+      : req.body.quantity;
+    const size = normalizeStockSize(req.body.size);
 
     if (adjustment === undefined) {
       res.status(400).json({ error: 'Adjustment amount required' });
@@ -1013,6 +1657,14 @@ export async function adjustStock(req, res) {
       return;
     }
 
+    // Sized products adjust per size: the size must be named and known.
+    // Unsized products reject a size rather than spawning a sized row.
+    const sizeError = await sizeEndpointError(product, size);
+    if (sizeError) {
+      res.status(400).json({ error: sizeError });
+      return;
+    }
+
     // Defaults to the head office so every existing caller keeps working
     // without naming a location. A named location must exist — adjusting
     // stock at a phantom branch would strand units nobody can reach.
@@ -1027,15 +1679,15 @@ export async function adjustStock(req, res) {
 
     // The Movement Log records the delta actually applied, so the before
     // quantity is captured for corrections and for clamping write-offs.
-    const before = await getLocationStock(productId, targetBranchId);
+    const before = await getLocationStock(productId, targetBranchId, size);
     let delta = 0;
 
     if (type === 'set') {
-      await setLocationStock(productId, targetBranchId, amount);
+      await setLocationStock(productId, targetBranchId, amount, { size });
       delta = amount - before;
     } else {
       try {
-        await adjustLocationStock(productId, targetBranchId, amount);
+        await adjustLocationStock(productId, targetBranchId, amount, { size });
         delta = amount;
       } catch (error) {
         if (!(error instanceof InsufficientStockError)) throw error;
@@ -1043,7 +1695,7 @@ export async function adjustStock(req, res) {
         // off more than you hold lands on zero rather than erroring out. The
         // order path uses the throwing variant instead, because a sale must
         // not silently oversell.
-        await setLocationStock(productId, targetBranchId, 0);
+        await setLocationStock(productId, targetBranchId, 0, { size });
         delta = -before;
       }
     }
@@ -1055,14 +1707,15 @@ export async function adjustStock(req, res) {
         ? receiveReason.logType
         : type === 'set' ? 'correction' : (amount > 0 ? 'receive' : 'damage');
       const defaultNote = type === 'set'
-        ? `Count correction from ${before} to ${amount}`
+        ? `Count correction from ${before} to ${amount}${size ? ` (size ${size})` : ''}`
         : receiveReason
-          ? `${receiveReason.ref} +${amount}`
+          ? `${receiveReason.ref} +${amount}${size ? ` (size ${size})` : ''}`
           : (amount > 0 ? `Restocked +${amount}` : `Written off ${Math.abs(amount)}`);
       try {
         await recordMovements([{
           productId,
           branchId: targetBranchId,
+          size,
           type: logType,
           quantity: delta,
           source: 'adjust',
@@ -1075,22 +1728,124 @@ export async function adjustStock(req, res) {
         }]);
       } catch (error) {
         // No unlogged stock writes: put the shelf back where it was.
-        await setLocationStock(productId, targetBranchId, before);
+        await setLocationStock(productId, targetBranchId, before, { size });
         throw error;
       }
     }
 
-    const updated = await Product.findById(productId).populate('categoryId', 'name color');
+    const updated = await Product.findById(productId).populate('categoryId', CATEGORY_POPULATE);
     res.json({ product: presentProduct(updated, req) });
   } catch (error) {
     respondWithError(res, error, { context: 'Adjust stock error', message: 'Failed to adjust stock' });
   }
 }
 
+// --- Categories -----------------------------------------------------------
+
+function parseBooleanField(value) {
+  if (value === true || value === 'true' || value === 1) return true;
+  if (value === false || value === 'false' || value === 0) return false;
+  return null;
+}
+
+/**
+ * Normalises category fields from a create/update body.
+ * requiresSize/sizeProfile are kept consistent as a pair:
+ *  - requiresSize false forces sizeProfile 'none';
+ *  - requiresSize true needs profile 'ring'|'custom' (defaults to the
+ *    existing profile, else 'custom');
+ *  - sending only sizeProfile 'ring'/'custom' implies requiresSize true,
+ *    sending 'none' implies false.
+ * Returns { fields } (only provided/derived fields) or { error }.
+ */
+function normalizeCategoryFields(body, existing = null) {
+  const fields = {};
+
+  if (body.name !== undefined) {
+    const name = String(body.name ?? '').trim();
+    if (!name) return { error: 'Name is required' };
+    fields.name = name;
+  }
+  if (body.description !== undefined) fields.description = body.description;
+  if (body.color !== undefined) fields.color = body.color;
+
+  if (body.parentId !== undefined) {
+    if (body.parentId === null || body.parentId === '') {
+      fields.parentId = null;
+    } else if (!OBJECT_ID_RE.test(String(body.parentId))) {
+      return { error: 'Invalid parentId' };
+    } else {
+      fields.parentId = body.parentId;
+    }
+  }
+
+  const requiresProvided = body.requiresSize !== undefined;
+  const profileProvided = body.sizeProfile !== undefined;
+  let profile;
+  if (profileProvided) {
+    profile = String(body.sizeProfile ?? '').trim().toLowerCase();
+    if (!['none', 'ring', 'custom'].includes(profile)) {
+      return { error: "sizeProfile must be 'none', 'ring' or 'custom'" };
+    }
+  }
+
+  if (requiresProvided) {
+    const requires = parseBooleanField(body.requiresSize);
+    if (requires === null) return { error: 'requiresSize must be true or false' };
+    fields.requiresSize = requires;
+    fields.sizeProfile = !requires
+      ? 'none'
+      : profile && profile !== 'none'
+        ? profile
+        : (['ring', 'custom'].includes(existing?.sizeProfile) ? existing.sizeProfile : 'custom');
+  } else if (profileProvided) {
+    fields.sizeProfile = profile;
+    fields.requiresSize = profile !== 'none';
+  } else if (!existing) {
+    fields.requiresSize = false;
+    fields.sizeProfile = 'none';
+  }
+
+  return { fields };
+}
+
+/** Parent must exist and be top-level (two levels max). Error or null. */
+async function parentCategoryError(parentId, selfId) {
+  if (!parentId) return null;
+  if (selfId && String(parentId) === String(selfId)) {
+    return 'A category cannot be its own parent';
+  }
+  const parent = await Category.findById(parentId).select('parentId name').lean();
+  if (!parent) return 'Parent category does not exist';
+  if (parent.parentId) {
+    return 'Parent category is itself a subcategory — categories are two levels max';
+  }
+  return null;
+}
+
 export async function getCategories(req, res) {
   try {
     const categories = await Category.find().sort({ name: 1 });
-    res.json({ categories });
+    // Parent-then-children ordering: each top-level category followed by
+    // its subcategories (name order within each group). Orphans whose
+    // parent was deleted outside the API sort as top-level at the end.
+    const byId = new Map(categories.map((category) => [String(category._id), category]));
+    const topLevel = categories.filter(
+      (category) => !category.parentId || !byId.has(String(category.parentId))
+    );
+    const childrenByParent = new Map();
+    for (const category of categories) {
+      if (category.parentId && byId.has(String(category.parentId))) {
+        const key = String(category.parentId);
+        if (!childrenByParent.has(key)) childrenByParent.set(key, []);
+        childrenByParent.get(key).push(category);
+      }
+    }
+    const ordered = [];
+    for (const parent of topLevel) {
+      ordered.push(parent, ...(childrenByParent.get(String(parent._id)) || []));
+    }
+    res.json({ categories: ordered });
   } catch (error) {
     respondWithError(res, error, { context: 'Get categories error', message: 'Failed to get categories' });
   }
@@ -1098,14 +1853,22 @@ export async function getCategories(req, res) {
 
 export async function createCategory(req, res) {
   try {
-    const { name, description, color } = req.body;
-
-    if (!name) {
+    const { fields, error } = normalizeCategoryFields(req.body);
+    if (error) {
+      res.status(400).json({ error });
+      return;
+    }
+    if (!fields.name) {
       res.status(400).json({ error: 'Name is required' });
       return;
     }
+    const parentError = await parentCategoryError(fields.parentId, null);
+    if (parentError) {
+      res.status(400).json({ error: parentError });
+      return;
+    }
 
-    const category = new Category({ name, description, color });
+    const category = new Category({ parentId: null, ...fields });
     await category.save();
 
     res.status(201).json({ category });
@@ -1118,29 +1881,84 @@ export async function updateCategory(req, res) {
   try {
     const { categoryId } = req.params;
 
-    // Allowlist rather than spreading req.body (same pattern as products,
-    // branches and customers): immutable fields stay immutable.
-    const MUTABLE_FIELDS = ['name', 'description', 'color'];
-    const updates = {};
-    for (const field of MUTABLE_FIELDS) {
-      if (req.body[field] !== undefined) updates[field] = req.body[field];
+    const existing = await Category.findById(categoryId).lean();
+    if (!existing) {
+      res.status(404).json({ error: 'Category not found' });
+      return;
     }
 
-    if (Object.keys(updates).length === 0) {
+    const { fields, error } = normalizeCategoryFields(req.body, existing);
+    if (error) {
+      res.status(400).json({ error });
+      return;
+    }
+    if (Object.keys(fields).length === 0) {
       res.status(400).json({ error: 'No updatable fields provided' });
       return;
     }
 
+    if (fields.parentId !== undefined) {
+      const parentError = await parentCategoryError(fields.parentId, categoryId);
+      if (parentError) {
+        res.status(400).json({ error: parentError });
+        return;
+      }
+      // A category with subcategories cannot itself become one (that
+      // would make three levels).
+      if (fields.parentId && !existing.parentId) {
+        const childCount = await Category.countDocuments({ parentId: categoryId });
+        if (childCount > 0) {
+          res.status(409).json({
+            error: 'This category has subcategories, so it cannot become a subcategory itself',
+          });
+          return;
+        }
+      }
+    }
+
+    // Changing the effective size requirement under existing products
+    // would strand them in a shape their category forbids (unsized
+    // products in a ring category, sized stock in a non-size one).
+    // Block it until the products are moved/converted.
+    const merged = { ...existing, ...fields };
+    const [oldParent, newParent] = await Promise.all([
+      existing.parentId ? Category.findById(existing.parentId).lean() : null,
+      merged.parentId ? Category.findById(merged.parentId).lean() : null,
+    ]);
+    const beforeEffective = effectiveSizeProfile(existing, oldParent);
+    const afterEffective = effectiveSizeProfile(merged, newParent);
+    if (
+      beforeEffective.requiresSize !== afterEffective.requiresSize ||
+      beforeEffective.sizeProfile !== afterEffective.sizeProfile
+    ) {
+      const affectedCategoryIds = [existing._id];
+      // A top-level category's own requirement is inherited by its
+      // subcategories' products too — except subcategories declaring
+      // their own requirement, which this change does not reach.
+      if (!existing.parentId) {
+        const children = await Category.find({
+          parentId: existing._id,
+          requiresSize: { $ne: true },
+        }).select('_id').lean();
+        affectedCategoryIds.push(...children.map((child) => child._id));
+      }
+      const productCount = await Product.countDocuments({
+        categoryId: { $in: affectedCategoryIds },
+      });
+      if (productCount > 0) {
+        res.status(409).json({
+          error: `Cannot change the size requirement while ${productCount} product(s) ` +
+            'use this category — move or convert those products first',
+        });
+        return;
+      }
+    }
+
     const category = await Category.findByIdAndUpdate(
       { _id: categoryId },
-      { $set: updates },
+      { $set: fields },
       { new: true, runValidators: true }
     );
-
-    if (!category) {
-      res.status(404).json({ error: 'Category not found' });
-      return;
-    }
 
     res.json({ category });
   } catch (error) {
@@ -1152,13 +1970,28 @@ export async function deleteCategory(req, res) {
   try {
     const { categoryId } = req.params;
 
-    const category = await Category.findByIdAndDelete({ _id: categoryId });
+    const category = await Category.findById(categoryId).lean();
     if (!category) {
       res.status(404).json({ error: 'Category not found' });
       return;
     }
 
-    await Product.updateMany({ categoryId }, { $unset: { categoryId: 1 } });
+    const childCount = await Category.countDocuments({ parentId: categoryId });
+    if (childCount > 0) {
+      res.status(409).json({
+        error: `Cannot delete a category with ${childCount} subcategor${childCount === 1 ? 'y' : 'ies'} — delete or move them first`,
+      });
+      return;
+    }
+    const productCount = await Product.countDocuments({ categoryId });
+    if (productCount > 0) {
+      res.status(409).json({
+        error: `Cannot delete a category with ${productCount} product(s) — move them to another category first`,
+      });
+      return;
+    }
+
+    await Category.findByIdAndDelete(categoryId);
 
     res.json({ message: 'Category deleted successfully' });
   } catch (error) {

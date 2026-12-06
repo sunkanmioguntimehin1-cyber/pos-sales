@@ -73,19 +73,29 @@ export function ReportsScreen() {
       .slice(0, 14)
       .map(([day, v]) => [day, v.count, v.revenue.toFixed(2), (v.count ? v.revenue / v.count : 0).toFixed(2)]);
 
-    const byProduct = new Map<string, { qty: number; revenue: number }>();
+    // Grouped by product + size: a sized product's sizes sell at
+    // different rates, and folding them together hides which size moves.
+    // Unsized items keep one row with a blank size.
+    const byProduct = new Map<
+      string,
+      { name: string; size: string; qty: number; revenue: number }
+    >();
     completed.forEach((o) =>
       o.items?.forEach((item) => {
-        const entry = byProduct.get(item.productName) ?? { qty: 0, revenue: 0 };
+        const size = item.size
+          ? `${item.sex ? `${item.sex[0].toUpperCase()}${item.sex.slice(1)} · ` : ""}Size ${item.size}`
+          : "";
+        const key = `${item.productId || item.productName}::${item.size ?? ""}`;
+        const entry = byProduct.get(key) ?? { name: item.productName, size, qty: 0, revenue: 0 };
         entry.qty += item.quantity;
         entry.revenue += item.totalPrice;
-        byProduct.set(item.productName, entry);
+        byProduct.set(key, entry);
       }),
     );
-    const productRows = [...byProduct.entries()]
-      .sort((a, b) => b[1].revenue - a[1].revenue)
+    const productRows = [...byProduct.values()]
+      .sort((a, b) => b.revenue - a.revenue)
       .slice(0, 20)
-      .map(([name, v]) => [name, v.qty, v.revenue.toFixed(2)]);
+      .map((v) => [v.name, v.size || "—", v.qty, v.revenue.toFixed(2)]);
 
     const byStaff = new Map<string, { count: number; revenue: number }>();
     completed.forEach((o) => {
@@ -99,16 +109,42 @@ export function ReportsScreen() {
       .sort((a, b) => b[1].revenue - a[1].revenue)
       .map(([name, v]) => [name, v.count, v.revenue.toFixed(2), (v.count ? v.revenue / v.count : 0).toFixed(2)]);
 
-    const inventoryRows = [...products]
-      .sort((a, b) => b.stock * b.price - a.stock * a.price)
+    // Sized products are split into one row per size (quantities are the
+    // company-wide per-size totals on this unscoped fetch), so the
+    // valuation still sums to the product total while showing where the
+    // value sits. Unsized products keep a single row.
+    const inventoryRows = products
+      .flatMap((p) =>
+        p.sizeStocks?.length
+          ? p.sizeStocks.map((entry) => ({
+              name: p.name,
+              sku: p.sku ?? "",
+              size: `${p.sex ? `${p.sex[0].toUpperCase()}${p.sex.slice(1)} · ` : ""}Size ${entry.size}`,
+              qty: entry.quantity || 0,
+              price: p.price,
+              costPrice: p.costPrice ?? 0,
+            }))
+          : [
+              {
+                name: p.name,
+                sku: p.sku ?? "",
+                size: "—",
+                qty: p.stock,
+                price: p.price,
+                costPrice: p.costPrice ?? 0,
+              },
+            ],
+      )
+      .sort((a, b) => b.qty * b.price - a.qty * a.price)
       .slice(0, 50)
-      .map((p) => [
-        p.name,
-        p.sku ?? "",
-        p.stock,
-        p.price.toFixed(2),
-        (p.stock * p.price).toFixed(2),
-        ...(canViewCost ? [((p.costPrice ?? 0) * p.stock).toFixed(2)] : []),
+      .map((row) => [
+        row.name,
+        row.sku,
+        row.size,
+        row.qty,
+        row.price.toFixed(2),
+        (row.qty * row.price).toFixed(2),
+        ...(canViewCost ? [(row.costPrice * row.qty).toFixed(2)] : []),
       ]);
 
     const customerRows = [...customers]
@@ -128,9 +164,9 @@ export function ReportsScreen() {
       {
         id: "products",
         name: "Product Performance",
-        desc: "Top sellers by revenue from completed orders",
+        desc: "Top sellers by revenue from completed orders, grouped by product and size",
         icon: "📦",
-        headers: ["Product", "Units sold", "Revenue (NGN)"],
+        headers: ["Product", "Size", "Units sold", "Revenue (NGN)"],
         rows: productRows,
       },
       {
@@ -145,10 +181,10 @@ export function ReportsScreen() {
         id: "inventory",
         name: "Inventory Valuation",
         desc: canViewCost
-          ? "Stock value at retail and at cost, highest first"
-          : "Stock value at retail price, highest first",
+          ? "Stock value at retail and at cost, highest first; sized products split by size"
+          : "Stock value at retail price, highest first; sized products split by size",
         icon: "🏪",
-        headers: ["Product", "SKU", "On hand", "Price (NGN)", "Retail value (NGN)", ...(canViewCost ? ["Cost value (NGN)"] : [])],
+        headers: ["Product", "SKU", "Size", "On hand", "Price (NGN)", "Retail value (NGN)", ...(canViewCost ? ["Cost value (NGN)"] : [])],
         rows: inventoryRows,
       },
       {
