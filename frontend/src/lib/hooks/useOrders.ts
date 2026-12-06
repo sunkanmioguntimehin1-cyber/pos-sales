@@ -49,6 +49,9 @@ export function useCreateOrder() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    // Never auto-retry a sale: the idempotency key makes a manual retry
+    // safe, but a silent retry loop could mask a real failure at the till.
+    retry: false,
     mutationFn: (data: CreateOrderData) => ordersApi.create(data),
     onSuccess: (data) => {
       toast.success(`Order ${data.orderNumber} created successfully!`);
@@ -81,5 +84,13 @@ export function useUpdateOrderStatus() {
       // A restock also reverses the customer's visit count and spend.
       queryClient.invalidateQueries({ queryKey: ['customers'] });
     },
+  });
+}
+
+export function useEmailReceipt() {
+  return useMutation({
+    retry: false,
+    mutationFn: ({ orderId, email }: { orderId: string; email?: string }) =>
+      ordersApi.emailReceipt(orderId, email),
   });
 }

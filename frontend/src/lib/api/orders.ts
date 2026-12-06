@@ -24,6 +24,18 @@ export interface PopulatedNameRef {
   name: string;
 }
 
+/** One recorded leg of how a sale was paid (server-validated). */
+export interface OrderPayment {
+  method: 'cash' | 'transfer' | 'pos';
+  amount: number;
+  bankId?: string;
+  bankName?: string;
+  terminalId?: string;
+  terminalName?: string;
+  reference?: string;
+  changeDue?: number;
+}
+
 export interface Order {
   id: string;
   _id?: string;
@@ -37,6 +49,11 @@ export interface Order {
   discountRate?: number;
   total: number;
   paymentMethod?: string;
+  /** Recorded payment legs; absent/empty on orders placed before Pass A. */
+  payments?: OrderPayment[];
+  changeDue?: number;
+  receiptEmailedAt?: string;
+  receiptEmailRecipient?: string;
   status: 'pending' | 'completed' | 'cancelled' | 'refunded';
   /**
    * Populated into these three fields by the backend, so they arrive as objects
@@ -49,16 +66,27 @@ export interface Order {
   createdAt: string;
 }
 
+/**
+ * Checkout payload (Pass A): intent only. The server prices the sale from
+ * real product prices + store tax/discount settings and validates the
+ * payment lines against its own total — client money figures are not sent.
+ */
 export interface CreateOrderData {
-  items: OrderItem[];
-  subtotal: number;
-  tax: number;
-  /** Discount amount deducted from the tax-inclusive total. */
-  discount?: number;
-  /** The store discount rate (%) that produced `discount`. */
-  discountRate?: number;
-  total: number;
-  paymentMethod?: string;
+  items: { productId: string; quantity: number }[];
+  /** One line per payment method; split sales send every line. */
+  payments: {
+    method: 'cash' | 'transfer' | 'pos';
+    amount: number;
+    bankId?: string;
+    terminalId?: string;
+    reference?: string;
+  }[];
+  /** Apply the store-configured discount rate (needs pos:discount). */
+  applyDiscount?: boolean;
+  /** false waives tax for this sale (needs pos:discount when tax is due). */
+  taxEnabled?: boolean;
+  /** One UUID per checkout attempt; retries reuse it, a new sale mints one. */
+  idempotencyKey?: string;
   /** Attributes the sale to this staff member instead of the logged-in user. */
   staffId?: string;
   customerId?: string;
@@ -114,6 +142,14 @@ export const ordersApi = {
   create: (data: CreateOrderData) => 
     api.post<{ order: Order }>('/api/orders', data).then(res => res.data.order),
   
+  emailReceipt: (orderId: string, email?: string) =>
+    api
+      .post<{ message: string; recipient: string; emailedAt: string; order: Order }>(
+        `/api/orders/${orderId}/email-receipt`,
+        email ? { email } : {},
+      )
+      .then(res => res.data),
+
   updateStatus: (orderId: string, status: Order['status']) => 
     api.put<{ order: Order }>(`/api/orders/${orderId}/status`, { status }).then(res => res.data.order),
 };
