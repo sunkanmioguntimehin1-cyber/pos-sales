@@ -19,6 +19,26 @@ const orderItemSchema = new Schema({
   locationId: { type: Schema.Types.ObjectId, ref: 'Branch' },
 }, { _id: false });
 
+/**
+ * One recorded leg of how a sale was paid (Pass A). Amounts are validated
+ * server-side against the server-computed total before the order is saved;
+ * bank/terminal names are snapshots from Settings at sale time so history
+ * and reconciliation stay truthful after Settings change. `changeDue` is
+ * only ever set on a cash line that overpaid. Orders placed before this
+ * existed simply have no payments array and keep their paymentMethod label.
+ */
+const orderPaymentSchema = new Schema({
+  method: { type: String, enum: ['cash', 'transfer', 'pos'], required: true },
+  amount: { type: Number, required: true, min: 0 },
+  bankId: { type: String, trim: true, maxlength: 100 },
+  bankName: { type: String, trim: true, maxlength: 80 },
+  terminalId: { type: String, trim: true, maxlength: 100 },
+  terminalName: { type: String, trim: true, maxlength: 80 },
+  /** Optional transfer/card reference the cashier keyed in. */
+  reference: { type: String, trim: true, maxlength: 100 },
+  changeDue: { type: Number, default: 0, min: 0 },
+}, { _id: false });
+
 const orderSchema = new Schema(
   {
     orderNumber: { type: String, required: true, unique: true },
@@ -29,16 +49,31 @@ const orderSchema = new Schema(
      * Discount actually given on this sale: the amount deducted from the
      * tax-inclusive total, plus the store rate (%) that produced it. Stored so
      * receipts, order history and reports can show what was given up rather
-     * than only the net total.
+     * than only the net total. Both are computed server-side from Settings.
      */
     discount: { type: Number, default: 0, min: 0 },
     discountRate: { type: Number, default: 0, min: 0, max: 100 },
     total: { type: Number, required: true, min: 0 },
+    /** Display label generated server-side from `payments` (back-compat). */
     paymentMethod: { type: String },
-    status: { 
-      type: String, 
-      enum: ['pending', 'completed', 'cancelled', 'refunded'], 
-      default: 'completed' 
+    payments: { type: [orderPaymentSchema], default: () => [] },
+    /** Total cash change handed back on this sale (sum of payment changeDue). */
+    changeDue: { type: Number, default: 0, min: 0 },
+    /**
+     * Client-generated key for one checkout attempt. A retry/double-submit
+     * with the same key returns this order instead of selling twice; the
+     * same key with a different payload is a 409. Sparse unique index below.
+     */
+    idempotencyKey: { type: String, trim: true, maxlength: 128 },
+    /** Hash of the canonical checkout payload, to detect key reuse. */
+    idempotencyFingerprint: { type: String },
+    /** When a receipt was last emailed, and to whom (manual send only). */
+    receiptEmailedAt: { type: Date },
+    receiptEmailRecipient: { type: String, trim: true, maxlength: 254 },
+    status: {
+      type: String,
+      enum: ['pending', 'completed', 'cancelled', 'refunded'],
+      default: 'completed'
     },
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
     staffId: { type: Schema.Types.ObjectId, ref: 'Staff', required: true },
@@ -52,7 +87,23 @@ orderSchema.index({ status: 1 });
 orderSchema.index({ createdAt: -1 });
 orderSchema.index({ staffId: 1 });
 orderSchema.index({ customerId: 1 });
+orderSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 
 applyIdVirtual(orderSchema);
 
 export const Order = mongoose.model('Order', orderSchema);
+
+// Same dirty-data guard as Product/StockTransfer: if duplicate idempotency
+// keys already exist, index creation fails loudly but must not crash boot.
+Order.on('index', (error) => {
+  if (error) {
+    console.error(
+      '❌ Order index creation failed — duplicate idempotency keys probably ' +
+      'already exist. The server keeps running, but order idempotency is NOT ' +
+      `enforced by the database until duplicates are removed and the server restarted. (${error.message})`
+    );
+  }
+});
+Order.init().catch((error) => {
+  console.error(`❌ Order indexes not ready: ${error.message}`);
+});

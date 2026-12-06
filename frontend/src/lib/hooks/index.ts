@@ -9,7 +9,7 @@ export {
   getProductCategoryName, getProductCategoryId,
 } from './useProducts';
 export {
-  useOrders, useOrdersPaged, useOrder, useCreateOrder, useUpdateOrderStatus, type Order,
+  useOrders, useOrdersPaged, useOrder, useCreateOrder, useUpdateOrderStatus, useEmailReceipt, type Order,
   getOrderCustomerName, getOrderStaffName, getOrderBranchName,
 } from './useOrders';
 export { useCustomers, useCustomersPaged, useCustomer, useCreateCustomer, useUpdateCustomer, useDeleteCustomer, type Customer } from './useCustomers';

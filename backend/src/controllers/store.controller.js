@@ -217,43 +217,29 @@ function presentTerminal(terminal) {
  *   with `provider` mapped from the type and an empty `terminalId`.
  * - Legacy boolean flags are never presented.
  */
-function presentStore(store) {
-  const obj = store.toObject();
-  const pm = isPlainObject(obj.settings?.paymentMethods) ? obj.settings.paymentMethods : {};
+/** Payment-method config in the current contract shape (legacy migrated). */
+export function presentPaymentMethods(pmInput) {
+  const pm = isPlainObject(pmInput) ? pmInput : {};
   const transfer = isPlainObject(pm.transfer) ? pm.transfer : {};
   const pos = isPlainObject(pm.pos) ? pm.pos : {};
-
   let banks = Array.isArray(transfer.banks) ? transfer.banks.map(presentBank) : [];
   if (banks.length === 0) {
-    if (transfer.gtb === true) {
-      banks.push({
-        id: 'legacy-gtb',
-        bankName: 'GTBank',
-        accountName: '',
-        accountNumber: '',
-        enabled: true,
-      });
-    }
-    if (transfer.firstbank === true) {
-      banks.push({
-        id: 'legacy-firstbank',
-        bankName: 'FirstBank',
-        accountName: '',
-        accountNumber: '',
-        enabled: true,
-      });
-    }
+    if (transfer.gtb === true) banks.push({ id: 'legacy-gtb', bankName: 'GTBank', accountName: '', accountNumber: '', enabled: true });
+    if (transfer.firstbank === true) banks.push({ id: 'legacy-firstbank', bankName: 'FirstBank', accountName: '', accountNumber: '', enabled: true });
   }
-
   const terminals = Array.isArray(pos.terminals) ? pos.terminals.map(presentTerminal) : [];
+  return {
+    cash: pm.cash !== false,
+    transfer: { enabled: transfer.enabled !== false, banks },
+    pos: { enabled: pos.enabled !== false, terminals },
+  };
+}
 
+function presentStore(store) {
+  const obj = store.toObject();
   obj.settings = {
     ...obj.settings,
-    paymentMethods: {
-      cash: pm.cash !== false,
-      transfer: { enabled: transfer.enabled !== false, banks },
-      pos: { enabled: pos.enabled !== false, terminals },
-    },
+    paymentMethods: presentPaymentMethods(obj.settings?.paymentMethods),
   };
   return obj;
 }
