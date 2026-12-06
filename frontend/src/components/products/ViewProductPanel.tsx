@@ -1,7 +1,9 @@
 'use client';
 import { SidePanel } from '@/components/ui/SidePanel';
 import { SectionBar } from '@/components/shared/SectionBar';
+import toast from 'react-hot-toast';
 import { Barcode } from '@/components/ui/Barcode';
+import { printBarcodeLabel } from '@/lib/utils/barcodeLabel';
 import { Product, getProductCategoryName } from '@/lib/api/products';
 
 interface ViewProductPanelProps {
@@ -38,6 +40,14 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
 
   const handleClose = () => {
     onClose();
+  };
+
+  const handlePrintLabel = () => {
+    if (!product?.barcode) return;
+    const printed = printBarcodeLabel({ name: product.name, price: product.price, barcode: product.barcode });
+    if (!printed) {
+      toast.error('Pop-up blocked — allow pop-ups to print the barcode label');
+    }
   };
 
   return (
@@ -85,12 +95,21 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
             <div className="col-span-2 bg-[var(--surface-2)] border border-[var(--border)] rounded-lg p-3">
               <div className="form-label">Barcode</div>
               {product.barcode ? (
-                <div className="flex items-center gap-3">
-                  <Barcode value={product.barcode} height={34} width={1.5} displayValue />
+                <div className="flex items-center gap-3 flex-wrap">
+                  <span className="bg-white rounded-md inline-flex">
+                    <Barcode value={product.barcode} height={34} width={1.5} displayValue />
+                  </span>
                   <span className="text-[11px] text-muted font-mono">{product.barcode}</span>
+                  <button
+                    type="button"
+                    onClick={handlePrintLabel}
+                    className="h-8 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] rounded-lg text-[12px] font-semibold transition-all"
+                  >
+                    Print label
+                  </button>
                 </div>
               ) : (
-                <div className="text-[13px] text-[var(--text)] font-medium">-</div>
+                <div className="text-[13px] text-[var(--text)] font-medium">No barcode — edit the product to generate one</div>
               )}
             </div>
           </div>

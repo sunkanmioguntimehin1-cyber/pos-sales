@@ -2,8 +2,10 @@
 import { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { Modal } from '@/components/ui/Modal';
+import toast from 'react-hot-toast';
 import { ProductForm, ProductFormData, emptyFormData } from './ProductForm';
-import { generateBarcode } from '@/lib/utils/barcode';
+import { generateUniqueBarcode, barcodeFormatError } from '@/lib/utils/barcode';
+import { productsApi } from '@/lib/api/products';
 
 interface AddProductFormData {
   name: string;
@@ -28,7 +30,18 @@ interface AddProductModalProps {
   onClose: () => void;
   /** Whether the user may enter cost, overhead and operating costs. */
   canViewCost?: boolean;
-  onAdd: (product: AddProductFormData) => void;
+  /**
+   * Creates the product. Must reject on failure (e.g. a 409 duplicate
+   * barcode) so the modal can stay open / auto-regenerate instead of
+   * closing as if the product had been saved.
+   */
+  onAdd: (product: AddProductFormData) => Promise<unknown>;
+}
+
+/** Extracts HTTP status + server message from an axios-style error. */
+function apiError(error: unknown): { status?: number; message?: string } {
+  const err = error as { response?: { status?: number; data?: { error?: string } } };
+  return { status: err?.response?.status, message: err?.response?.data?.error };
 }
 
 const generateProductCode = (): string => {
@@ -40,6 +53,12 @@ const generateProductCode = (): string => {
 export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: AddProductModalProps) {
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [barcode, setBarcode] = useState<string>('');
+  // 'auto' = we generated it (safe to silently regenerate on a clash);
+  // 'manual' = typed/scanned manufacturer code (never change it for them).
+  const [barcodeSource, setBarcodeSource] = useState<'auto' | 'manual'>('auto');
+  const [barcodeError, setBarcodeError] = useState<string | null>(null);
+  const [barcodeNotice, setBarcodeNotice] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   
   const {
     control,
@@ -66,9 +85,26 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
       // Fresh scannable EAN-13 barcode each time the Add form opens. The
       // backend falls back to generating one too, for products created via
       // other flows (e.g. Inventory).
-      setBarcode(generateBarcode());
+      setBarcode(generateUniqueBarcode());
+      setBarcodeSource('auto');
+      setBarcodeError(null);
+      setBarcodeNotice(null);
     }
   }, [isOpen]);
+
+  const handleBarcodeChange = (value: string) => {
+    setBarcode(value);
+    setBarcodeSource('manual');
+    setBarcodeError(null);
+    setBarcodeNotice(null);
+  };
+
+  const handleRegenerateBarcode = () => {
+    setBarcode((current) => generateUniqueBarcode([current.trim()]));
+    setBarcodeSource('auto');
+    setBarcodeError(null);
+    setBarcodeNotice('New barcode generated.');
+  };
 
   const validateForm = (data: ProductFormData): boolean => {
     let hasErrors = false;
@@ -93,8 +129,15 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
     return !hasErrors;
   };
 
-  const onSubmit = (formData: ProductFormData) => {
-    if (!validateForm(formData)) return;
+  const onSubmit = async (formData: ProductFormData) => {
+    if (!validateForm(formData) || isSubmitting) return;
+
+    const formatError = barcodeFormatError(barcode);
+    if (formatError) {
+      setBarcodeError(formatError);
+      return;
+    }
+    setBarcodeError(null);
 
     const sellingPrice = parseFloat(formData.sellingPrice);
     const cost = parseFloat(formData.cost);
@@ -102,14 +145,16 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
     const overheadCost = parseFloat(formData.overheadCost);
     const operatingCost = parseFloat(formData.operatingCost);
 
-    onAdd({
-      // Reuse the code shown in the form rather than generating a second one.
-      productCode: formData.productCode.trim() || generateProductCode(),
+    // Reuse the code shown in the form rather than generating a second one
+    // (computed once so a barcode-clash retry keeps the same SKU).
+    const productCode = formData.productCode.trim() || generateProductCode();
+    const payload = (barcodeValue: string): AddProductFormData => ({
+      productCode,
       name: formData.name,
       description: formData.description.trim(),
       size: formData.size.trim(),
       colour: formData.colour.trim(),
-      barcode,
+      barcode: barcodeValue,
       sellingPrice,
       cost: canViewCost ? cost : undefined,
       overheadCost: Number.isNaN(overheadCost) ? undefined : overheadCost,
@@ -121,13 +166,74 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
       image: imagePreview || undefined,
     });
 
-    handleClose();
+    setIsSubmitting(true);
+    try {
+      let barcodeValue = barcode.trim();
+
+      // Courtesy clash check against the catalogue before submitting. A
+      // manual (manufacturer) barcode that is taken is an error the user
+      // must resolve; an auto-generated one is simply regenerated, with
+      // the user told, so they never see a duplicate-barcode failure for a
+      // code they did not choose. The backend 409 below covers races this
+      // check cannot see.
+      try {
+        const clash = await productsApi.findByBarcode(barcodeValue);
+        if (clash) {
+          if (barcodeSource === 'manual') {
+            setBarcodeError(`Barcode "${barcodeValue}" already belongs to "${clash.name}"`);
+            return;
+          }
+          barcodeValue = generateUniqueBarcode([barcodeValue]);
+          setBarcode(barcodeValue);
+          setBarcodeNotice('That barcode was already in use, so a new one was generated.');
+          toast.success('Barcode was already in use — a new one was generated');
+        }
+      } catch {
+        // Lookup failed (e.g. offline): fall through and let the create
+        // itself surface any real error; uniqueness is enforced server-side.
+      }
+
+      try {
+        await onAdd(payload(barcodeValue));
+      } catch (error) {
+        const { status, message } = apiError(error);
+        const isBarcodeClash = status === 409 && /barcode/i.test(message ?? '');
+        if (isBarcodeClash && barcodeSource === 'auto') {
+          // Lost a race with a concurrent create: regenerate once and retry.
+          barcodeValue = generateUniqueBarcode([barcodeValue]);
+          setBarcode(barcodeValue);
+          setBarcodeNotice('That barcode was already in use, so a new one was generated.');
+          toast.success('Barcode was already in use — a new one was generated');
+          await onAdd(payload(barcodeValue));
+        } else if (isBarcodeClash) {
+          setBarcodeError(message ?? 'That barcode is already in use');
+          return;
+        } else {
+          // Other failures are already toasted by the API interceptor;
+          // keep the form open with the user's input intact.
+          return;
+        }
+      }
+
+      handleClose();
+    } catch (error) {
+      const { status, message } = apiError(error);
+      if (status === 409 && /barcode/i.test(message ?? '')) {
+        setBarcodeError(message ?? 'That barcode is already in use');
+      }
+      // Otherwise the interceptor has toasted the failure; stay open.
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleClose = () => {
     reset(emptyFormData);
     setImagePreview(null);
     setBarcode('');
+    setBarcodeSource('auto');
+    setBarcodeError(null);
+    setBarcodeNotice(null);
     onClose();
   };
 
@@ -145,11 +251,12 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
           >
             Cancel
           </button>
-          <button 
-            onClick={handleSubmit(onSubmit)} 
-            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
+          <button
+            onClick={handleSubmit(onSubmit)}
+            disabled={isSubmitting}
+            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            Add Product
+            {isSubmitting ? 'Adding…' : 'Add Product'}
           </button>
         </>
       }
@@ -162,6 +269,10 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
         showTax
         canViewCost={canViewCost}
         barcode={barcode}
+        onBarcodeChange={handleBarcodeChange}
+        onRegenerateBarcode={handleRegenerateBarcode}
+        barcodeError={barcodeError}
+        barcodeNotice={barcodeNotice}
       />
     </Modal>
   );
