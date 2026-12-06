@@ -8,6 +8,13 @@ export interface PopulatedCategory {
   color: string;
 }
 
+export interface ProductSizeStock {
+  size: string;
+  quantity: number;
+}
+
+export type ProductSex = '' | 'female' | 'male';
+
 export interface Product {
   id: string;
   _id?: string;
@@ -16,6 +23,9 @@ export interface Product {
   barcode?: string;
   description?: string;
   size?: string;
+  sex?: ProductSex;
+  /** Per-size quantity breakdown. When present, total stock is the sum. */
+  sizeStocks?: ProductSizeStock[];
   colour?: string;
   price: number;
   costPrice?: number;
@@ -75,6 +85,8 @@ export interface CreateProductData {
   barcode?: string;
   description?: string;
   size?: string;
+  sex?: ProductSex;
+  sizeStocks?: ProductSizeStock[];
   colour?: string;
   price: number;
   costPrice?: number;

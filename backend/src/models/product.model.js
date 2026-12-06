@@ -1,6 +1,14 @@
 import mongoose, { Schema } from 'mongoose';
 import { applyIdVirtual } from './plugins/applyIdVirtual.js';
 
+const sizeStockSchema = new Schema(
+  {
+    size: { type: String, required: true, trim: true },
+    quantity: { type: Number, required: true, min: 0, default: 0 },
+  },
+  { _id: false }
+);
+
 const productSchema = new Schema(
   {
     name: { type: String, required: true, trim: true },
@@ -8,6 +16,10 @@ const productSchema = new Schema(
     barcode: { type: String, trim: true },
     description: { type: String, trim: true },
     size: { type: String, trim: true },
+    // Captured at product creation: 'female' | 'male' | '' (custom/unspecified).
+    sex: { type: String, trim: true, enum: ['', 'female', 'male'], default: '' },
+    // Optional per-size quantity breakdown. When present, total stock is the sum.
+    sizeStocks: { type: [sizeStockSchema], default: undefined },
     colour: { type: String, trim: true },
     price: { type: Number, required: true, min: 0 },
     costPrice: { type: Number, min: 0 },

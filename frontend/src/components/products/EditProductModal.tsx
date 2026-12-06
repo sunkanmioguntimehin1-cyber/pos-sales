@@ -2,7 +2,7 @@
 import { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { Modal } from '@/components/ui/Modal';
-import { ProductForm, ProductFormData } from './ProductForm';
+import { ProductForm, ProductFormData, parseLegacySize } from './ProductForm';
 import { Product, getProductCategoryId, productsApi } from '@/lib/api/products';
 import { generateUniqueBarcode, barcodeFormatError } from '@/lib/utils/barcode';
 
@@ -11,6 +11,8 @@ interface EditProductFormData {
   name: string;
   description: string;
   size: string;
+  sex?: '' | 'female' | 'male';
+  sizeStocks?: { size: string; quantity: number }[];
   colour: string;
   barcode: string;
   sellingPrice: number;
@@ -49,6 +51,8 @@ const defaultFormData: ProductFormData = {
   category: '',
   description: '',
   size: '',
+  sex: '',
+  sizeStocks: [],
   colour: '',
   sellingPrice: '',
   cost: '',
@@ -95,6 +99,12 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
 
   useEffect(() => {
     if (product) {
+      const hasSizeStocks = (product.sex === 'female' || product.sex === 'male')
+        && Array.isArray(product.sizeStocks)
+        && product.sizeStocks.length > 0;
+      const sex = hasSizeStocks ? (product.sex as 'female' | 'male') : '';
+      const sizeStocks = hasSizeStocks ? (product.sizeStocks || []) : [];
+
       reset({
         productCodeType: 'manual',
         productCode: product.sku || '',
@@ -102,6 +112,8 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
         category: getProductCategoryId(product) || '',
         description: product.description || '',
         size: product.size || '',
+        sex,
+        sizeStocks,
         colour: product.colour || '',
         sellingPrice: product.price.toString(),
         cost: (product.costPrice || 0).toString(),
@@ -191,19 +203,26 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
         }
       }
 
+      const sizeStocks = (formData.sex === 'female' || formData.sex === 'male')
+        ? (formData.sizeStocks || []).map((entry) => ({ size: String(entry.size), quantity: Math.max(0, Math.floor(Number(entry.quantity) || 0)) }))
+        : undefined;
+      const computedStock = sizeStocks ? sizeStocks.reduce((sum, entry) => sum + entry.quantity, 0) : stock;
+
       await onUpdate(product.id, {
         // Reuse the code shown in the form rather than generating a second one.
         productCode: formData.productCode.trim() || generateProductCode(),
         name: formData.name,
         description: formData.description.trim(),
         size: formData.size.trim(),
+        sex: (formData.sex === 'female' || formData.sex === 'male') ? formData.sex : '',
+        sizeStocks,
         colour: formData.colour.trim(),
         barcode: barcodeValue,
         sellingPrice,
         cost: canViewCost ? cost : undefined,
         overheadCost: canViewCost && !Number.isNaN(overheadCost) ? overheadCost : undefined,
         operatingCost: canViewCost && !Number.isNaN(operatingCost) ? operatingCost : undefined,
-        stock,
+        stock: computedStock,
         categoryId: formData.category || undefined,
         isActive: formData.status !== 'inactive',
         image: imagePreview || undefined,
@@ -260,6 +279,7 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
           key={product.id}
           control={control}
           errors={errors}
+          setValue={setValue}
           imagePreview={imagePreview}
           setImagePreview={setImagePreview}
           isEdit
