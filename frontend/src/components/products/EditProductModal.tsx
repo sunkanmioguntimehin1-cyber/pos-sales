@@ -3,7 +3,8 @@ import { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { Modal } from '@/components/ui/Modal';
 import { ProductForm, ProductFormData } from './ProductForm';
-import { Product, getProductCategoryId } from '@/lib/api/products';
+import { Product, getProductCategoryId, productsApi } from '@/lib/api/products';
+import { generateUniqueBarcode, barcodeFormatError } from '@/lib/utils/barcode';
 
 interface EditProductFormData {
   productCode: string;
@@ -11,6 +12,7 @@ interface EditProductFormData {
   description: string;
   size: string;
   colour: string;
+  barcode: string;
   sellingPrice: number;
   cost?: number;
   overheadCost?: number;
@@ -27,7 +29,17 @@ interface EditProductModalProps {
   product: Product | null;
   /** Whether the user may view/edit cost, overhead and operating costs. */
   canViewCost?: boolean;
-  onUpdate: (productId: string, productData: EditProductFormData) => void;
+  /**
+   * Updates the product. Must reject on failure (e.g. a 409 duplicate
+   * barcode) so the modal stays open instead of closing as if saved.
+   */
+  onUpdate: (productId: string, productData: EditProductFormData) => Promise<unknown>;
+}
+
+/** Extracts HTTP status + server message from an axios-style error. */
+function apiError(error: unknown): { status?: number; message?: string } {
+  const err = error as { response?: { status?: number; data?: { error?: string } } };
+  return { status: err?.response?.status, message: err?.response?.data?.error };
 }
 
 const defaultFormData: ProductFormData = {
@@ -56,6 +68,10 @@ const generateProductCode = (): string => {
 
 export function EditProductModal({ isOpen, onClose, product, canViewCost = true, onUpdate }: EditProductModalProps) {
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [barcode, setBarcode] = useState<string>('');
+  const [barcodeError, setBarcodeError] = useState<string | null>(null);
+  const [barcodeNotice, setBarcodeNotice] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   
   const {
     control,
@@ -99,8 +115,25 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
         image: null,
       });
       setImagePreview(product.image || null);
+      // Show the stored barcode; legacy products without one get a fresh
+      // generated EAN-13 (saved only if the user saves the edit).
+      setBarcode(product.barcode || generateUniqueBarcode());
+      setBarcodeError(null);
+      setBarcodeNotice(product.barcode ? null : 'No barcode was stored for this product — one has been generated.');
     }
   }, [product, reset]);
+
+  const handleBarcodeChange = (value: string) => {
+    setBarcode(value);
+    setBarcodeError(null);
+    setBarcodeNotice(null);
+  };
+
+  const handleRegenerateBarcode = () => {
+    setBarcode((current) => generateUniqueBarcode([current.trim()]));
+    setBarcodeError(null);
+    setBarcodeNotice('New barcode generated — it replaces the stored one when you save.');
+  };
 
   const validateForm = (data: ProductFormData): boolean => {
     let hasErrors = false;
@@ -125,8 +158,16 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
     return !hasErrors;
   };
 
-  const onSubmit = (formData: ProductFormData) => {
-    if (!validateForm(formData) || !product) return;
+  const onSubmit = async (formData: ProductFormData) => {
+    if (!validateForm(formData) || !product || isSubmitting) return;
+
+    const barcodeValue = barcode.trim();
+    const formatError = barcodeFormatError(barcodeValue);
+    if (formatError) {
+      setBarcodeError(formatError);
+      return;
+    }
+    setBarcodeError(null);
 
     const sellingPrice = parseFloat(formData.sellingPrice);
     const cost = parseFloat(formData.cost);
@@ -134,29 +175,59 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
     const overheadCost = parseFloat(formData.overheadCost);
     const operatingCost = parseFloat(formData.operatingCost);
 
-    onUpdate(product.id, {
-      // Reuse the code shown in the form rather than generating a second one.
-      productCode: formData.productCode.trim() || generateProductCode(),
-      name: formData.name,
-      description: formData.description.trim(),
-      size: formData.size.trim(),
-      colour: formData.colour.trim(),
-      sellingPrice,
-      cost: canViewCost ? cost : undefined,
-      overheadCost: canViewCost && !Number.isNaN(overheadCost) ? overheadCost : undefined,
-      operatingCost: canViewCost && !Number.isNaN(operatingCost) ? operatingCost : undefined,
-      stock,
-      categoryId: formData.category || undefined,
-      isActive: formData.status !== 'inactive',
-      image: imagePreview || undefined,
-    });
+    setIsSubmitting(true);
+    try {
+      // Courtesy clash check (excluding this product) so a duplicate is
+      // reported inline; the backend 409 remains the real enforcement.
+      if (barcodeValue !== (product.barcode || '')) {
+        try {
+          const clash = await productsApi.findByBarcode(barcodeValue);
+          if (clash && clash.id !== product.id) {
+            setBarcodeError(`Barcode "${barcodeValue}" already belongs to "${clash.name}"`);
+            return;
+          }
+        } catch {
+          // Lookup failed: let the update itself surface any real error.
+        }
+      }
 
-    handleClose();
+      await onUpdate(product.id, {
+        // Reuse the code shown in the form rather than generating a second one.
+        productCode: formData.productCode.trim() || generateProductCode(),
+        name: formData.name,
+        description: formData.description.trim(),
+        size: formData.size.trim(),
+        colour: formData.colour.trim(),
+        barcode: barcodeValue,
+        sellingPrice,
+        cost: canViewCost ? cost : undefined,
+        overheadCost: canViewCost && !Number.isNaN(overheadCost) ? overheadCost : undefined,
+        operatingCost: canViewCost && !Number.isNaN(operatingCost) ? operatingCost : undefined,
+        stock,
+        categoryId: formData.category || undefined,
+        isActive: formData.status !== 'inactive',
+        image: imagePreview || undefined,
+      });
+
+      handleClose();
+    } catch (error) {
+      const { status, message } = apiError(error);
+      if (status === 409 && /barcode/i.test(message ?? '')) {
+        setBarcodeError(message ?? 'That barcode is already in use');
+      }
+      // Other failures are already toasted by the API interceptor; keep
+      // the form open with the user's input intact.
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleClose = () => {
     reset(defaultFormData);
     setImagePreview(null);
+    setBarcode('');
+    setBarcodeError(null);
+    setBarcodeNotice(null);
     onClose();
   };
 
@@ -174,11 +245,12 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
           >
             Cancel
           </button>
-          <button 
-            onClick={handleSubmit(onSubmit)} 
-            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
+          <button
+            onClick={handleSubmit(onSubmit)}
+            disabled={isSubmitting}
+            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            Save Changes
+            {isSubmitting ? 'Saving…' : 'Save Changes'}
           </button>
         </>
       }
@@ -191,7 +263,11 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
           setImagePreview={setImagePreview}
           isEdit
           canViewCost={canViewCost}
-          barcode={product.barcode}
+          barcode={barcode}
+          onBarcodeChange={handleBarcodeChange}
+          onRegenerateBarcode={handleRegenerateBarcode}
+          barcodeError={barcodeError}
+          barcodeNotice={barcodeNotice}
         />
       )}
     </Modal>
