@@ -283,10 +283,23 @@ export function POSTerminalScreen() {
   const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
   const [completedSaleData, setCompletedSaleData] = useState<{
+    orderId: string;
     orderNumber: string;
     paymentMethod: string;
     staffName: string;
+    // Server-computed figures/lines — the receipt shows these, not the
+    // till's own arithmetic, so what the customer sees is what was saved.
+    subtotal: number;
+    tax: number;
+    discount: number;
+    discountRate: number;
+    total: number;
+    lines: { name: string; quantity: number; unitPrice: number; totalPrice: number }[];
   } | null>(null);
+  // One idempotency key per checkout attempt: reused when the exact same
+  // payload is retried (double-tap, lost response), reminted when the sale
+  // changes or completes, so a retry can never create a second order.
+  const checkoutKeyRef = useRef<{ key: string; fingerprint: string } | null>(null);
 
   // Out-of-stock products stay visible (greyed, not addable) so the cashier
   // can answer "do you have X?" without wondering where it went.
@@ -345,6 +358,7 @@ export function POSTerminalScreen() {
     setTaxEnabled(true);
     setDiscountEnabled(false);
     setCompletedSaleData(null);
+    checkoutKeyRef.current = null;
     setIsReceiptModalOpen(false);
   };
 
@@ -409,7 +423,8 @@ export function POSTerminalScreen() {
     setIsStaffModalOpen(true);
   };
 
-  /** Human-readable summary of whichever payment mix is active. */
+  /** Human-readable summary of whichever payment mix is active (display only;
+      the server generates the stored label from the validated payments). */
   const buildPaymentLabel = () => {
     if (payView === 'cash') return change > 0 ? `Cash · Change ${formatMoney(change)}` : 'Cash';
     if (payView === 'transfer' && selectedBank) return `Transfer (${selectedBank.bankName})`;
@@ -418,40 +433,72 @@ export function POSTerminalScreen() {
     return 'Cash';
   };
 
+  /** Structured payment lines for the server to validate and record. */
+  const buildPaymentLines = () => {
+    if (payView === 'cash') return [{ method: 'cash' as const, amount: round2(cashNum) }];
+    if (payView === 'transfer' && selectedBank) {
+      return [{ method: 'transfer' as const, amount: round2(total), bankId: selectedBank.id }];
+    }
+    if (payView === 'pos' && selectedTerminal) {
+      return [{ method: 'pos' as const, amount: round2(total), terminalId: selectedTerminal.id }];
+    }
+    if (payView === 'split') {
+      return splitLines.map((line) => ({
+        method: line.method,
+        amount: round2(parseAmount(line.amount)),
+        ...(line.method === 'transfer' ? { bankId: line.bankId } : {}),
+        ...(line.method === 'pos' ? { terminalId: line.terminalId } : {}),
+      }));
+    }
+    return [{ method: 'cash' as const, amount: round2(total) }];
+  };
+
   const handleStaffSelect = async (staff: Staff) => {
     setIsStaffModalOpen(false);
 
-    // Round the totals before sending: money stored as 6.0000000001 in Mongo
-    // would fail the schema's min checks downstream and skew reports.
-    const orderSubtotal = round2(subtotal);
-    const orderTax = round2(tax);
-    const orderTotal = round2(total);
-    const paymentLabel = buildPaymentLabel();
+    // Intent only (Pass A): the server prices the sale from real product
+    // prices + store tax/discount settings and validates these payment
+    // lines against its own total. No client money figures are sent.
+    const payload = {
+      items: cart.map(item => ({ productId: item.id, quantity: item.qty })),
+      payments: buildPaymentLines(),
+      applyDiscount: discountEnabled && canDiscount,
+      taxEnabled: taxEnabled || !canDiscount,
+      staffId: staff.id,
+      customerId: selectedCustomer?.id,
+      branchId: activeBranch?.id,
+    };
+    const fingerprint = JSON.stringify(payload);
+    if (!checkoutKeyRef.current || checkoutKeyRef.current.fingerprint !== fingerprint) {
+      checkoutKeyRef.current = {
+        key: globalThis.crypto?.randomUUID?.() ?? `pos-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`,
+        fingerprint,
+      };
+    }
 
     try {
       const order = await createOrder.mutateAsync({
-        items: cart.map(item => ({
-          productId: item.id,
-          productName: item.name,
-          quantity: item.qty,
-          unitPrice: item.price,
-          totalPrice: round2(item.price * item.qty),
-        })),
-        subtotal: orderSubtotal,
-        tax: orderTax,
-        discount: round2(discountAmount),
-        discountRate: discountEnabled && canDiscount ? discountRate : 0,
-        total: orderTotal,
-        paymentMethod: paymentLabel,
-        staffId: staff.id,
-        customerId: selectedCustomer?.id,
-        branchId: activeBranch?.id,
+        ...payload,
+        idempotencyKey: checkoutKeyRef.current.key,
       });
+      checkoutKeyRef.current = null;
 
       setCompletedSaleData({
+        orderId: order.id,
         orderNumber: order.orderNumber,
-        paymentMethod: paymentLabel,
+        paymentMethod: order.paymentMethod || buildPaymentLabel(),
         staffName: staff.name,
+        subtotal: order.subtotal,
+        tax: order.tax,
+        discount: order.discount ?? 0,
+        discountRate: order.discountRate ?? 0,
+        total: order.total,
+        lines: order.items.map((item) => ({
+          name: item.productName,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          totalPrice: item.totalPrice,
+        })),
       });
 
       setPayView('success');
@@ -459,8 +506,9 @@ export function POSTerminalScreen() {
         setIsReceiptModalOpen(true);
       }, 500);
     } catch {
-      // The interceptor already surfaces the server error; keep the cart intact
-      // so the cashier can retry rather than losing the sale.
+      // The interceptor already surfaces the server error; keep the cart and
+      // the idempotency key intact so retrying the same sale is recognised
+      // as the same checkout, not a second order.
       setPayView('methods');
     }
   };
@@ -906,7 +954,7 @@ export function POSTerminalScreen() {
               <IconCheck size={30} />
             </div>
             <div className="text-xl font-extrabold text-[var(--success)]">Payment Successful!</div>
-            <div className="text-[32px] leading-none font-extrabold text-[var(--text)] tabular-nums">{formatMoney(total)}</div>
+            <div className="text-[32px] leading-none font-extrabold text-[var(--text)] tabular-nums">{formatMoney(completedSaleData?.total ?? total)}</div>
             {completedSaleData?.paymentMethod && (
               <div className="text-[12px] text-muted max-w-full break-words">{completedSaleData.paymentMethod}</div>
             )}
@@ -929,19 +977,19 @@ export function POSTerminalScreen() {
                     customerName: selectedCustomer?.name,
                     staffName: completedSaleData?.staffName,
                     paymentMethod: completedSaleData?.paymentMethod,
-                    lines: cart.map((item) => ({
+                    lines: completedSaleData?.lines ?? cart.map((item) => ({
                       name: item.name,
                       quantity: item.qty,
                       unitPrice: item.price,
                       totalPrice: item.price * item.qty,
                     })),
-                    subtotal,
-                    tax,
+                    subtotal: completedSaleData?.subtotal ?? subtotal,
+                    tax: completedSaleData?.tax ?? tax,
                     taxRate,
                     taxIncluded,
-                    discount: discountAmount,
-                    discountRate: discountEnabled && canDiscount ? discountRate : 0,
-                    total,
+                    discount: completedSaleData?.discount ?? discountAmount,
+                    discountRate: completedSaleData?.discountRate ?? (discountEnabled && canDiscount ? discountRate : 0),
+                    total: completedSaleData?.total ?? total,
                   });
                   if (!opened) toast.error('Pop-up blocked — allow pop-ups to print the receipt');
                 }}
@@ -1574,11 +1622,13 @@ export function POSTerminalScreen() {
         onClose={handleReceiptClose}
         customer={selectedCustomer}
         cart={cart}
-        total={total}
-        tax={tax}
-        subtotal={subtotal}
-        discount={discountAmount}
-        discountRate={discountEnabled && canDiscount ? discountRate : 0}
+        lines={completedSaleData?.lines}
+        orderId={completedSaleData?.orderId}
+        total={completedSaleData?.total ?? total}
+        tax={completedSaleData?.tax ?? tax}
+        subtotal={completedSaleData?.subtotal ?? subtotal}
+        discount={completedSaleData?.discount ?? discountAmount}
+        discountRate={completedSaleData?.discountRate ?? (discountEnabled && canDiscount ? discountRate : 0)}
         taxRate={taxRate}
         taxIncluded={taxIncluded}
         paymentMethod={completedSaleData?.paymentMethod || ''}

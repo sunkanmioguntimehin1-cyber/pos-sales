@@ -1,6 +1,6 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { authApi, LoginData } from '@/lib/api';
+import { authApi, ForgotPasswordData, LoginData, ResetPasswordData } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 
 export function useLogin() {
@@ -36,5 +36,27 @@ export function useLogout() {
       toast.success('Logged out successfully');
       window.location.href = '/';
     },
+  });
+}
+
+export function useForgotPassword() {
+  return useMutation({
+    mutationFn: (data: ForgotPasswordData) => authApi.forgotPassword(data),
+  });
+}
+
+export function useVerifyResetToken(token: string | null) {
+  return useQuery({
+    queryKey: ['auth', 'reset-password', 'verify', token],
+    queryFn: () => authApi.verifyResetToken(token as string),
+    enabled: Boolean(token),
+    retry: false,
+    staleTime: 0,
+  });
+}
+
+export function useResetPassword() {
+  return useMutation({
+    mutationFn: (data: ResetPasswordData) => authApi.resetPassword(data),
   });
 }

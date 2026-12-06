@@ -28,6 +28,11 @@ const staffSchema = new Schema(
      * value only means "not yet backfilled", never "works everywhere".
      */
     branchId: { type: Schema.Types.ObjectId, ref: 'Branch' },
+
+    // Self-service password reset. Only the SHA-256 hash of the emailed token
+    // is stored (never the raw token); cleared after use or expiry.
+    resetPasswordToken: { type: String },
+    resetPasswordExpires: { type: Date },
   },
   { timestamps: true }
 );

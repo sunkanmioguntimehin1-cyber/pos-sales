@@ -1,4 +1,4 @@
-export { useLogin, useLogout } from './useAuth';
+export { useLogin, useLogout, useForgotPassword, useVerifyResetToken, useResetPassword } from './useAuth';
 export { useStore, useUpdateStore } from './useStore';
 export { useStaff, useStaffPaged, useStaffById, useCreateStaff, useUpdateStaff, useDeleteStaff, useVerifyPin, useSetMyPin, useChangeMyPassword, type Staff } from './useStaff';
 export { useRoles, useCreateRole, useUpdateRole, useDeleteRole, type Role, type PermissionKey } from './useRoles';
@@ -9,7 +9,7 @@ export {
   getProductCategoryName, getProductCategoryId,
 } from './useProducts';
 export {
-  useOrders, useOrdersPaged, useOrder, useCreateOrder, useUpdateOrderStatus, type Order,
+  useOrders, useOrdersPaged, useOrder, useCreateOrder, useUpdateOrderStatus, useEmailReceipt, type Order,
   getOrderCustomerName, getOrderStaffName, getOrderBranchName,
 } from './useOrders';
 export { useCustomers, useCustomersPaged, useCustomer, useCreateCustomer, useUpdateCustomer, useDeleteCustomer, type Customer } from './useCustomers';

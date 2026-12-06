@@ -1,5 +1,5 @@
 export { default as api } from './axios';
-export { authApi, type LoginData, type LoginResponse, type User } from './auth';
+export { authApi, type LoginData, type LoginResponse, type User, type ForgotPasswordData, type ResetPasswordData } from './auth';
 export { staffApi, type Staff, type CreateStaffData, type UpdateStaffData, type StaffListParams } from './staff';
 export type { PaginationParams, PaginationMeta, PagedResult } from './pagination';
 export {
@@ -12,7 +12,7 @@ export {
   getProductCategoryName, getProductCategoryId,
 } from './products';
 export {
-  ordersApi, type Order, type CreateOrderData, type OrderItem, type OrderListParams,
+  ordersApi, type Order, type CreateOrderData, type OrderItem, type OrderListParams, type OrderPayment,
   type PopulatedCustomerRef, type PopulatedNameRef,
   getOrderCustomerName, getOrderStaffName, getOrderBranchName,
 } from './orders';

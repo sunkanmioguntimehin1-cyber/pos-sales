@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Order } from '../models/order.model.js';
 import { Product } from '../models/product.model.js';
 import { Customer } from '../models/customer.model.js';
@@ -10,6 +11,8 @@ import {
   getHeadOfficeId, getLocationStock, adjustLocationStock, InsufficientStockError,
 } from '../services/stock.service.js';
 import { recordMovementsReliably } from '../services/stockLog.service.js';
+import { presentPaymentMethods } from './store.controller.js';
+import { isEmailConfigured, sendReceiptEmail } from '../utils/mailer.js';
 
 function generateOrderNumber() {
   const date = new Date();
@@ -129,33 +132,66 @@ export async function getOrders(req, res) {
 }
 
 /**
- * Whether this sale gives money back in a way that needs `pos:discount`:
- * a discount amount/rate above zero, or tax waived/reduced below what the
- * store settings produce for the taxable lines.
+ * Pass A — sale money integrity.
  *
- * Tax-off is not a flag in the payload — the till sends `tax: 0` — so the
- * expected tax is recomputed from the store rate (fallback 8.25%) and the
- * taxable lines, mirroring the till's own arithmetic (tax-inclusive prices
- * extract the tax portion; otherwise it is charged on top). A tolerance of
- * two kobo absorbs rounding. Lines for non-taxable products contribute no
- * expected tax, so an all-non-taxable sale at tax 0 needs no permission.
- *
- * Limit, honestly: unit prices are still client-supplied (server-side
- * pricing is separate work), so this detects a waived/reduced tax *relative
- * to the prices sent*, not a sale rung up at invented prices.
+ * The till sends only intent: productId + quantity per line, customer,
+ * branch, staff attribution, whether to apply the store discount, whether
+ * tax is on, structured payment lines, and an idempotency key. Every money
+ * figure (unit prices, subtotal, tax, discount, total, customer spend) is
+ * recomputed here from real product prices and store Settings, in kobo.
+ * Client-sent unitPrice/subtotal/tax/total/discount amounts are ignored.
  */
-function needsDiscountPermission({ discount, discountRate, tax, taxableSubtotal, storeTax }) {
-  if (Number(discount) > 0 || Number(discountRate) > 0) return true;
 
-  const rate = storeTax?.rate ?? 8.25;
-  if (!(rate > 0) || !(taxableSubtotal > 0)) return false;
+const toKobo = (naira) => Math.round(Number(naira) * 100);
+const fromKobo = (kobo) => kobo / 100;
+const formatNaira = (naira) =>
+  `₦${Number(naira).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-  const expectedTax = storeTax?.includedInPrice
-    ? taxableSubtotal * (rate / (100 + rate))
-    : taxableSubtotal * (rate / 100);
-  const chargedTax = Number.isFinite(Number(tax)) ? Number(tax) : 0;
+function paymentLabel(payments, changeDue) {
+  const part = (p) => {
+    if (p.method === 'cash') return `Cash ${formatNaira(p.amount)}`;
+    if (p.method === 'transfer') return `Transfer (${p.bankName}) ${formatNaira(p.amount)}`;
+    return `POS (${p.terminalName}) ${formatNaira(p.amount)}`;
+  };
+  if (payments.length === 1) {
+    const p = payments[0];
+    if (p.method === 'cash') return changeDue > 0 ? `Cash · Change ${formatNaira(changeDue)}` : 'Cash';
+    if (p.method === 'transfer') return `Transfer (${p.bankName})`;
+    return `POS (${p.terminalName})`;
+  }
+  return `Split: ${payments.map(part).join(' + ')}${changeDue > 0 ? ` · Change ${formatNaira(changeDue)}` : ''}`;
+}
 
-  return chargedTax < round2(expectedTax) - 0.02;
+/**
+ * Canonical fingerprint of one checkout payload, for idempotency-key reuse
+ * detection. Money intent only — client money fields are excluded because
+ * the server ignores them, so a retry that merely re-rounds them is still
+ * the same sale.
+ */
+function checkoutFingerprint({ lines, payments, customerId, branchId, staffId, applyDiscount, taxEnabled }) {
+  const canonical = JSON.stringify({
+    items: [...lines]
+      .map((l) => [String(l.productId), l.quantity])
+      .sort((a, b) => a[0].localeCompare(b[0])),
+    payments: payments.map((p) => [
+      p.method, toKobo(p.amount), p.bankId || '', p.terminalId || '', p.reference || '',
+    ]),
+    customerId: customerId ? String(customerId) : '',
+    branchId: branchId ? String(branchId) : '',
+    staffId: staffId ? String(staffId) : '',
+    applyDiscount: Boolean(applyDiscount),
+    taxEnabled: taxEnabled !== false,
+  });
+  return crypto.createHash('sha256').update(canonical).digest('hex');
+}
+
+async function populateOrder(order) {
+  await order.populate([
+    { path: 'staffId', select: 'name' },
+    { path: 'customerId', select: 'name email' },
+    { path: 'branchId', select: 'name' },
+  ]);
+  return order;
 }
 
 export async function createOrder(req, res) {
@@ -164,54 +200,95 @@ export async function createOrder(req, res) {
   const deducted = [];
   let customerCredited = false;
   let orderSaved = false;
+  let serverTotal = 0;
+  let idempotencyConflict = false;
+  let cleanKey;
+  let fingerprint;
 
   try {
-    const { items, subtotal, tax, total, paymentMethod, customerId, branchId, staffId, notes, discount, discountRate } = req.body;
-
-    if (!Array.isArray(items) || items.length === 0) {
-      res.status(400).json({ error: 'Order must have at least one item' });
-      return;
-    }
+    const body = req.body ?? {};
+    const { items, customerId, branchId, staffId, notes } = body;
 
     if (!req.user) {
       res.status(401).json({ error: 'Not authenticated' });
       return;
     }
-
-    // Quantities are whole units above zero. Coerced before any arithmetic
-    // so a numeric string can never concatenate or slip a fraction through.
-    const lines = [];
-    for (const item of items) {
-      const quantity = parsePositiveInteger(item?.quantity);
-      if (!item?.productId || !item?.productName || quantity === null || item.unitPrice === undefined) {
-        res.status(400).json({
-          error: 'Each item needs productId, productName, a positive integer quantity and unitPrice',
-        });
-        return;
-      }
-      lines.push({ ...item, quantity });
-    }
-
-    // Discount gate, checked before any write. The permission must be held
-    // by the signed-in user: PIN attribution (`staffId`) is client-supplied
-    // with no server-side proof the PIN was entered, so it cannot confer a
-    // manager's discount authority on a cashier's session.
-    const callerPermissions = req.user.permissions || [];
-    const discountRequested = Number(discount) > 0 || Number(discountRate) > 0;
-    if (discountRequested && !callerPermissions.includes('pos:discount')) {
-      res.status(403).json({
-        error: 'Insufficient permissions — applying a discount requires pos:discount',
-      });
+    if (!Array.isArray(items) || items.length === 0) {
+      res.status(400).json({ error: 'Order must have at least one item' });
       return;
     }
 
-    // The POS lets a cashier hand the terminal to a colleague; attribute the
-    // sale to whoever they verified, falling back to the logged-in user.
+    // Lines: productId + positive-integer quantity only. Duplicate product
+    // lines are merged so stock, pricing and the stored order agree.
+    const quantityByProduct = new Map();
+    for (const item of items) {
+      const quantity = parsePositiveInteger(item?.quantity);
+      if (!item?.productId || quantity === null) {
+        res.status(400).json({
+          error: 'Each item needs a productId and a positive integer quantity',
+        });
+        return;
+      }
+      const id = String(item.productId);
+      quantityByProduct.set(id, (quantityByProduct.get(id) ?? 0) + quantity);
+    }
+    const requestedLines = [...quantityByProduct.entries()].map(([productId, quantity]) => ({
+      productId,
+      quantity,
+    }));
+
+    // Discount/tax intent. Explicit booleans are the contract; legacy
+    // discount/discountRate/tax fields are read as intent only (their
+    // amounts are never trusted) so an old till still gets gated correctly.
+    const applyDiscount =
+      body.applyDiscount === true || Number(body.discount) > 0 || Number(body.discountRate) > 0;
+    const taxWaivedIntent = body.taxEnabled === false;
+
+    // Payment lines shape (amounts validated against the server total below).
+    if (!Array.isArray(body.payments) || body.payments.length === 0) {
+      res.status(400).json({
+        error: 'payments is required: send one line per payment method with method and amount',
+      });
+      return;
+    }
+    const rawPayments = [];
+    for (const [index, payment] of body.payments.entries()) {
+      const method = payment?.method;
+      const amount = Number(payment?.amount);
+      if (!['cash', 'transfer', 'pos'].includes(method) || !Number.isFinite(amount) || toKobo(amount) <= 0) {
+        res.status(400).json({
+          error: `Payment line ${index + 1}: method must be cash, transfer or pos with an amount greater than ₦0`,
+        });
+        return;
+      }
+      const reference =
+        typeof payment.reference === 'string' ? payment.reference.trim().slice(0, 100) : undefined;
+      rawPayments.push({
+        method,
+        amount: fromKobo(toKobo(amount)),
+        bankId: typeof payment.bankId === 'string' ? payment.bankId.trim() : undefined,
+        terminalId: typeof payment.terminalId === 'string' ? payment.terminalId.trim() : undefined,
+        ...(reference ? { reference } : {}),
+      });
+    }
+
+    // Idempotency key (same contract as transfers).
+    const idempotencyKey = body.idempotencyKey || req.headers['idempotency-key'];
+    if (
+      idempotencyKey !== undefined &&
+      (typeof idempotencyKey !== 'string' ||
+        idempotencyKey.trim().length < 8 ||
+        idempotencyKey.trim().length > 128 ||
+        !/^[A-Za-z0-9._-]+$/.test(idempotencyKey.trim()))
+    ) {
+      res.status(400).json({ error: 'idempotencyKey must be 8-128 characters (letters, digits, dot, underscore, hyphen)' });
+      return;
+    }
+    cleanKey = idempotencyKey?.trim() || undefined;
+
+    const callerPermissions = req.user.permissions || [];
     const attributedStaffId = staffId || req.user.userId;
 
-    // Stock is drawn from the location the terminal is set to, not from
-    // whichever branch happens to be flagged default. Falling back to head
-    // office keeps orders working if the POS has not chosen a location yet.
     const sourceBranchId = branchId || (await getHeadOfficeId());
     const sourceBranch = await Branch.findById(sourceBranchId).select('name type').lean();
     if (!sourceBranch) {
@@ -219,16 +296,8 @@ export async function createOrder(req, res) {
       return;
     }
 
-    // Location lock: without `pos:any-branch` a seller may only sell from
-    // the branch on their staff record. `req.user.branchId` is read fresh
-    // from the database by authMiddleware, so reassigning someone takes
-    // effect on their next sale. Staff with no assigned branch (a record
-    // the boot backfill has not filed yet) are treated as head-office
-    // staff — the same place the backfill would put them — never as
-    // "works everywhere". PIN attribution (`staffId`) cannot widen this:
-    // it is client-supplied with no server-side proof, exactly like the
-    // discount gate above. Managers/admins hold `pos:any-branch` and can
-    // cover any till, head office included.
+    // Location lock (unchanged): without pos:any-branch, sell only from the
+    // branch on the caller's staff record; PIN attribution cannot widen it.
     if (!callerPermissions.includes('pos:any-branch')) {
       const assignedBranchId = req.user.branchId || String(await getHeadOfficeId());
       if (String(sourceBranchId) !== assignedBranchId) {
@@ -241,117 +310,243 @@ export async function createOrder(req, res) {
       }
     }
 
-    // VALIDATION PASS — no writes, so a rejected order never leaves partially
-    // deducted stock behind. Availability is read per location rather than off
-    // Product.stock, which is the business-wide total. Duplicate lines for one
-    // product are summed first, so two lines that each fit alone but not
-    // together are rejected here instead of failing mid-write.
-    const wantedByProduct = new Map();
-    for (const line of lines) {
-      wantedByProduct.set(
-        String(line.productId),
-        (wantedByProduct.get(String(line.productId)) ?? 0) + line.quantity
-      );
-    }
+    fingerprint = checkoutFingerprint({
+      lines: requestedLines,
+      payments: rawPayments,
+      customerId,
+      branchId: sourceBranchId,
+      staffId: attributedStaffId,
+      applyDiscount,
+      taxEnabled: !taxWaivedIntent,
+    });
 
-    let taxableSubtotal = 0;
-    for (const [productId, wanted] of wantedByProduct) {
-      const product = await Product.findById(productId);
-      if (!product) {
-        res.status(400).json({ error: `Product ${productId} not found` });
+    // Idempotent replay: return the original order without touching stock
+    // or customer totals again. Same key + different payload is a 409.
+    if (cleanKey) {
+      const existing = await Order.findOne({ idempotencyKey: cleanKey });
+      if (existing) {
+        if (existing.idempotencyFingerprint && existing.idempotencyFingerprint !== fingerprint) {
+          res.status(409).json({ error: 'idempotencyKey was already used for a different order' });
+          return;
+        }
+        res.status(200).json({ order: await populateOrder(existing), idempotentReplay: true });
         return;
       }
+    }
 
+    // Store settings drive tax, discount and which payment methods exist.
+    const store = await Store.findOne().select('name settings').lean();
+    const taxSettings = store?.settings?.tax ?? {};
+    const taxRate = Number.isFinite(Number(taxSettings.rate)) ? Number(taxSettings.rate) : 8.25;
+    const taxIncluded = taxSettings.includedInPrice === true;
+    const storeDiscountRate = Number.isFinite(Number(store?.settings?.discount?.rate))
+      ? Math.min(Math.max(Number(store.settings.discount.rate), 0), 100)
+      : 0;
+    const payConfig = presentPaymentMethods(store?.settings?.paymentMethods);
+
+    // VALIDATION + PRICING PASS — no writes. Products are loaded server-side;
+    // unknown/inactive products are rejected, prices come from the database.
+    const lines = [];
+    let subtotalKobo = 0;
+    let taxableKobo = 0;
+    for (const requested of requestedLines) {
+      const product = await Product.findById(requested.productId).select('name price taxable isActive').lean();
+      if (!product) {
+        res.status(400).json({ error: `Product ${requested.productId} not found` });
+        return;
+      }
+      if (product.isActive === false) {
+        res.status(400).json({ error: `${product.name} is inactive and cannot be sold` });
+        return;
+      }
       const available = await getLocationStock(product._id, sourceBranchId);
-      if (available < wanted) {
+      if (available < requested.quantity) {
         res.status(400).json({
-          error: `Insufficient stock for ${product.name} at ${sourceBranch.name}: ${available} available, ${wanted} requested`,
+          error: `Insufficient stock for ${product.name} at ${sourceBranch.name}: ${available} available, ${requested.quantity} requested`,
         });
         return;
       }
+      const unitPriceKobo = toKobo(product.price);
+      const lineKobo = unitPriceKobo * requested.quantity;
+      subtotalKobo += lineKobo;
+      if (product.taxable !== false) taxableKobo += lineKobo;
+      lines.push({
+        productId: product._id,
+        productName: product.name,
+        quantity: requested.quantity,
+        unitPrice: fromKobo(unitPriceKobo),
+        totalPrice: fromKobo(lineKobo),
+        locationId: sourceBranchId,
+      });
+    }
 
-      if (product.taxable !== false) {
-        for (const line of lines.filter((l) => String(l.productId) === productId)) {
-          taxableSubtotal += (Number(line.unitPrice) || 0) * line.quantity;
-        }
+    if (customerId) {
+      const customer = await Customer.findById(customerId).select('_id').lean();
+      if (!customer) {
+        res.status(400).json({ error: 'Customer not found' });
+        return;
       }
     }
 
-    // Tax gate, still before any write: waiving or reducing tax below the
-    // store-settings figure is the same manager-level decision as a discount.
-    const store = await Store.findOne().select('settings.tax').lean();
-    if (
-      needsDiscountPermission({
-        discount,
-        discountRate,
-        tax,
-        taxableSubtotal,
-        storeTax: store?.settings?.tax,
-      }) &&
-      !callerPermissions.includes('pos:discount')
-    ) {
+    // Server money, in kobo. Tax mirrors the till: included-in-price extracts
+    // the tax portion of taxable lines, otherwise it is charged on top.
+    // Discount is the store rate on the tax-inclusive gross. Tax is left
+    // untouched by the discount (existing behaviour).
+    const expectedTaxKobo =
+      taxRate > 0 && taxableKobo > 0
+        ? Math.round(taxIncluded ? taxableKobo * (taxRate / (100 + taxRate)) : taxableKobo * (taxRate / 100))
+        : 0;
+    // Legacy tills signalled tax-off by sending tax: 0. Honour that as intent
+    // only when tax would actually be due; explicit taxEnabled wins.
+    const taxWaived =
+      taxWaivedIntent ||
+      (body.taxEnabled === undefined && body.tax !== undefined && Number(body.tax) === 0 && expectedTaxKobo > 0);
+    const taxKobo = taxWaived ? 0 : expectedTaxKobo;
+    const grossKobo = taxIncluded ? subtotalKobo : subtotalKobo + taxKobo;
+    const discountKobo = applyDiscount ? Math.round(grossKobo * (storeDiscountRate / 100)) : 0;
+    const totalKobo = grossKobo - discountKobo;
+    serverTotal = fromKobo(totalKobo);
+
+    // Manager gate, judged against server amounts: applying a discount or
+    // waiving tax that would otherwise be due needs pos:discount on the
+    // signed-in user (PIN attribution cannot confer it).
+    if ((applyDiscount || (taxWaived && expectedTaxKobo > 0)) && !callerPermissions.includes('pos:discount')) {
       res.status(403).json({
-        error: 'Insufficient permissions — waiving or reducing tax requires pos:discount',
+        error: applyDiscount
+          ? 'Insufficient permissions — applying a discount requires pos:discount'
+          : 'Insufficient permissions — waiving tax requires pos:discount',
       });
       return;
     }
 
-    // WRITE PASS — only after every line has been validated.
-    //
-    // No Mongoose transaction: the standalone in-memory MongoDB used for
-    // local development has no replica set, so startTransaction() would
-    // break that flow. Instead each decrement is a conditional atomic update
-    // (it cannot oversell), and ANY failure after the first decrement —
-    // customer update, order save, anything — runs compensating updates in
-    // the catch block that credit the stock back and reverse the customer
-    // totals. A process crash mid-write can still leak; closing that needs
-    // a replica set, at which point this can become a real transaction.
+    // PAYMENTS PASS — validated against the server total, in kobo, in order
+    // against the shrinking remaining balance (duplicate lines to the same
+    // bank/terminal are summed). Transfer/POS never overpay and must name a
+    // currently-enabled configured bank/terminal; names are snapshotted from
+    // Settings, never from the client. Only a final cash line may overpay,
+    // the excess being change due.
+    const payments = [];
+    let paidKobo = 0;
+    let changeKobo = 0;
+    for (const [index, raw] of rawPayments.entries()) {
+      const amountKobo = toKobo(raw.amount);
+      const remainingBeforeKobo = totalKobo - paidKobo;
+      const label = `Payment line ${index + 1} (${raw.method})`;
+      const payment = { method: raw.method, amount: raw.amount, changeDue: 0 };
+      if (raw.reference) payment.reference = raw.reference;
+
+      if (raw.method === 'cash' && !payConfig.cash) {
+        res.status(400).json({ error: `${label}: cash payments are turned off in Settings → Payment Methods` });
+        return;
+      }
+      if (raw.method === 'transfer') {
+        if (!payConfig.transfer.enabled) {
+          res.status(400).json({ error: `${label}: bank transfer is turned off in Settings → Payment Methods` });
+          return;
+        }
+        const bank = payConfig.transfer.banks.find((b) => b.id === raw.bankId && b.enabled);
+        if (!bank) {
+          res.status(400).json({ error: `${label}: choose a configured, enabled bank account for the transfer` });
+          return;
+        }
+        payment.bankId = bank.id;
+        payment.bankName = bank.bankName;
+      }
+      if (raw.method === 'pos') {
+        if (!payConfig.pos.enabled) {
+          res.status(400).json({ error: `${label}: POS machine payment is turned off in Settings → Payment Methods` });
+          return;
+        }
+        const terminal = payConfig.pos.terminals.find((t) => t.id === raw.terminalId && t.enabled);
+        if (!terminal) {
+          res.status(400).json({ error: `${label}: choose a configured, enabled POS terminal` });
+          return;
+        }
+        payment.terminalId = terminal.id;
+        payment.terminalName = terminal.name;
+      }
+
+      if (remainingBeforeKobo <= 0) {
+        res.status(400).json({ error: `${label}: the sale is already fully paid — remove this line` });
+        return;
+      }
+      if (amountKobo > remainingBeforeKobo) {
+        if (raw.method !== 'cash') {
+          res.status(400).json({
+            error: `${label}: ${formatNaira(raw.amount)} is more than the ${formatNaira(fromKobo(remainingBeforeKobo))} still remaining. Transfer/POS lines can never exceed the remaining balance.`,
+          });
+          return;
+        }
+        if (index !== rawPayments.length - 1) {
+          res.status(400).json({
+            error: `${label}: cash can only overpay (for change) as the final payment line`,
+          });
+          return;
+        }
+        changeKobo = amountKobo - remainingBeforeKobo;
+        payment.changeDue = fromKobo(changeKobo);
+      }
+      paidKobo += amountKobo;
+      payments.push(payment);
+    }
+    if (paidKobo - changeKobo !== totalKobo) {
+      const remainingKobo = totalKobo - (paidKobo - changeKobo);
+      res.status(400).json({
+        error: `Payments do not cover the sale total: ${formatNaira(fromKobo(Math.abs(remainingKobo)))} ${remainingKobo > 0 ? 'still remaining' : 'overpaid'}`,
+      });
+      return;
+    }
+
+    // WRITE PASS — conditional atomic decrements + compensating rollback
+    // (no Mongoose transaction: standalone in-memory Mongo has no replica
+    // set; see previous behaviour, unchanged).
     for (const line of lines) {
       await adjustLocationStock(line.productId, sourceBranchId, -line.quantity);
-      deducted.push({ ...line, locationId: sourceBranchId });
+      deducted.push(line);
     }
 
     if (customerId) {
       const credited = await Customer.updateOne(
         { _id: customerId },
         {
-          $inc: { visitCount: 1, totalSpent: total },
+          $inc: { visitCount: 1, totalSpent: serverTotal },
           $set: { lastVisit: new Date() },
         }
       );
       customerCredited = credited.matchedCount > 0;
     }
 
-    // Client-supplied, so clamp rather than trust: a negative discount would
-    // inflate revenue, and a rate outside 0–100 would make no sense in reports.
-    const safeDiscount = Number.isFinite(discount) && discount > 0 ? round2(discount) : 0;
-    const safeDiscountRate = Number.isFinite(discountRate) && discountRate > 0
-      ? Math.min(discountRate, 100)
-      : 0;
-
     const order = new Order({
       orderNumber: generateOrderNumber(),
-      items: lines.map((line) => ({ ...line, locationId: sourceBranchId })),
-      subtotal,
-      tax,
-      discount: safeDiscount,
-      discountRate: safeDiscountRate,
-      total,
-      paymentMethod,
+      items: lines,
+      subtotal: fromKobo(subtotalKobo),
+      tax: fromKobo(taxKobo),
+      discount: fromKobo(discountKobo),
+      discountRate: applyDiscount ? storeDiscountRate : 0,
+      total: serverTotal,
+      paymentMethod: paymentLabel(payments, fromKobo(changeKobo)),
+      payments,
+      changeDue: fromKobo(changeKobo),
+      ...(cleanKey ? { idempotencyKey: cleanKey, idempotencyFingerprint: fingerprint } : {}),
       customerId,
       staffId: attributedStaffId,
       branchId: sourceBranchId,
-      notes,
+      notes: typeof notes === 'string' ? notes.slice(0, 1000) : undefined,
     });
 
-    // orderNumber is unique; on the rare collision regenerate and retry rather
-    // than failing the customer's sale.
+    // orderNumber collisions retry with a fresh number. An idempotency-key
+    // collision means a concurrent submit of the same checkout won the race:
+    // compensate this attempt's writes (catch block), then return the winner.
     for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
         await order.save();
         orderSaved = true;
         break;
       } catch (error) {
+        if (error?.code === 11000 && error?.keyPattern?.idempotencyKey && cleanKey) {
+          idempotencyConflict = true;
+          throw error;
+        }
         if (error?.code === 11000 && attempt < 4) {
           order.orderNumber = generateOrderNumber();
           continue;
@@ -360,12 +555,9 @@ export async function createOrder(req, res) {
       }
     }
 
-    // The stock was already deducted above (write pass) — this records it, so
-    // the Movement Log answers "where did those units go?" with a sale row.
-    // If logging fails after a verified retry, the sale still stands: failing
-    // the request now would invite a retry and a duplicate sale (there is no
-    // idempotency key yet). The failure is logged loudly and surfaced in the
-    // response as a warning instead of disappearing.
+    // Movement log: if it fails after a verified retry the sale still stands
+    // (now safely retryable by the client under its idempotency key, which
+    // returns this order instead of duplicating it).
     const warnings = [];
     try {
       await recordMovementsReliably(
@@ -391,19 +583,10 @@ export async function createOrder(req, res) {
       );
     }
 
-    await order.populate([
-      { path: 'staffId', select: 'name' },
-      { path: 'customerId', select: 'name' },
-      { path: 'branchId', select: 'name' },
-    ]);
-
-    res.status(201).json({ order, ...(warnings.length > 0 ? { warnings } : {}) });
+    res.status(201).json({ order: await populateOrder(order), ...(warnings.length > 0 ? { warnings } : {}) });
   } catch (error) {
-    // Compensation: undo every write that landed before the failure. Stock
-    // goes back line by line to the location it was deducted from; the
-    // customer's visit/spend credit is reversed (`lastVisit` cannot be
-    // un-set to its previous value, so it is left — it records that the
-    // customer was here, which remains true).
+    // Compensation: undo every write that landed before the failure, using
+    // the server total for the customer reversal.
     if (!orderSaved && (deducted.length > 0 || customerCredited)) {
       const restoreFailures = await restoreItemsToLocation(deducted, undefined);
       if (restoreFailures.length > 0) {
@@ -412,12 +595,11 @@ export async function createOrder(req, res) {
           JSON.stringify(restoreFailures)
         );
       }
-
       if (customerCredited && req.body?.customerId) {
         try {
           await Customer.updateOne(
             { _id: req.body.customerId },
-            { $inc: { visitCount: -1, totalSpent: -(Number(req.body.total) || 0) } }
+            { $inc: { visitCount: -1, totalSpent: -serverTotal } }
           );
         } catch (compensationError) {
           console.error(
@@ -428,12 +610,94 @@ export async function createOrder(req, res) {
       }
     }
 
+    if (idempotencyConflict && cleanKey) {
+      const winner = await Order.findOne({ idempotencyKey: cleanKey });
+      if (winner) {
+        if (winner.idempotencyFingerprint && winner.idempotencyFingerprint !== fingerprint) {
+          res.status(409).json({ error: 'idempotencyKey was already used for a different order' });
+          return;
+        }
+        res.status(200).json({ order: await populateOrder(winner), idempotentReplay: true });
+        return;
+      }
+    }
+
     if (error instanceof InsufficientStockError) {
-      // Another sale took the last units between the check and this write.
       res.status(409).json({ error: error.message });
       return;
     }
     respondWithError(res, error, { context: 'Create order error', message: 'Failed to create order' });
+  }
+}
+
+/**
+ * Email a receipt for an existing order (manual send from the till/orders).
+ * Never affects the sale: any failure here is reported to the caller and the
+ * order stands exactly as it was. Recipient is an explicitly provided valid
+ * email, otherwise the customer's email on file.
+ */
+export async function emailOrderReceipt(req, res) {
+  try {
+    const { orderId } = req.params;
+    const provided = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (provided && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(provided)) {
+      res.status(400).json({ error: 'Enter a valid email address for the receipt' });
+      return;
+    }
+
+    const order = await Order.findById(orderId)
+      .populate('staffId', 'name')
+      .populate('customerId', 'name email')
+      .populate('branchId', 'name');
+    if (!order) {
+      res.status(404).json({ error: 'Order not found' });
+      return;
+    }
+
+    const recipient = provided || order.customerId?.email || '';
+    if (!recipient) {
+      res.status(400).json({
+        error: 'This customer has no email address on file — add one or enter an email to send the receipt to',
+      });
+      return;
+    }
+
+    if (!isEmailConfigured()) {
+      res.status(503).json({
+        error: 'Email is not set up on the server yet (RESEND_API_KEY is not configured) — print the receipt instead',
+      });
+      return;
+    }
+
+    const store = await Store.findOne().select('name settings.tax').lean();
+    try {
+      await sendReceiptEmail({
+        to: recipient,
+        storeName: store?.name || 'My Store',
+        order,
+        taxRate: store?.settings?.tax?.rate,
+        taxIncluded: store?.settings?.tax?.includedInPrice === true,
+      });
+    } catch (mailError) {
+      console.error(`Receipt email failed for order ${order.orderNumber}:`, mailError.message);
+      res.status(502).json({
+        error: 'The receipt email could not be sent. The sale is unaffected — print the receipt instead.',
+      });
+      return;
+    }
+
+    order.receiptEmailedAt = new Date();
+    order.receiptEmailRecipient = recipient;
+    await order.save();
+
+    res.json({
+      message: `Receipt emailed to ${recipient}`,
+      recipient,
+      emailedAt: order.receiptEmailedAt,
+      order,
+    });
+  } catch (error) {
+    respondWithError(res, error, { context: 'Email receipt error', message: 'Failed to email receipt' });
   }
 }
 
