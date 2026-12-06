@@ -257,6 +257,7 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
     >
       {product && (
         <ProductForm
+          key={product.id}
           control={control}
           errors={errors}
           imagePreview={imagePreview}

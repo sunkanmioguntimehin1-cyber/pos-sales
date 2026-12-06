@@ -262,6 +262,7 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd }: 
       }
     >
       <ProductForm
+        key={isOpen ? 'add-open' : 'add-closed'}
         control={control}
         errors={errors}
         imagePreview={imagePreview}

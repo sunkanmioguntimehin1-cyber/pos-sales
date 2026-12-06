@@ -1,5 +1,5 @@
 'use client';
-import { useState, useRef, DragEvent, ChangeEvent } from 'react';
+import { useState, useRef, useEffect, DragEvent, ChangeEvent } from 'react';
 import { Control, FieldErrors, Controller, useWatch } from 'react-hook-form';
 import { IconX, IconUpload } from '@/components/ui/Icons';
 import { Barcode } from '@/components/ui/Barcode';
@@ -55,6 +55,177 @@ const inputCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--bor
 const inputErrorCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--danger)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--danger)] transition-all";
 const labelCls = formLabelCls;
 const selectCls = "w-full h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-muted text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none cursor-pointer pr-7 bg-[image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2364748B%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_10px_center]";
+
+const FEMALE_SIZES = [5, 6, 7, 8, 9, 10] as const;
+const MALE_SIZES = [7, 8, 9, 10, 11, 12, 13, 14, 15] as const;
+
+type SizeCategory = 'none' | 'female' | 'male' | 'custom';
+
+function parseSize(value: string): { category: SizeCategory; presets: string[]; custom: string } {
+  const raw = (value || '').trim();
+  if (!raw) return { category: 'none', presets: [], custom: '' };
+
+  const female = raw.match(/^Female\s+(.+)$/i);
+  if (female) {
+    const nums = female[1].split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+    const valid = nums.filter((n) => FEMALE_SIZES.includes(Number(n) as (typeof FEMALE_SIZES)[number]));
+    if (valid.length > 0 && valid.length === nums.length) {
+      const unique = Array.from(new Set(valid.map((n) => String(Number(n)))));
+      return { category: 'female', presets: unique, custom: '' };
+    }
+  }
+
+  const male = raw.match(/^Male\s+(.+)$/i);
+  if (male) {
+    const nums = male[1].split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+    const valid = nums.filter((n) => MALE_SIZES.includes(Number(n) as (typeof MALE_SIZES)[number]));
+    if (valid.length > 0 && valid.length === nums.length) {
+      const unique = Array.from(new Set(valid.map((n) => String(Number(n)))));
+      return { category: 'male', presets: unique, custom: '' };
+    }
+  }
+
+  return { category: 'custom', presets: [], custom: raw };
+}
+
+function formatPresetSize(category: 'female' | 'male', presets: string[]): string {
+  if (presets.length === 0) return '';
+  const label = category === 'female' ? 'Female' : 'Male';
+  const ordered = Array.from(new Set(presets.map(Number)))
+    .sort((a, b) => a - b)
+    .map(String);
+  return `${label} ${ordered.join(', ')}`;
+}
+
+function SizeInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const parsed = parseSize(value);
+  const [category, setCategory] = useState<SizeCategory>(parsed.category);
+  const [femaleSizes, setFemaleSizes] = useState<string[]>(parsed.category === 'female' ? parsed.presets : []);
+  const [maleSizes, setMaleSizes] = useState<string[]>(parsed.category === 'male' ? parsed.presets : []);
+  const [customSize, setCustomSize] = useState(parsed.category === 'custom' ? parsed.custom : '');
+  const lastEmittedRef = useRef(value);
+
+  // Sync when the form value changes externally (e.g. Edit modal loads/resets).
+  useEffect(() => {
+    if (value === lastEmittedRef.current) return;
+    lastEmittedRef.current = value;
+    const next = parseSize(value);
+    setCategory(next.category);
+    if (next.category === 'female') setFemaleSizes(next.presets);
+    if (next.category === 'male') setMaleSizes(next.presets);
+    setCustomSize(next.category === 'custom' ? next.custom : '');
+    if (next.category === 'none') {
+      // Keep previous picks in local state; only the active value is cleared.
+    }
+  }, [value]);
+
+  const emit = (v: string) => {
+    lastEmittedRef.current = v;
+    onChange(v);
+  };
+
+  const toggleSize = (kind: 'female' | 'male', size: string) => {
+    if (kind === 'female') {
+      const next = femaleSizes.includes(size)
+        ? femaleSizes.filter((s) => s !== size)
+        : [...femaleSizes, size];
+      setFemaleSizes(next);
+      emit(formatPresetSize('female', next));
+      return;
+    }
+
+    const next = maleSizes.includes(size)
+      ? maleSizes.filter((s) => s !== size)
+      : [...maleSizes, size];
+    setMaleSizes(next);
+    emit(formatPresetSize('male', next));
+  };
+
+  const handleCategoryChange = (next: SizeCategory) => {
+    setCategory(next);
+    if (next === 'none') {
+      setCustomSize('');
+      emit('');
+    } else if (next === 'female') {
+      emit(formatPresetSize('female', femaleSizes));
+    } else if (next === 'male') {
+      emit(formatPresetSize('male', maleSizes));
+    } else {
+      // Switch to custom: keep any existing custom text, but don't force the
+      // category back to "none" when the value is empty.
+      emit(customSize);
+    }
+  };
+
+  const renderSizeOptions = (kind: 'female' | 'male', options: readonly number[], selected: string[]) => (
+    <div>
+      <div className="flex flex-wrap gap-2">
+        {options.map((n) => {
+          const size = String(n);
+          const checked = selected.includes(size);
+          return (
+            <button
+              key={size}
+              type="button"
+              onClick={() => toggleSize(kind, size)}
+              className={`min-w-[46px] h-9 px-2.5 rounded-lg border text-[12px] font-semibold transition-all inline-flex items-center gap-1.5 ${
+                checked
+                  ? 'bg-[var(--primary)] border-[var(--primary)] text-white'
+                  : 'bg-[var(--surface-2)] border-[var(--border-strong)] text-muted hover:text-[var(--text)] hover:border-[var(--primary)]'
+              }`}
+              aria-pressed={checked}
+              aria-label={`${kind === 'female' ? 'Female' : 'Male'} size ${size}`}
+            >
+              <span className={`inline-flex items-center justify-center w-3.5 h-3.5 rounded-[3px] border text-[9px] leading-none ${
+                checked ? 'border-white/70 bg-white/20 text-white' : 'border-[var(--border-strong)] bg-transparent text-transparent'
+              }`}>
+                ✓
+              </span>
+              {size}
+            </button>
+          );
+        })}
+      </div>
+      <span className="text-[11px] text-subtle mt-1 block">
+        {selected.length > 0 ? `Selected: ${selected.slice().sort((a, b) => Number(a) - Number(b)).join(', ')}` : 'Select one or more sizes.'}
+      </span>
+    </div>
+  );
+
+  return (
+    <div className="space-y-2">
+      <select
+        className={selectCls}
+        value={category}
+        onChange={(e) => handleCategoryChange(e.target.value as SizeCategory)}
+        aria-label="Size type"
+      >
+        <option value="none">No size</option>
+        <option value="female">Female (5-10)</option>
+        <option value="male">Male (7-15)</option>
+        <option value="custom">Custom / Not listed</option>
+      </select>
+
+      {category === 'female' && renderSizeOptions('female', FEMALE_SIZES, femaleSizes)}
+      {category === 'male' && renderSizeOptions('male', MALE_SIZES, maleSizes)}
+
+      {category === 'custom' && (
+        <input
+          type="text"
+          className={inputCls}
+          value={customSize}
+          onChange={(e) => {
+            const v = e.target.value;
+            setCustomSize(v);
+            emit(v);
+          }}
+          placeholder="Enter size (if not listed)"
+          aria-label="Custom size"
+        />
+      )}
+    </div>
+  );
+}
 
 interface ProductFormProps {
   control: Control<ProductFormData>;
@@ -357,9 +528,10 @@ export function ProductForm({ control, errors, imagePreview, setImagePreview, is
             name="size"
             control={control}
             render={({ field }) => (
-              <input {...field} type="text" className={inputCls} placeholder="e.g. M, 42, 10oz (optional)" />
+              <SizeInput value={field.value ?? ''} onChange={field.onChange} />
             )}
           />
+          <span className="text-[11px] text-subtle mt-1 block">Choose female/male range, or use custom if not listed.</span>
         </div>
         <div>
           <label className={labelCls}>Colour</label>
