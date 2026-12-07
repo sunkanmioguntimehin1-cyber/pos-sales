@@ -111,7 +111,7 @@ export default function DashboardPage() {
 
         switch (active) {
           case 'dashboard':  return <DashboardScreen onOpenRegister={() => setShellMount((m) => ({ key: m.key + 1, tab: 'pos' }))} />;
-          case 'pos':        return <POSTerminalScreen />;
+          case 'pos':        return <POSTerminalScreen onGoToAttendance={() => setShellMount((m) => ({ key: m.key + 1, tab: 'attendance' }))} />;
           case 'products':   return <ProductsScreen onOpenCategories={() => setShellMount((m) => ({ key: m.key + 1, tab: 'categories' }))} />;
           case 'categories': return <CategoriesScreen />;
           case 'inventory':  return <InventoryScreen />;

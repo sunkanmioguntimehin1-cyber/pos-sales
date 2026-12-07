@@ -53,18 +53,36 @@ export interface CreateBranchData {
 }
 
 export interface BranchDashboard {
+  /**
+   * True when a branch-scoped caller (branch/cashier login without
+   * `pos:any-branch`) is viewing ANOTHER branch: the server returns a
+   * redacted payload — branch facts and stock only, no sales figures,
+   * recent orders/transfers, staff list or login email. Those fields are
+   * absent (not just empty) in that case, hence optional below. Own-branch
+   * and `pos:any-branch` callers always get `readOnly: false` + full data.
+   */
+  readOnly: boolean;
+  redacted: boolean;
   branch: Branch;
   kpis: {
-    todayRevenue: number;
-    todayTransactions: number;
-    todayAverageBasket: number;
+    /** Full payload only — absent in the redacted other-branch view. */
+    todayRevenue?: number;
+    todayTransactions?: number;
+    todayAverageBasket?: number;
     stockUnits: number;
-    stockValue: number;
+    /** Full payload only. */
+    stockValue?: number;
     lowStockCount: number;
-    staffCount: number;
+    /** Full payload only. */
+    staffCount?: number;
     productCount: number;
   };
-  recentOrders: Array<{
+  /** Products stocked at this branch (name/code/size/quantity, no prices). */
+  stockedProducts: Array<{
+    productId: string; name: string; code: string; size: string; quantity: number;
+  }>;
+  /** Full payload only — absent in the redacted other-branch view. */
+  recentOrders?: Array<{
     id: string; orderNumber: string; status: string; total: number;
     paymentMethod: string; itemCount: number; createdAt: string;
   }>;
@@ -72,13 +90,15 @@ export interface BranchDashboard {
     productId: string; name: string; code: string; size: string;
     quantity: number; threshold: number;
   }>;
-  recentTransfers: Array<{
+  /** Full payload only — absent in the redacted other-branch view. */
+  recentTransfers?: Array<{
     id: string; direction: 'in' | 'out'; otherBranchName: string; status: string;
     itemCount: number;
     items: Array<{ productName: string; size: string; quantity: number }>;
     createdAt: string;
   }>;
-  staff: Array<{ id: string; name: string; email: string; role: string; status: string }>;
+  /** Full payload only — absent in the redacted other-branch view. */
+  staff?: Array<{ id: string; name: string; email: string; role: string; status: string }>;
   canViewStaff: boolean;
 }
 

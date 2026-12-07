@@ -4,18 +4,35 @@ import { IconPlus, IconEdit, IconTrash, IconShield, IconMapPin } from '@/compone
 import { SkeletonTable } from '@/components/ui/Skeleton';
 import { Role } from '@/lib/api';
 import { useRoles } from '@/lib/hooks';
+import { useRoleDeleteRequests } from '@/lib/hooks/useRoles';
 import { useCan } from '@/lib/auth/can';
 import { RoleFormModal } from './RoleFormModal';
 import { DeleteRoleModal } from './DeleteRoleModal';
+import { RequestDeleteRoleModal } from './RequestDeleteRoleModal';
+import { RoleDeleteRequestsSection } from './RoleDeleteRequestsSection';
 import { SectionBar } from '@/components/shared/SectionBar';
 
 export function RolesScreen() {
   const { data: roles = [], isLoading } = useRoles();
-  const { has } = useCan();
+  const { has, isSuperAdmin } = useCan();
   const canManage = has('roles:manage');
+  // Same query the requests section below uses (deduped by react-query):
+  // a super admin sees every pending request, an admin their own — either
+  // way the card can show that a deletion is already waiting.
+  const { data: deleteRequests } = useRoleDeleteRequests(canManage);
+  const pendingRoleIds = useMemo(
+    () =>
+      new Set(
+        (deleteRequests?.requests ?? [])
+          .filter((request) => request.status === 'pending')
+          .map((request) => request.roleId)
+      ),
+    [deleteRequests]
+  );
 
   const [formRole, setFormRole] = useState<Role | null | 'new'>(null);
   const [deleteRole, setDeleteRole] = useState<Role | null>(null);
+  const [requestDeleteRole, setRequestDeleteRole] = useState<Role | null>(null);
 
   const systemCount = useMemo(() => roles.filter((role) => role.isSystem).length, [roles]);
   const customRoles = useMemo(() => roles.filter((role) => !role.isSystem), [roles]);
@@ -83,6 +100,11 @@ export function RolesScreen() {
                           <IconShield size={10} /> Built-in
                         </span>
                       )}
+                      {pendingRoleIds.has(role.id) && (
+                        <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap bg-[var(--warning-soft)] text-[var(--warning)]">
+                          Delete requested
+                        </span>
+                      )}
                     </div>
                     <div className="mt-1 truncate text-[11px] text-subtle">{role.key}</div>
                   </div>
@@ -95,14 +117,35 @@ export function RolesScreen() {
                       >
                         <IconEdit size={14} />
                       </button>
-                      <button
-                        onClick={() => setDeleteRole(role)}
-                        disabled={role.isSystem || role.memberCount > 0}
-                        className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-30 disabled:hover:text-muted disabled:hover:bg-transparent transition-all"
-                        title={role.isSystem ? 'Built-in roles cannot be deleted' : role.memberCount > 0 ? 'Role is in use' : 'Delete Role'}
-                      >
-                        <IconTrash size={14} />
-                      </button>
+                      {isSuperAdmin ? (
+                        <button
+                          onClick={() => setDeleteRole(role)}
+                          disabled={role.isSystem || role.memberCount > 0}
+                          className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-30 disabled:hover:text-muted disabled:hover:bg-transparent transition-all"
+                          title={role.isSystem ? 'Built-in roles cannot be deleted' : role.memberCount > 0 ? 'Role is in use' : 'Delete Role'}
+                        >
+                          <IconTrash size={14} />
+                        </button>
+                      ) : (
+                        // Admins cannot delete a role — they request it and
+                        // a super admin approves. In-use does not block the
+                        // request (approval is what waits for reassignment);
+                        // an already-pending request does.
+                        <button
+                          onClick={() => setRequestDeleteRole(role)}
+                          disabled={role.isSystem || pendingRoleIds.has(role.id)}
+                          className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-30 disabled:hover:text-muted disabled:hover:bg-transparent transition-all"
+                          title={
+                            role.isSystem
+                              ? 'Built-in roles cannot be deleted'
+                              : pendingRoleIds.has(role.id)
+                                ? 'Delete already requested — waiting for a super admin'
+                                : 'Request delete (a super admin approves)'
+                          }
+                        >
+                          <IconTrash size={14} />
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -123,6 +166,8 @@ export function RolesScreen() {
         )}
       </div>
 
+      {canManage && <RoleDeleteRequestsSection isSuperAdmin={isSuperAdmin} />}
+
       {canManage && (
         <>
           <RoleFormModal
@@ -131,11 +176,20 @@ export function RolesScreen() {
             onClose={() => setFormRole(null)}
             role={formRole === 'new' ? null : formRole}
           />
-          <DeleteRoleModal
-            isOpen={!!deleteRole}
-            onClose={() => setDeleteRole(null)}
-            role={deleteRole}
-          />
+          {isSuperAdmin ? (
+            <DeleteRoleModal
+              isOpen={!!deleteRole}
+              onClose={() => setDeleteRole(null)}
+              role={deleteRole}
+            />
+          ) : (
+            <RequestDeleteRoleModal
+              key={requestDeleteRole?.id ?? 'closed'}
+              isOpen={!!requestDeleteRole}
+              onClose={() => setRequestDeleteRole(null)}
+              role={requestDeleteRole}
+            />
+          )}
         </>
       )}
     </div>

@@ -5,7 +5,7 @@ import { Modal } from '@/components/ui/Modal';
 import { IconUser, IconLock } from '@/components/ui/Icons';
 import { Staff } from '@/components/staff/types';
 import { useVerifyPin } from '@/lib/hooks/useStaff';
-import { attendanceApi } from '@/lib/api/attendance';
+import { useCan } from '@/lib/auth/can';
 
 interface StaffSelectionModalProps {
   isOpen: boolean;
@@ -15,6 +15,13 @@ interface StaffSelectionModalProps {
   /** Selling branch: only its staff may be verified for this sale. */
   branchId?: string;
   branchName?: string;
+  /**
+   * Jump to the Attendance tab so a staff member who is not clocked in
+   * can clock in there. Optional: without it the modal only names the
+   * Attendance page. Wired by the dashboard page, which owns tab state
+   * (same remount pattern as DashboardScreen's onOpenRegister).
+   */
+  onGoToAttendance?: () => void;
 }
 
 const roleColors: Record<string, string> = {
@@ -52,11 +59,18 @@ const fmtClockDateTime = (iso?: string | null) =>
 
 /**
  * One-line clock state for a picker row. The server judges validity
- * (today, ≤16h, this branch); this only words it.
+ * (today, ≤16h, this branch); this only words it. Anyone who may not
+ * sell here is pointed at the Attendance page — clocking in/out never
+ * happens from the sale flow.
  */
 function clockLine(staff: Staff, branchName?: string): { text: string; className: string } {
   const clock = staff.clock;
-  if (!clock) return { text: 'Clock status will be checked on confirm', className: 'text-subtle' };
+  if (!clock) {
+    return {
+      text: 'Not clocked in — clock in on the Attendance page to sell here',
+      className: 'text-[var(--warning)]',
+    };
+  }
   switch (clock.status) {
     case 'clocked-in':
       return {
@@ -65,21 +79,24 @@ function clockLine(staff: Staff, branchName?: string): { text: string; className
       };
     case 'clocked-in-elsewhere':
       return {
-        text: `Clocked in at ${clock.branchName || 'another branch'} since ${fmtClockTime(clock.clockInAt)} — cannot sell at ${branchName || 'this branch'}`,
+        text: `Clocked in at ${clock.branchName || 'another branch'} since ${fmtClockTime(clock.clockInAt)} — cannot sell at ${branchName || 'this branch'}; clock out and in again on the Attendance page`,
         className: 'text-[var(--warning)]',
       };
     case 'stale-clock-in':
       return {
-        text: `Stale clock-in since ${fmtClockDateTime(clock.clockInAt)} — clock out first`,
+        text: `Stale clock-in since ${fmtClockDateTime(clock.clockInAt)} — clock out on the Attendance page, then clock in again`,
         className: 'text-[var(--danger)]',
       };
     case 'future-clock-in':
       return {
-        text: `Clock-in dated in the future (${fmtClockDateTime(clock.clockInAt)}) — clock out or ask an admin to correct it`,
+        text: `Clock-in dated in the future (${fmtClockDateTime(clock.clockInAt)}) — clock out on the Attendance page or ask an admin to correct it`,
         className: 'text-[var(--danger)]',
       };
     default:
-      return { text: 'Not clocked in', className: 'text-[var(--warning)]' };
+      return {
+        text: 'Not clocked in — clock in on the Attendance page to sell here',
+        className: 'text-[var(--warning)]',
+      };
   }
 }
 
@@ -90,39 +107,32 @@ function errorMessage(err: unknown, fallback: string): string {
 }
 
 /**
- * Sale attribution + clock state machine.
+ * Sale attribution.
  *
- * Only a staff member clocked in at this branch today may be attributed a
- * sale (the server enforces the same gate in order creation). So:
- * - Clocked in here: passcode + Confirm & Complete Sale. The only clock
- *   action offered is Clock Out (secondary, same passcode).
- * - Not clocked in: they cannot be selected for the sale as-is. The
- *   primary action is Clock In & Complete Sale — their passcode clocks
- *   them in at this branch first (the clock-in endpoint verifies the
- *   passcode, lockout included), then the sale is attributed to them.
- * - Open record elsewhere / stale / future-dated: sale blocked. The only
- *   clock action offered is Clock Out with their passcode; once closed,
- *   Clock In & Complete Sale appears. No Clock In is ever offered while
- *   a record is open, and no Clock Out while none is.
+ * Only a staff member clocked in at this branch today may be attributed
+ * a sale (the server enforces the same gate in order creation). Staff
+ * who are not clocked in here — no open record, clocked in at another
+ * branch, or a stale/future-dated record — are shown disabled and
+ * cannot be selected at all: there is no clock-in (or clock-out) from
+ * the sale flow. They are referred to the Attendance page to clock in
+ * there first, then come back to the sale.
  *
  * This holds for branch-login tills exactly as for personal logins: the
  * picker only ever lists this branch's staff, and the branch login
  * itself is never a seller or clocked in.
  */
-export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, branchId, branchName }: StaffSelectionModalProps) {
+export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, branchId, branchName, onGoToAttendance }: StaffSelectionModalProps) {
   const [selectedStaffId, setSelectedStaffId] = useState<string | null>(null);
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [clockAction, setClockAction] = useState<'in' | 'out' | null>(null);
   const verifyPin = useVerifyPin();
   const queryClient = useQueryClient();
+  const { has } = useCan();
 
   const reset = () => {
     setSelectedStaffId(null);
     setPin('');
     setError('');
-    setNotice('');
   };
 
   // The passcode field must always start empty: clear any previous entry
@@ -135,112 +145,56 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
     setSelectedStaffId(null);
     setPin('');
     setError('');
-    setNotice('');
   }
 
   // Clock status goes stale while the till sits open (someone clocks in
   // on the attendance screen, or out at another till): refetch the staff
-  // list every time the picker opens so rows/buttons show current state.
+  // list every time the picker opens so rows show current state.
   useEffect(() => {
     if (isOpen) queryClient.invalidateQueries({ queryKey: ['staff'] });
   }, [isOpen, queryClient]);
 
-  const invalidateClockQueries = () => {
-    queryClient.invalidateQueries({ queryKey: ['staff'] });
-    queryClient.invalidateQueries({ queryKey: ['attendance-me'] });
-    queryClient.invalidateQueries({ queryKey: ['attendance-today'] });
-    queryClient.invalidateQueries({ queryKey: ['attendance-history'] });
-    queryClient.invalidateQueries({ queryKey: ['attendance-till-staff'] });
-  };
-
   // Branch logins have no passcode and never sell; only active staff of
-  // this branch are selectable. The selected member is derived from the
-  // (refetched) list by id, so their clock state flips in place after a
-  // clock in/out instead of freezing on the object first tapped.
+  // this branch are listed. The selected member is derived from the
+  // (refetched) list by id, so if their clock state changes under an
+  // open picker the row and buttons follow instead of freezing on the
+  // object first tapped.
   const activeStaff = staffList.filter(s => s.status === 'active' && s.role !== 'branch');
   const selectedStaff = activeStaff.find(s => s.id === selectedStaffId) ?? null;
   const clock = selectedStaff?.clock;
-  const isClockedIn = clock?.isClockedIn ?? false;
   const canSell = clock?.isValidForSale ?? false;
   const noPasscode = !!selectedStaff && selectedStaff.hasPin === false;
   const pinReady = /^\d{4,6}$/.test(pin);
-  const busy = verifyPin.isPending || clockAction !== null;
-  const canConfirm = !!selectedStaff && !noPasscode && pinReady && !busy && (canSell || !isClockedIn);
-  const canClockOut = !!selectedStaff && !noPasscode && pinReady && !busy && isClockedIn;
+  const busy = verifyPin.isPending;
+  const canConfirm = !!selectedStaff && canSell && !noPasscode && pinReady && !busy;
+  const hasUnselectableStaff = activeStaff.some(s => !s.clock?.isValidForSale);
+  // The Attendance tab needs attendance:view (every system role has it;
+  // a custom role might not) — without it, name the page but offer no
+  // button that would only land on Access Denied.
+  const canGoToAttendance = !!onGoToAttendance && has('attendance:view');
 
   const handleSelectStaff = (staff: Staff) => {
+    // Not clocked in at this branch: not clickable, full stop. The row
+    // is disabled too; this guard keeps the rule if that ever changes.
+    if (!staff.clock?.isValidForSale) return;
     setSelectedStaffId(staff.id);
     setPin('');
     setError('');
-    setNotice('');
   };
 
   const handleConfirm = async () => {
-    if (!selectedStaff || noPasscode || !pinReady || busy) return;
-    // Open record that does not count here (elsewhere/stale/future): the
-    // sale is blocked until it is clocked out — never offer a way past.
-    if (isClockedIn && !canSell) return;
-
+    if (!selectedStaff || !canConfirm) return;
     try {
-      if (canSell) {
-        await verifyPin.mutateAsync({ staffId: selectedStaff.id, pin, branchId });
-        onSelect(selectedStaff);
-      } else {
-        // Not clocked in: clock in with their passcode first, then the
-        // sale is attributed to them. The clock-in endpoint verifies the
-        // passcode itself (shared lockout with verify-pin), so this one
-        // call is both the clock action and the attribution proof.
-        setClockAction('in');
-        const record = await attendanceApi.clockIn({
-          staffId: selectedStaff.id,
-          pin,
-          branchId,
-        });
-        invalidateClockQueries();
-        onSelect({
-          ...selectedStaff,
-          clock: {
-            status: 'clocked-in',
-            isClockedIn: true,
-            isValidForSale: true,
-            isStale: false,
-            staleReason: null,
-            clockInAt: record.clockInAt,
-            branchId: record.branchId,
-            branchName: record.branchName,
-          },
-        });
-      }
+      await verifyPin.mutateAsync({ staffId: selectedStaff.id, pin, branchId });
+      onSelect(selectedStaff);
       reset();
       onClose();
     } catch (err) {
       setError(errorMessage(err, 'Incorrect passcode'));
       setPin('');
-      // A 409 here means the clock state moved under us (already clocked
-      // in/out elsewhere): refresh so the row and buttons tell the truth.
-      invalidateClockQueries();
-    } finally {
-      setClockAction(null);
-    }
-  };
-
-  const handleClockOut = async () => {
-    if (!selectedStaff || !canClockOut) return;
-    try {
-      setClockAction('out');
-      await attendanceApi.clockOut({ staffId: selectedStaff.id, pin, branchId });
-      setPin('');
-      setError('');
-      setNotice(
-        `${selectedStaff.name} clocked out. To sell, clock in again at ${branchName || 'this branch'} — Clock In & Complete Sale will do it with their passcode.`
-      );
-      invalidateClockQueries();
-    } catch (err) {
-      setError(errorMessage(err, 'Could not clock out'));
-      setPin('');
-      invalidateClockQueries();
-    } finally {
-      setClockAction(null);
+      // The clock state may have moved under us (clocked out elsewhere):
+      // refresh so the rows tell the truth.
+      queryClient.invalidateQueries({ queryKey: ['staff'] });
     }
   };
 
@@ -250,17 +204,12 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
     onClose();
   };
 
-  const confirmLabel = busy
-    ? clockAction === 'in'
-      ? 'Clocking in…'
-      : clockAction === 'out'
-        ? 'Clocking out…'
-        : 'Verifying…'
-    : !selectedStaff
-      ? 'Confirm & Complete Sale'
-      : isClockedIn
-        ? 'Confirm & Complete Sale'
-        : 'Clock In & Complete Sale';
+  const handleGoToAttendance = () => {
+    if (busy || !onGoToAttendance) return;
+    reset();
+    onClose();
+    onGoToAttendance();
+  };
 
   return (
     <Modal
@@ -277,29 +226,13 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
           >
             Cancel
           </button>
-          {/* Clocked in (here, elsewhere, or stale): the only clock action
-              is Clock Out. Not clocked in: no Clock Out is offered. */}
-          {selectedStaff && isClockedIn && !noPasscode && (
-            <button
-              onClick={handleClockOut}
-              disabled={!canClockOut}
-              aria-label={`Clock out ${selectedStaff.name}`}
-              className="h-9 px-4 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] disabled:opacity-50 rounded-lg text-[13px] font-semibold transition-all"
-            >
-              {clockAction === 'out' ? 'Clocking out…' : 'Clock Out'}
-            </button>
-          )}
-          {/* No sale button at all while an open record blocks selling:
-              clock out first, then Clock In & Complete Sale appears. */}
-          {!(selectedStaff && isClockedIn && !canSell) && (
-            <button
-              onClick={handleConfirm}
-              disabled={!canConfirm}
-              className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50 text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
-            >
-              {confirmLabel}
-            </button>
-          )}
+          <button
+            onClick={handleConfirm}
+            disabled={!canConfirm}
+            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50 text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
+          >
+            {busy ? 'Verifying…' : 'Confirm & Complete Sale'}
+          </button>
         </>
       }
     >
@@ -329,14 +262,24 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
             ) : (
               activeStaff.map(staff => {
                 const line = clockLine(staff, branchName);
+                const selectable = !!staff.clock?.isValidForSale;
                 return (
                   <button
                     key={staff.id}
                     onClick={() => handleSelectStaff(staff)}
+                    disabled={!selectable}
+                    aria-disabled={!selectable}
+                    title={
+                      selectable
+                        ? undefined
+                        : `${staff.name} is not clocked in at ${branchName || 'this branch'} — they must clock in on the Attendance page before they can sell`
+                    }
                     className={`w-full px-4 py-3 flex items-center gap-3 border-b border-[var(--border)] last:border-0 transition-colors ${
-                      selectedStaff?.id === staff.id
-                        ? 'bg-[var(--primary-soft)] border-[color-mix(in_srgb,var(--primary)_35%,transparent)]'
-                        : 'hover:bg-[var(--input-bg)]'
+                      !selectable
+                        ? 'opacity-55 cursor-not-allowed'
+                        : selectedStaff?.id === staff.id
+                          ? 'bg-[var(--primary-soft)] border-[color-mix(in_srgb,var(--primary)_35%,transparent)]'
+                          : 'hover:bg-[var(--input-bg)]'
                     }`}
                   >
                     <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[var(--primary)] to-[var(--accent)] flex items-center justify-center text-white text-[13px] font-bold flex-shrink-0">
@@ -358,18 +301,31 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
           </div>
         </div>
 
-        {selectedStaff && !noPasscode && (
+        {hasUnselectableStaff && (
+          <div className="p-3 bg-[var(--warning-soft)] border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] rounded-lg text-[12px] text-[var(--warning)]">
+            <span className="font-semibold">Not clocked in?</span> Staff who are not clocked in
+            at {branchName || 'this branch'} cannot be selected for a sale. They must clock in
+            first on the <span className="font-semibold">Attendance</span> page, then come back
+            to complete the sale.
+            {canGoToAttendance && (
+              <button
+                onClick={handleGoToAttendance}
+                disabled={busy}
+                className="mt-2 flex h-8 items-center px-3 bg-[var(--surface-2)] border border-[color-mix(in_srgb,var(--warning)_40%,transparent)] text-[var(--warning)] hover:text-[var(--text)] disabled:opacity-50 rounded-lg text-[12px] font-semibold transition-all"
+              >
+                Go to Attendance to clock in
+              </button>
+            )}
+          </div>
+        )}
+
+        {selectedStaff && canSell && !noPasscode && (
           <div className="flex flex-col gap-2">
             <label
               htmlFor="staff-pin-entry"
               className="text-[10px] font-bold uppercase tracking-widest text-subtle flex items-center gap-1.5"
             >
               <IconLock size={12} /> Enter {selectedStaff.name.split(' ')[0]}&apos;s passcode
-              {isClockedIn && !canSell
-                ? ' to clock out'
-                : !isClockedIn
-                  ? ' to clock in and complete the sale'
-                  : ''}
             </label>
             {/*
               Starts and stays empty until typed — the placeholder is words,
@@ -410,19 +366,11 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
           </div>
         )}
 
-        {notice && (
-          <div className="p-3 bg-[var(--success-soft)] border border-[color-mix(in_srgb,var(--success)_25%,transparent)] rounded-lg text-[12px] text-[var(--success)]">
-            {notice}
-          </div>
-        )}
-
-        {noPasscode && (
+        {noPasscode && canSell && (
           <div className="p-3 bg-[var(--warning-soft)] border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] rounded-lg text-[12px] text-[var(--warning)]">
             <span className="font-semibold">{selectedStaff?.name}</span> has not set a passcode yet,
-            so they cannot clock in or sell at this till. Ask them to create one in{' '}
+            so they cannot sell at this till. Ask them to create one in{' '}
             <span className="font-semibold">Settings → Security</span> before completing this sale.
-            {isClockedIn &&
-              ' They are currently clocked in — they can clock out from their own My clock card.'}
           </div>
         )}
 
@@ -438,42 +386,14 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
           </div>
         )}
 
-        {selectedStaff && !noPasscode && !isClockedIn && (
-          <div className="p-3 bg-[var(--warning-soft)] border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] rounded-lg text-[12px] text-[var(--warning)]">
-            <span className="font-semibold">{selectedStaff.name}</span> is not clocked in at{' '}
-            {branchName || 'this branch'}. Enter their passcode and choose{' '}
-            <span className="font-semibold">Clock In &amp; Complete Sale</span> — they will be
-            clocked in first, then recorded as the cashier for this sale.
-          </div>
-        )}
-
-        {selectedStaff && !noPasscode && isClockedIn && !canSell && (
+        {/* Selected while valid, then their clock state changed under the
+            open picker (e.g. clocked out at another till): no passcode
+            prompt, no sale — Attendance page first, like everyone else. */}
+        {selectedStaff && !canSell && (
           <div className="p-3 bg-[var(--danger-soft)] border border-[color-mix(in_srgb,var(--danger)_25%,transparent)] rounded-lg text-[12px] text-[var(--danger)]">
-            {clock?.status === 'clocked-in-elsewhere' ? (
-              <>
-                <span className="font-semibold">{selectedStaff.name}</span> is clocked in at{' '}
-                {clock.branchName || 'another branch'} since {fmtClockTime(clock.clockInAt)}, so
-                they cannot sell at {branchName || 'this branch'}. Enter their passcode and choose{' '}
-                <span className="font-semibold">Clock Out</span>, then clock in here to complete
-                the sale.
-              </>
-            ) : clock?.status === 'future-clock-in' ? (
-              <>
-                <span className="font-semibold">{selectedStaff.name}</span>&apos;s clock-in is
-                dated in the future ({fmtClockDateTime(clock.clockInAt)}) and does not count.
-                Enter their passcode and choose <span className="font-semibold">Clock Out</span>{' '}
-                (or ask an admin to correct it), then clock in here to complete the sale.
-              </>
-            ) : (
-              <>
-                <span className="font-semibold">{selectedStaff.name}</span> has a stale clock-in
-                since {fmtClockDateTime(clock?.clockInAt)}
-                {clock?.branchName ? ` at ${clock.branchName}` : ''} — it does not count for
-                today. Enter their passcode and choose{' '}
-                <span className="font-semibold">Clock Out</span> (or ask an admin to correct it),
-                then clock in here to complete the sale.
-              </>
-            )}
+            <span className="font-semibold">{selectedStaff.name}</span> is no longer clocked in
+            at {branchName || 'this branch'}, so they cannot complete this sale. They must
+            clock in on the <span className="font-semibold">Attendance</span> page first.
           </div>
         )}
       </div>

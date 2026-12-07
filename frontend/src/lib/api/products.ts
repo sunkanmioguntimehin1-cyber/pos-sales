@@ -122,7 +122,17 @@ export interface Product {
    * any product that has a category and as a raw id string otherwise.
    */
   categoryId?: string | PopulatedCategory | null;
+  /**
+   * Full product photo (≤1200px data URL, or https URL once hosted).
+   * Present on detail/create/update responses. In list responses it is
+   * omitted when `imageThumb` exists, and only kept as the fallback for
+   * legacy products uploaded before thumbnails — render lists with
+   * `productThumbSrc()` (lib/utils/productImage), detail with
+   * `productFullSrc()`.
+   */
   image?: string;
+  /** Small (≈320px) photo for list/POS payloads; absent on legacy uploads. */
+  imageThumb?: string;
   /**
    * Total held across all locations, except when the request was scoped with
    * `?branchId=`, in which case it is that location's quantity. Read
@@ -197,7 +207,15 @@ export interface CreateProductData {
    * must likewise be a subcategory.
    */
   categoryId: string;
-  image?: string;
+  /**
+   * Optimised photo data URL (see lib/utils/productImage — the form
+   * resizes/compresses before upload) or an https URL. The server rejects
+   * other types and data URLs over 500 KB decoded. On update, omit to keep
+   * the stored photo, send `null` to remove it (thumbnail goes too).
+   */
+  image?: string | null;
+  /** Thumbnail companion (≤320px, server cap 64 KB); send with `image`. */
+  imageThumb?: string | null;
   stock?: number;
   lowStockThreshold?: number;
   isActive?: boolean;
@@ -363,7 +381,11 @@ export function getProductCategoryId(product: Pick<Product, 'categoryId'>): stri
 
 export type ProductListParams = {
   category?: string; search?: string; isActive?: boolean; branchId?: string;
-  /** Opt in to base64 thumbnails (POS grid / Products list); omitted by default. */
+  /**
+   * Opt in to product photos (POS grid / Products list); omitted by
+   * default. The server ships `imageThumb` only, keeping `image` solely
+   * as the fallback for legacy products that have no thumbnail yet.
+   */
   withImage?: boolean;
 } & PaginationParams;
 

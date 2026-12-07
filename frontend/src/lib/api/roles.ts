@@ -44,7 +44,7 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
   { key: 'branches:manage', label: 'Create, edit and delete branches' },
   { key: 'staff:view', label: 'View the staff list and their locations' },
   { key: 'staff:manage', label: 'Create, edit and delete staff and assign their roles' },
-  { key: 'roles:manage', label: 'Create, edit and delete roles and their permissions' },
+  { key: 'roles:manage', label: 'Create and edit roles and their permissions (role deletion is super-admin approved)' },
   { key: 'reports:view', label: 'View reports and dashboard analytics' },
   { key: 'settings:manage', label: 'Edit store settings' },
   { key: 'support:create', label: 'Raise support tickets and product requests' },
@@ -112,6 +112,34 @@ export type CreateRoleData = {
 
 export type UpdateRoleData = Partial<CreateRoleData>;
 
+/**
+ * An admin asking a super admin to delete a role. Only a super admin
+ * deletes a role: an admin with `roles:manage` submits one of these with a
+ * reason, and the super admin approves (role deleted) or rejects it with a
+ * note the requester sees. A role still assigned to staff can be
+ * requested; approval is what the in-use guard blocks.
+ */
+export type RoleDeleteRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface RoleDeleteRequest {
+  id: string;
+  roleId: string;
+  roleKey: string;
+  roleName: string;
+  requestedBy: string;
+  requestedByName?: string;
+  reason: string;
+  status: RoleDeleteRequestStatus;
+  reviewedBy?: string;
+  reviewedByName?: string;
+  reviewNote?: string;
+  reviewedAt?: string;
+  /** Staff currently holding the role; approval is blocked while > 0. */
+  memberCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export const rolesApi = {
   getAll: () =>
     api.get<{ roles: Role[] }>('/api/roles').then(res => res.data.roles),
@@ -125,8 +153,38 @@ export const rolesApi = {
   update: (roleId: string, data: UpdateRoleData) =>
     api.put<{ role: Role }>(`/api/roles/${roleId}`, data).then(res => res.data.role),
 
+  /** Super-admin only on the server; an admin gets a 403 and must request. */
   delete: (roleId: string) =>
     api.delete<{ message: string }>(`/api/roles/${roleId}`).then(res => res.data),
+
+  /**
+   * The delete-request queue: a super admin sees every request, an admin
+   * only their own (which is how they see the outcome).
+   */
+  getDeleteRequests: () =>
+    api
+      .get<{ requests: RoleDeleteRequest[]; pendingCount: number }>('/api/roles/delete-requests')
+      .then(res => res.data),
+
+  requestDelete: (roleId: string, reason: string) =>
+    api
+      .post<{ request: RoleDeleteRequest }>(`/api/roles/${roleId}/delete-requests`, { reason })
+      .then(res => res.data.request),
+
+  approveDeleteRequest: (requestId: string, reviewNote?: string) =>
+    api
+      .post<{ request: RoleDeleteRequest; message: string }>(
+        `/api/roles/delete-requests/${requestId}/approve`,
+        { reviewNote }
+      )
+      .then(res => res.data),
+
+  rejectDeleteRequest: (requestId: string, reviewNote: string) =>
+    api
+      .post<{ request: RoleDeleteRequest }>(`/api/roles/delete-requests/${requestId}/reject`, {
+        reviewNote,
+      })
+      .then(res => res.data.request),
 };
 
 export function roleLabel(staff: Pick<Staff, 'role' | 'roleName'>): string {

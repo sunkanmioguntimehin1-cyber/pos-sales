@@ -30,10 +30,28 @@ export function BranchesScreen({
   const createBranch = useCreateBranch();
   const updateBranch = useUpdateBranch();
   const deleteBranch = useDeleteBranch();
-  const { isSuperAdmin } = useCan();
+  const { has, user, isSuperAdmin } = useCan();
   // Add/Edit/Delete branch (incl. branch login credentials) is super-admin
-  // only, matching the backend. Viewing stays branches:view.
+  // only, matching the backend. Viewing stays branches:view — including
+  // another branch's dashboard, which the server returns read-only/redacted
+  // for branch-scoped logins.
   const canManage = isSuperAdmin;
+
+  // Panel quick actions navigate with the viewed branch id, which the shell
+  // stores as the active location. For a branch-scoped login viewing
+  // ANOTHER branch (read-only) that would silently move their till
+  // location to a branch they cannot sell from, so keep them on their own
+  // branch (head office when unassigned, matching the server's fallback).
+  const handlePanelNavigate = (tab: string, branchId: string) => {
+    if (!onNavigate) return;
+    if (has('pos:any-branch')) {
+      onNavigate(tab, branchId);
+      return;
+    }
+    const ownBranchId =
+      user?.branchId ?? branches.find((b) => b.type === 'head_office')?.id ?? branchId;
+    onNavigate(tab, ownBranchId);
+  };
 
   const activeCount = branches.filter(b => b.status === 'active').length;
   const inactiveCount = branches.filter(b => b.status === 'inactive').length;
@@ -287,6 +305,9 @@ export function BranchesScreen({
       />
 
       <BranchDashboardPanel
+        // Remount per branch so panel-local state (product search) never
+        // carries over from the previously viewed branch.
+        key={viewPanelBranch?.id ?? 'none'}
         isOpen={!!viewPanelBranch}
         onClose={() => setViewPanelBranch(null)}
         branch={viewPanelBranch}
@@ -295,7 +316,7 @@ export function BranchesScreen({
           setSelectedBranch(branch);
           setIsEditModalOpen(true);
         }}
-        onNavigate={onNavigate}
+        onNavigate={onNavigate ? handlePanelNavigate : undefined}
       />
 
       <DeleteBranchModal
