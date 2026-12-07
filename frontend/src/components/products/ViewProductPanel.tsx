@@ -7,6 +7,7 @@ import { Barcode } from '@/components/ui/Barcode';
 import { printBarcodeLabel } from '@/lib/utils/barcodeLabel';
 import { Product, getProductCategoryName, getProductCategoryId, categoryPathLabel, enabledStones } from '@/lib/api/products';
 import { useCategories } from '@/lib/hooks';
+import { productFullSrc } from '@/lib/utils/productImage';
 
 interface ViewProductPanelProps {
   isOpen: boolean;
@@ -106,8 +107,8 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
       {product && (
         <div className="space-y-5">
           <div className="w-full h-48 bg-[var(--surface-2)] border border-[var(--border)] rounded-xl overflow-hidden flex items-center justify-center">
-            {product.image ? (
-              <img src={product.image} alt={product.name} className="w-full h-full object-cover" />
+            {productFullSrc(product) ? (
+              <img src={productFullSrc(product)} alt={product.name} className="w-full h-full object-cover" />
             ) : (
               <span className="text-6xl">📦</span>
             )}

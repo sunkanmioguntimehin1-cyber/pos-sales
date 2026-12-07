@@ -4,6 +4,7 @@ import { SectionBar } from '@/components/shared/SectionBar';
 import { SidePanel } from '@/components/ui/SidePanel';
 import { Product, isSizedProduct, sexLabel, totalSizeStock } from './types';
 import { getProductCategoryName, useProductStock } from '@/lib/hooks';
+import { productFullSrc } from '@/lib/utils/productImage';
 
 interface ProductInfoPanelProps {
   isOpen: boolean;
@@ -55,9 +56,9 @@ export function ProductInfoPanel({ isOpen, onClose, product, onAddToCart }: Prod
       <div className="flex flex-col gap-5">
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-5">
           <div className="flex items-start gap-4">
-            {product.image ? (
+            {productFullSrc(product) ? (
               <div className="h-20 w-20 flex-shrink-0 rounded-xl overflow-hidden bg-[var(--input-bg)]">
-                <img src={product.image} alt={product.name} className="h-full w-full object-cover" />
+                <img src={productFullSrc(product)} alt={product.name} className="h-full w-full object-cover" />
               </div>
             ) : (
               <div className="text-[40px]">📦</div>

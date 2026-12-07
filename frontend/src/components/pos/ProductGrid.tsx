@@ -2,6 +2,7 @@
 import { IconInfo, IconPackage, IconSearch } from '@/components/ui/Icons';
 import { getProductCategoryName } from '@/lib/hooks';
 import { formatMoney } from '@/lib/utils/currency';
+import { productThumbSrc } from '@/lib/utils/productImage';
 import {
   isSizedProduct,
   sexLabel,
@@ -84,9 +85,9 @@ export function ProductGrid({ products, cart, isLoading, onAdd, onInfo }: Produc
                 className="flex flex-1 flex-col text-left disabled:cursor-not-allowed"
               >
                 <div className="relative aspect-[4/3] w-full overflow-hidden bg-[var(--input-bg)]">
-                  {product.image ? (
+                  {productThumbSrc(product) ? (
                     <img
-                      src={product.image}
+                      src={productThumbSrc(product)}
                       alt={product.name}
                       loading="lazy"
                       className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"

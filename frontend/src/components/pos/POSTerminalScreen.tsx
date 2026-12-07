@@ -46,6 +46,7 @@ import { useCan } from '@/lib/auth/can';
 import { printReceipt } from '@/lib/utils/printReceipt';
 import { computeSaleTotals } from '@/lib/utils/tax';
 import { formatMoney } from '@/lib/utils/currency';
+import { productThumbSrc } from '@/lib/utils/productImage';
 import {
   ALL_CATEGORIES,
   newSplitLine,
@@ -57,7 +58,7 @@ import {
 } from './lib/checkout';
 import { changeCartLineSize } from './lib/cartSize';
 
-export function POSTerminalScreen() {
+export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () => void } = {}) {
   // The terminal sells from one shelf at a time: `stock` comes back scoped to
   // the selected location, so a product that was never sent to a branch shows
   // as out of stock there instead of leaking the head office's count.
@@ -235,7 +236,9 @@ export function POSTerminalScreen() {
               ? { ...item, qty: item.qty + 1 }
               : item,
           )
-        : [...prev, { ...product, qty: 1, selectedSize: size, sizeStock: available }];
+        // Cart rows render `item.image`: carry the thumbnail there (the
+        // catalogue payload ships imageThumb, not the full photo).
+        : [...prev, { ...product, image: productThumbSrc(product), qty: 1, selectedSize: size, sizeStock: available }];
     });
   };
 
@@ -935,6 +938,7 @@ export function POSTerminalScreen() {
         staffList={staffList}
         branchId={activeBranch?.id}
         branchName={activeBranch?.name}
+        onGoToAttendance={onGoToAttendance}
       />
 
       {/* Receipt Modal — keyed per sale so its state (email, sent) starts fresh */}
