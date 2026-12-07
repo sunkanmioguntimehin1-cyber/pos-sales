@@ -34,7 +34,10 @@ interface AddProductFormData {
   categoryId: string;
   isActive?: boolean;
   taxable: boolean;
+  /** Optimised photo data URL from the form (resized/compressed in-browser). */
   image?: string;
+  /** Thumbnail companion for list/POS payloads. */
+  imageThumb?: string;
 }
 
 interface AddProductModalProps {
@@ -78,6 +81,7 @@ function sizeRuleLabel(categories: Category[], category: Category): string {
 
 export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd, onOpenCategories }: AddProductModalProps) {
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [imageThumbPreview, setImageThumbPreview] = useState<string | null>(null);
   const [barcode, setBarcode] = useState<string>('');
   // 'auto' = we generated it (safe to silently regenerate on a clash);
   // 'manual' = typed/scanned manufacturer code (never change it for them).
@@ -85,6 +89,7 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd, on
   const [barcodeError, setBarcodeError] = useState<string | null>(null);
   const [barcodeNotice, setBarcodeNotice] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [imageProcessing, setImageProcessing] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // Category-first, two steps: 1 = parent category, then a subcategory
   // under it; 2 = the product form, shaped by that subcategory. The
@@ -314,7 +319,7 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd, on
   };
 
   const onSubmit = async (formData: ProductFormData) => {
-    if (!validateForm(formData) || isSubmitting) return;
+    if (!validateForm(formData) || isSubmitting || imageProcessing) return;
 
     const formatError = barcodeFormatError(barcode);
     if (formatError) {
@@ -362,6 +367,7 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd, on
       isActive: formData.status !== 'inactive',
       taxable: formData.taxable,
       image: imagePreview || undefined,
+      imageThumb: imageThumbPreview || undefined,
     });
 
     setSubmitError(null);
@@ -434,6 +440,7 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd, on
     setSelectedChildId('');
     setConversionNotice(null);
     setImagePreview(null);
+    setImageThumbPreview(null);
     setBarcode('');
     setBarcodeSource('auto');
     setBarcodeError(null);
@@ -526,10 +533,10 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd, on
             </button>
             <button
               onClick={handleSubmit(onSubmit)}
-              disabled={isSubmitting}
+              disabled={isSubmitting || imageProcessing}
               className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {isSubmitting ? 'Adding…' : 'Add Product'}
+              {isSubmitting ? 'Adding…' : imageProcessing ? 'Optimising photo…' : 'Add Product'}
             </button>
           </>
         )
@@ -693,7 +700,9 @@ export function AddProductModal({ isOpen, onClose, canViewCost = true, onAdd, on
             setValue={setValue}
             clearErrors={clearErrors}
             imagePreview={imagePreview}
+            onImageProcessingChange={setImageProcessing}
             setImagePreview={setImagePreview}
+            setImageThumbPreview={setImageThumbPreview}
             showTax
             canViewCost={canViewCost}
             categoryMode="fixed"

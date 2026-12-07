@@ -560,11 +560,64 @@ export async function deleteBranch(req, res) {
 }
 
 /**
+ * Stock position of one branch: units, value, low-stock lines and the
+ * products stocked there (name/code/size/quantity only — no prices, so the
+ * list is safe to show a branch login checking whether another branch has
+ * a product). Shared by the full and read-only dashboard payloads.
+ */
+async function loadBranchStockSummary(branchId) {
+  const stockRows = await Stock.find({ branchId }).lean();
+  const productIds = [...new Set(stockRows.map((row) => String(row.productId)))];
+  const products = productIds.length
+    ? await Product.find({ _id: { $in: productIds } })
+        .select('name sku barcode price lowStockThreshold')
+        .lean()
+    : [];
+  const productById = new Map(products.map((product) => [String(product._id), product]));
+
+  let stockUnits = 0;
+  let stockValue = 0;
+  const lowStock = [];
+  const stockedProducts = [];
+  for (const row of stockRows) {
+    const product = productById.get(String(row.productId));
+    const quantity = row.quantity || 0;
+    stockUnits += quantity;
+    stockValue += quantity * (product?.price || 0);
+    const line = {
+      productId: String(row.productId),
+      name: product?.name || 'Unknown product',
+      code: product?.sku || product?.barcode || '',
+      size: row.size || '',
+      quantity,
+    };
+    stockedProducts.push(line);
+    const threshold = row.minQuantity ?? product?.lowStockThreshold ?? 0;
+    if (quantity <= threshold) {
+      lowStock.push({ ...line, threshold });
+    }
+  }
+  lowStock.sort((a, b) => a.quantity - b.quantity || a.name.localeCompare(b.name));
+  stockedProducts.sort(
+    (a, b) => a.name.localeCompare(b.name) || String(a.size).localeCompare(String(b.size))
+  );
+
+  return { stockUnits, stockValue, lowStock, stockedProducts, productCount: productIds.length };
+}
+
+/**
  * Branch dashboard: everything about one location in one scoped payload —
  * header facts, today's trading, stock position, recent sales/transfers
- * and who works there. Branch-scoped callers (branch/cashier logins, who
- * lack `pos:any-branch`) may only open their own branch; admin/manager
- * roles holding `pos:any-branch` may open any.
+ * and who works there.
+ *
+ * Branch-scoped callers (branch/cashier logins, who lack
+ * `pos:any-branch`) get the full payload for their own branch and a
+ * REDACTED read-only payload for any other branch, so they can check
+ * whether another branch has a product without seeing its sales, staff,
+ * login email or customers. Editing/deleting a branch and managing its
+ * login stay super-admin only (see updateBranch/deleteBranch).
+ * Admin/manager roles holding `pos:any-branch` get the full payload for
+ * any branch, unchanged.
  */
 export async function getBranchDashboard(req, res) {
   try {
@@ -576,22 +629,57 @@ export async function getBranchDashboard(req, res) {
     }
 
     const permissions = req.user?.permissions || [];
+    let readOnly = false;
     if (!permissions.includes('pos:any-branch')) {
       let ownBranchId = req.user?.branchId || null;
       if (!ownBranchId) {
         const headOffice = await Branch.findOne({ type: 'head_office' }).select('_id').lean();
         ownBranchId = headOffice ? String(headOffice._id) : null;
       }
-      if (String(branch._id) !== ownBranchId) {
-        res.status(403).json({ error: 'You can only view your own branch' });
-        return;
-      }
+      readOnly = String(branch._id) !== ownBranchId;
+    }
+
+    if (readOnly) {
+      // Other branch, read-only: branch facts + stock only. Orders, staff,
+      // transfers and the branch login are not even queried, so nothing
+      // sensitive can leak through a forgotten field below. The branch
+      // object is built field by field for the same reason (no login).
+      const { stockUnits, lowStock, stockedProducts, productCount } =
+        await loadBranchStockSummary(branch._id);
+      res.json({
+        dashboard: {
+          readOnly: true,
+          redacted: true,
+          branch: {
+            id: String(branch._id),
+            _id: String(branch._id),
+            name: branch.name,
+            type: branch.type,
+            status: branch.status,
+            isDefault: branch.isDefault,
+            address: branch.address,
+            phone: branch.phone,
+            manager: branch.manager,
+            createdAt: branch.createdAt,
+            login: null,
+          },
+          kpis: {
+            stockUnits,
+            lowStockCount: lowStock.length,
+            productCount,
+          },
+          stockedProducts,
+          lowStock: lowStock.slice(0, 10),
+          canViewStaff: false,
+        },
+      });
+      return;
     }
 
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
 
-    const [todayOrders, recentOrders, stockRows, staff, transfers, login] = await Promise.all([
+    const [todayOrders, recentOrders, stockSummary, staff, transfers, login] = await Promise.all([
       Order.find({ branchId: branch._id, status: 'completed', createdAt: { $gte: startOfToday } })
         .select('total')
         .lean(),
@@ -600,7 +688,7 @@ export async function getBranchDashboard(req, res) {
         .limit(10)
         .select('orderNumber status total paymentMethod createdAt staffId items')
         .lean(),
-      Stock.find({ branchId: branch._id }).lean(),
+      loadBranchStockSummary(branch._id),
       // Real staff only: the branch login is shown in the header, not
       // counted or listed as a staff member.
       Staff.find({ branchId: branch._id, role: { $ne: BRANCH_ROLE_KEY } })
@@ -614,35 +702,7 @@ export async function getBranchDashboard(req, res) {
       canSeeLogin(req) ? findBranchLogin(branch._id) : null,
     ]);
 
-    const productIds = [...new Set(stockRows.map((row) => String(row.productId)))];
-    const products = productIds.length
-      ? await Product.find({ _id: { $in: productIds } })
-          .select('name sku barcode price lowStockThreshold')
-          .lean()
-      : [];
-    const productById = new Map(products.map((product) => [String(product._id), product]));
-
-    let stockUnits = 0;
-    let stockValue = 0;
-    const lowStock = [];
-    for (const row of stockRows) {
-      const product = productById.get(String(row.productId));
-      const quantity = row.quantity || 0;
-      stockUnits += quantity;
-      stockValue += quantity * (product?.price || 0);
-      const threshold = row.minQuantity ?? product?.lowStockThreshold ?? 0;
-      if (quantity <= threshold) {
-        lowStock.push({
-          productId: String(row.productId),
-          name: product?.name || 'Unknown product',
-          code: product?.sku || product?.barcode || '',
-          size: row.size || '',
-          quantity,
-          threshold,
-        });
-      }
-    }
-    lowStock.sort((a, b) => a.quantity - b.quantity || a.name.localeCompare(b.name));
+    const { stockUnits, stockValue, lowStock, stockedProducts, productCount } = stockSummary;
 
     const otherBranchIds = [
       ...new Set(
@@ -660,6 +720,8 @@ export async function getBranchDashboard(req, res) {
 
     res.json({
       dashboard: {
+        readOnly: false,
+        redacted: false,
         branch: withLogin(branch, login, req),
         kpis: {
           todayRevenue,
@@ -669,8 +731,9 @@ export async function getBranchDashboard(req, res) {
           stockValue,
           lowStockCount: lowStock.length,
           staffCount: staff.length,
-          productCount: productIds.length,
+          productCount,
         },
+        stockedProducts,
         recentOrders: recentOrders.map((order) => ({
           id: String(order._id),
           orderNumber: order.orderNumber,

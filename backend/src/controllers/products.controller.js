@@ -14,6 +14,9 @@ import {
 } from '../services/stock.service.js';
 import { recordMovements, getMovements as getStockMovements } from '../services/stockLog.service.js';
 import { logActivity } from '../services/activity.service.js';
+import {
+  resolveStoredProductImage, PRODUCT_IMAGE_THUMB_MAX_BYTES,
+} from '../services/imageStorage.service.js';
 
 /** Cost fields are visible/editable only with `products:cost`. */
 const COST_FIELDS = ['costPrice', 'overheadCost', 'operatingCost'];
@@ -416,8 +419,9 @@ function canSeeCost(req) {
 /**
  * Serialises a product for the response, stripping cost fields when the
  * caller lacks `products:cost`. Used on detail/create/update/adjust
- * responses; the list endpoint excludes them (and the base64 image) in the
- * query itself so they never leave the database.
+ * responses (which keep the full `image` + `imageThumb`); the list
+ * endpoint excludes cost fields in the query itself and ships only the
+ * thumbnail (see getProducts).
  */
 function presentProduct(product, req) {
   const presented = product.toObject();
@@ -571,12 +575,18 @@ export async function getProducts(req, res) {
       ];
     }
 
-    // The list excludes the base64 image by default (megabytes across a page
-    // of products; the detail endpoint keeps it) — screens that render
-    // thumbnails (POS grid, Products list) opt in explicitly with
-    // ?withImage=1. Cost fields only for `products:cost` holders.
+    // The list excludes images by default (the detail endpoint keeps the
+    // full image) — screens that render thumbnails (POS grid, Products
+    // list) opt in explicitly with ?withImage=1. Even then only the small
+    // `imageThumb` ships: the POS asks for up to 1,000 products at once, so
+    // full images there would be hundreds of megabytes. Products uploaded
+    // before thumbnails existed have no imageThumb; for those only, the
+    // full `image` is fetched afterwards as the fallback until the photo
+    // is re-uploaded — so full images are not even read from the database
+    // for products that have a thumbnail.
+    // Cost fields only for `products:cost` holders.
     const withImage = req.query.withImage === '1' || req.query.withImage === 'true';
-    const exclusions = [...(withImage ? [] : ['-image']), ...(canSeeCost(req) ? [] : COST_FIELDS.map((f) => `-${f}`))];
+    const exclusions = ['-image', ...(withImage ? [] : ['-imageThumb']), ...(canSeeCost(req) ? [] : COST_FIELDS.map((f) => `-${f}`))];
     const [products, total] = await Promise.all([
       Product.find(filter)
         .select(exclusions.join(' '))
@@ -586,6 +596,21 @@ export async function getProducts(req, res) {
         .limit(pagination.limit),
       Product.countDocuments(filter),
     ]);
+
+    if (withImage) {
+      const legacyIds = products.filter((p) => !p.imageThumb).map((p) => p._id);
+      if (legacyIds.length > 0) {
+        const legacyImages = await Product.find({ _id: { $in: legacyIds } })
+          .select('image')
+          .lean();
+        const imageById = new Map(legacyImages.map((p) => [String(p._id), p.image]));
+        for (const product of products) {
+          if (!product.imageThumb && imageById.get(String(product._id))) {
+            product.image = imageById.get(String(product._id));
+          }
+        }
+      }
+    }
 
     for (const product of products) {
       product.sizeStocks = product.sizeStocks || [];
@@ -657,7 +682,7 @@ export async function getProduct(req, res) {
 
 export async function createProduct(req, res) {
   try {
-    const { name, sku, barcode, description, size, sex, sizeStocks, stones, colour, price, costPrice, overheadCost, operatingCost, categoryId, image, stock, lowStockThreshold, isActive, taxable } = req.body;
+    const { name, sku, barcode, description, size, sex, sizeStocks, stones, colour, price, costPrice, overheadCost, operatingCost, categoryId, image, imageThumb, stock, lowStockThreshold, isActive, taxable } = req.body;
 
     if (!name || price === undefined) {
       res.status(400).json({ error: 'Name and price are required' });
@@ -668,6 +693,28 @@ export async function createProduct(req, res) {
       res.status(403).json({
         error: 'Insufficient permissions — setting product costs requires products:cost',
       });
+      return;
+    }
+
+    // Image gate: JPEG/PNG/WebP data URL within the decoded-size cap, or an
+    // https URL (see imageStorage.service.js). The form compresses before
+    // upload; this stops any other caller storing a multi-megabyte phone
+    // photo inline, where every list/POS payload would pay for it.
+    const storedImage = await resolveStoredProductImage(image, { field: 'image' });
+    if (storedImage.error) {
+      res.status(storedImage.status || 400).json({ error: storedImage.error });
+      return;
+    }
+    const storedThumb = await resolveStoredProductImage(imageThumb, {
+      field: 'imageThumb',
+      maxBytes: PRODUCT_IMAGE_THUMB_MAX_BYTES,
+    });
+    if (storedThumb.error) {
+      res.status(storedThumb.status || 400).json({ error: storedThumb.error });
+      return;
+    }
+    if (storedThumb.value && !storedImage.value) {
+      res.status(400).json({ error: 'Product imageThumb needs a product image to go with it' });
       return;
     }
 
@@ -794,7 +841,8 @@ export async function createProduct(req, res) {
       overheadCost,
       operatingCost,
       categoryId,
-      image,
+      image: storedImage.value,
+      imageThumb: storedThumb.value,
       // The opening quantity is the total across all locations, and the head
       // office is the only location holding it on day one. Written through the
       // service so the per-location rows and this total can never disagree.
@@ -912,7 +960,7 @@ export async function updateProduct(req, res) {
     // separately below — they interact with stock rows, not just fields.
     const MUTABLE_FIELDS = [
       'name', 'sku', 'barcode', 'description', 'size', 'colour', 'price', 'costPrice',
-      'overheadCost', 'operatingCost', 'image', 'lowStockThreshold', 'isActive', 'taxable',
+      'overheadCost', 'operatingCost', 'image', 'imageThumb', 'lowStockThreshold', 'isActive', 'taxable',
     ];
     const updates = {};
     for (const field of MUTABLE_FIELDS) {
@@ -943,6 +991,65 @@ export async function updateProduct(req, res) {
     const stockRows = await Stock.find({ productId: existing._id }).lean();
     const headOfficeId = await getHeadOfficeId();
     const wasSized = productIsSized(existing);
+
+    // --- Image ---------------------------------------------------------
+    // Same gate as create (type + decoded-size cap, or https URL), with two
+    // edit-specific rules:
+    //  - An image sent back unchanged is dropped from the update, never
+    //    re-validated or rewritten. Legacy products holding a multi-MB
+    //    pre-compression photo therefore stay editable; replacing the photo
+    //    (the form compresses) is what shrinks them.
+    //  - `image: null` (or '') clears the photo AND its thumbnail — the
+    //    form's remove button. A new image without a new thumbnail clears
+    //    the stale thumbnail so lists never show the old photo.
+    // Clearing uses $unset via clearedFields (shared with sku/barcode).
+    const clearedFields = [];
+    const clearImageField = (field) => {
+      delete updates[field];
+      if (!clearedFields.includes(field)) clearedFields.push(field);
+    };
+    if (updates.image !== undefined) {
+      if (updates.image === null || updates.image === '') {
+        clearImageField('image');
+        clearImageField('imageThumb');
+      } else if (updates.image === existing.image) {
+        delete updates.image;
+      } else {
+        const storedImage = await resolveStoredProductImage(updates.image, { field: 'image' });
+        if (storedImage.error) {
+          res.status(storedImage.status || 400).json({ error: storedImage.error });
+          return;
+        }
+        updates.image = storedImage.value;
+        if (updates.imageThumb === undefined) clearImageField('imageThumb');
+      }
+    }
+    if (updates.imageThumb !== undefined) {
+      if (clearedFields.includes('image')) {
+        // Photo is being removed: the thumbnail goes with it, whatever
+        // thumbnail value rode along (a $set + $unset of one field would
+        // also be a MongoDB conflict).
+        delete updates.imageThumb;
+      } else if (updates.imageThumb === null || updates.imageThumb === '') {
+        clearImageField('imageThumb');
+      } else if (updates.imageThumb === existing.imageThumb && updates.image === undefined) {
+        delete updates.imageThumb;
+      } else {
+        const storedThumb = await resolveStoredProductImage(updates.imageThumb, {
+          field: 'imageThumb',
+          maxBytes: PRODUCT_IMAGE_THUMB_MAX_BYTES,
+        });
+        if (storedThumb.error) {
+          res.status(storedThumb.status || 400).json({ error: storedThumb.error });
+          return;
+        }
+        if (!updates.image && !existing.image) {
+          res.status(400).json({ error: 'Product imageThumb needs a product image to go with it' });
+          return;
+        }
+        updates.imageThumb = storedThumb.value;
+      }
+    }
 
     // --- Category / size mode -------------------------------------------
     const categoryProvided = req.body.categoryId !== undefined;
@@ -1214,7 +1321,7 @@ export async function updateProduct(req, res) {
       updates.categoryId = targetCategoryId;
     }
 
-    if (Object.keys(updates).length === 0 && !stockPlan) {
+    if (Object.keys(updates).length === 0 && clearedFields.length === 0 && !stockPlan) {
       res.status(400).json({ error: 'No updatable fields provided' });
       return;
     }
@@ -1223,7 +1330,7 @@ export async function updateProduct(req, res) {
     // reject a code another product already holds with a friendly 409.
     // Clearing uses $unset, not $set:'' — an empty string would collide
     // under the sparse unique index with every other cleared product.
-    const clearedFields = [];
+    // (clearedFields is declared with the image handling above.)
     for (const field of ['sku', 'barcode']) {
       if (updates[field] !== undefined) {
         const clean = normalizeCode(updates[field]);
