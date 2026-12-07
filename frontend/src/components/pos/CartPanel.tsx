@@ -199,7 +199,7 @@ export function CartPanel({
             </button>
 
             {isCustomerDropdownOpen && (
-              <div className="absolute left-3 right-3 top-full z-30 mt-1 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--card)] shadow-[var(--shadow-lg)]">
+              <div className="absolute left-3 right-3 top-full z-30 mt-1 max-h-[min(20rem,50dvh)] overflow-y-auto overscroll-contain rounded-xl border border-[var(--border-strong)] bg-[var(--card)] shadow-[var(--shadow-lg)]">
                 <div className="border-b border-[var(--border)] p-2">
                   <input
                     className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--input-bg)] px-3 text-[13px] text-[var(--text)] outline-none placeholder:text-subtle focus:border-[var(--primary)]"

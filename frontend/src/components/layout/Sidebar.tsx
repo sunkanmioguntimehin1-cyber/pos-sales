@@ -121,7 +121,7 @@ export function Sidebar({
       />
 
       <aside
-        className={`fixed left-0 top-0 z-50 flex h-screen flex-col transition-[width,transform] duration-200 ease-out lg:translate-x-0 ${
+        className={`fixed left-0 top-0 z-50 flex h-dvh max-h-dvh flex-col transition-[width,transform] duration-200 ease-out lg:translate-x-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
         style={{ width, background: 'var(--sidebar-bg)' }}

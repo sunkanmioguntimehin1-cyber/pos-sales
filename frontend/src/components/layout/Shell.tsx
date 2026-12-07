@@ -59,7 +59,7 @@ export function Shell({ children, defaultTab = 'dashboard' }: ShellProps) {
   const toggleCollapse = () => setCollapsed(!collapsed);
 
   return (
-    <div className="flex h-screen overflow-hidden" style={{ backgroundColor: 'var(--bg)' }}>
+    <div className="flex h-dvh overflow-hidden" style={{ backgroundColor: 'var(--bg)' }}>
       <Sidebar
         active={active}
         onChange={setActive}

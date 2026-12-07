@@ -361,7 +361,7 @@ export function ReceiveStockModal({ isOpen, onClose, branches, defaultBranchId, 
             id="receive-stock-product-list"
             role="listbox"
             aria-label="Products"
-            className="absolute left-0 right-0 top-full z-10 mt-1 max-h-64 overflow-y-auto rounded-lg border border-[var(--border-strong)] bg-[var(--card)] shadow-lg"
+            className="absolute left-0 right-0 top-full z-10 mt-1 max-h-[min(16rem,40dvh)] overflow-y-auto overscroll-contain rounded-lg border border-[var(--border-strong)] bg-[var(--card)] shadow-lg"
           >
             {productsFailed ? (
               <div className="px-3 py-3 text-[12px] text-[var(--danger)]">

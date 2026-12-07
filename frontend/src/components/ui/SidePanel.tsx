@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useCallback, ReactNode } from 'react';
 import { IconX } from './Icons';
+import { useScrollLock } from './useScrollLock';
 
 interface SidePanelProps {
   isOpen: boolean;
@@ -16,15 +17,12 @@ export function SidePanel({ isOpen, onClose, title, children, footer, width = '4
     if (e.key === 'Escape') onClose();
   }, [onClose]);
 
+  useScrollLock(isOpen);
+
   useEffect(() => {
-    if (isOpen) {
-      document.addEventListener('keydown', handleEscape);
-      document.body.style.overflow = 'hidden';
-    }
-    return () => {
-      document.removeEventListener('keydown', handleEscape);
-      document.body.style.overflow = 'unset';
-    };
+    if (!isOpen) return;
+    document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
   }, [isOpen, handleEscape]);
 
   if (!isOpen) return null;
@@ -37,29 +35,33 @@ export function SidePanel({ isOpen, onClose, title, children, footer, width = '4
         onClick={onClose}
       />
       <div
-        className="animate-slide-in-right relative flex h-full w-full flex-col overflow-hidden border-l"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        // dvh (not h-full/100vh) so footer stays above mobile browser chrome.
+        className="animate-slide-in-right relative flex h-dvh max-h-dvh w-full flex-col overflow-hidden border-l"
         style={{ maxWidth: width, backgroundColor: 'var(--surface)', borderColor: 'var(--border)', boxShadow: 'var(--shadow-lg)' }}
       >
         <div
-          className="flex flex-shrink-0 items-center justify-between border-b px-5 py-3"
+          className="flex flex-shrink-0 items-center justify-between gap-3 border-b px-5 py-3 pt-[max(0.75rem,env(safe-area-inset-top))]"
           style={{
             borderColor: 'var(--section-bar-border)',
             backgroundColor: 'var(--section-bar-bg)',
           }}
         >
-          <h2 className="text-[14px] font-semibold tracking-tight" style={{ color: 'var(--section-bar-text)' }}>
+          <h2 className="min-w-0 break-words text-[14px] font-semibold tracking-tight" style={{ color: 'var(--section-bar-text)' }}>
             {title}
           </h2>
-          <button onClick={onClose} className="icon-btn icon-btn-sm" aria-label="Close">
+          <button onClick={onClose} className="icon-btn icon-btn-sm flex-shrink-0" aria-label="Close">
             <IconX size={16} />
           </button>
         </div>
-        <div className="scroll-area flex-1 overflow-y-auto px-5 py-5">
+        <div className="scroll-area min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5">
           {children}
         </div>
         {footer && (
           <div
-            className="flex flex-shrink-0 items-center justify-end gap-2 border-t px-5 py-3.5"
+            className="flex flex-shrink-0 flex-wrap items-center justify-end gap-2 border-t px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))]"
             style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-2)' }}
           >
             {footer}

@@ -1,6 +1,33 @@
 import api from './axios';
 import { appendPagination, toPagedResult, type PaginationMeta, type PaginationParams, type PagedResult } from './pagination';
 
+/**
+ * A staff member's current clock state, as judged by the server
+ * (clockGate.service.js) against the branch the list was read for:
+ * - 'clocked-in': open record today at this branch — may sell; the only
+ *   clock action offered is Clock Out.
+ * - 'not-clocked-in': no open record — only Clock In is offered, and the
+ *   POS picker cannot attribute a sale until they clock in.
+ * - 'clocked-in-elsewhere' / 'stale-clock-in' (previous day or >16h) /
+ *   'future-clock-in': an open record exists but does not count here —
+ *   sale blocked; only Clock Out (or admin correction) is offered.
+ */
+export interface StaffClockStatus {
+  status:
+    | 'clocked-in'
+    | 'not-clocked-in'
+    | 'clocked-in-elsewhere'
+    | 'stale-clock-in'
+    | 'future-clock-in';
+  isClockedIn: boolean;
+  isValidForSale: boolean;
+  isStale: boolean;
+  staleReason: 'previous-day' | 'over-16-hours' | 'future-clock-in' | null;
+  clockInAt: string | null;
+  branchId: string | null;
+  branchName?: string;
+}
+
 export interface Staff {
   id: string;
   name: string;
@@ -25,6 +52,8 @@ export interface Staff {
   branchType?: 'head_office' | 'branch';
   /** Whether a POS passcode has been set (the hash itself is never sent). */
   hasPin?: boolean;
+  /** Current clock state; present on list/member reads. */
+  clock?: StaffClockStatus;
   createdAt: string;
 }
 

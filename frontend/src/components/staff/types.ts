@@ -1,3 +1,7 @@
+import type { StaffClockStatus } from '@/lib/api/staff';
+
+export type { StaffClockStatus };
+
 export interface Staff {
   id: string;
   name: string;
@@ -14,6 +18,8 @@ export interface Staff {
   branchType?: 'head_office' | 'branch';
   /** Whether a POS passcode has been set (the hash itself is never sent). */
   hasPin?: boolean;
+  /** Current clock state; present on list/member reads. */
+  clock?: StaffClockStatus;
   createdAt?: string;
 }
 

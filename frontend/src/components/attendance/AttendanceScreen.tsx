@@ -20,6 +20,12 @@ import { IconDownload, IconEdit, IconPlus, IconRefresh } from '@/components/ui/I
  * caller cannot use. Clocking happens two ways: your own login, or the
  * branch till (select staff + their passcode). The branch login itself
  * never clocks in.
+ *
+ * Both clock cards render the same state machine the server enforces:
+ * clocked in (including a stale previous-day/>16h record, shown with its
+ * clocked-in-since time) offers only Clock out; not clocked in offers
+ * only Clock in. A stale record does not count for sales today — clock
+ * out or get an admin correction, then clock in again.
  */
 
 const STATUS_LABELS: Record<AttendanceStatus | 'not-in', string> = {
@@ -40,6 +46,39 @@ const fmtTime = (iso?: string | null) =>
   iso
     ? new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
     : '—';
+
+/** HH:MM (24h) for "clocked in since …" clock-state lines. */
+const fmtClockTime = (iso?: string | null) =>
+  iso
+    ? new Date(iso).toLocaleTimeString(undefined, {
+        hour: '2-digit', minute: '2-digit', hour12: false,
+      })
+    : '—';
+
+/**
+ * Clock-state line for a staff member, from the server-judged clock status
+ * on the staff list (valid today at this branch / elsewhere / stale).
+ */
+function clockStateText(
+  member: { name: string; clock?: import('@/lib/api').StaffClockStatus } | undefined,
+  branchName?: string
+): string {
+  if (!member) return 'Select a staff member to see their clock state.';
+  const clock = member.clock;
+  if (!clock) return `${member.name}'s clock state will be checked by the server.`;
+  switch (clock.status) {
+    case 'clocked-in':
+      return `${member.name} is clocked in since ${fmtClockTime(clock.clockInAt)}${clock.branchName ? ` at ${clock.branchName}` : ''}.`;
+    case 'clocked-in-elsewhere':
+      return `${member.name} is clocked in at ${clock.branchName || 'another branch'} since ${fmtClockTime(clock.clockInAt)} — clock out there first, then clock in at ${branchName || 'this branch'}.`;
+    case 'stale-clock-in':
+      return `${member.name} has a stale clock-in since ${fmtDateTime(clock.clockInAt)}${clock.branchName ? ` at ${clock.branchName}` : ''} — it does not count for today. Clock out (or ask an admin to correct it), then clock in again.`;
+    case 'future-clock-in':
+      return `${member.name}'s clock-in is dated in the future (${fmtDateTime(clock.clockInAt)}) — clock out or ask an admin to correct it, then clock in again.`;
+    default:
+      return `${member.name} is not clocked in.`;
+  }
+}
 
 const fmtDateTime = (iso?: string | null) =>
   iso
@@ -151,6 +190,10 @@ export function AttendanceScreen() {
     queryClient.invalidateQueries({ queryKey: ['attendance-me'] });
     queryClient.invalidateQueries({ queryKey: ['attendance-today'] });
     queryClient.invalidateQueries({ queryKey: ['attendance-history'] });
+    // Clock state also rides on the staff list (till dropdown here, POS
+    // picker): refresh it so the offered clock action flips immediately.
+    queryClient.invalidateQueries({ queryKey: ['attendance-till-staff'] });
+    queryClient.invalidateQueries({ queryKey: ['staff'] });
   };
 
   const selfClock = useMutation({
@@ -181,7 +224,11 @@ export function AttendanceScreen() {
       setTillPin('');
       invalidate();
     },
-    onError: (error) => toast.error(errorMessage(error, 'Clock action failed')),
+    onError: (error) => {
+      setTillPin('');
+      toast.error(errorMessage(error, 'Clock action failed'));
+      invalidate();
+    },
   });
 
   const exportCsv = async () => {
@@ -229,6 +276,10 @@ export function AttendanceScreen() {
   const today = todayQuery.data;
   const history = historyQuery.data;
   const myOpen = mineQuery.data?.open;
+  const myClock = mineQuery.data?.clock;
+  const tillMember = (tillStaffQuery.data ?? []).find((member) => member.id === tillStaffId);
+  const tillBranchName = branches.find((branch) => branch.id === effectiveTillBranchId)?.name;
+  const tillClockedIn = tillMember?.clock?.isClockedIn ?? false;
 
   return (
     <div className="flex flex-col gap-4">
@@ -264,26 +315,39 @@ export function AttendanceScreen() {
           <div className="card p-4">
             <div className="text-[13px] font-bold text-[var(--text)]">My clock</div>
             <p className="mt-1 text-[12.5px] text-muted">
-              {myOpen
-                ? `You resumed at ${fmtTime(myOpen.clockInAt)}${myOpen.branchName ? ` at ${myOpen.branchName}` : ''} — ${fmtHours(myOpen)}.`
-                : 'You are not clocked in. Clock in when you resume work.'}
+              {mineQuery.isLoading
+                ? 'Loading your clock state…'
+                : myOpen
+                  ? myOpen.isStale || myClock?.status === 'stale-clock-in'
+                    ? `You have a stale clock-in since ${fmtDateTime(myOpen.clockInAt)}${myOpen.branchName ? ` at ${myOpen.branchName}` : ''} — it does not count for today or for sales. Clock out (or ask an admin to correct it), then clock in again.`
+                    : myClock?.status === 'future-clock-in'
+                      ? `Your clock-in is dated in the future (${fmtDateTime(myOpen.clockInAt)}) and does not count. Clock out or ask an admin to correct it, then clock in again.`
+                      : `You are clocked in since ${fmtClockTime(myOpen.clockInAt)}${myOpen.branchName ? ` at ${myOpen.branchName}` : ''} — ${fmtHours(myOpen)}.`
+                  : 'You are not clocked in. Clock in when you resume work — sales cannot be attributed to you until you do.'}
             </p>
-            <div className="mt-3 flex gap-2">
-              <button
-                className="btn btn-primary"
-                disabled={Boolean(myOpen) || selfClock.isPending}
-                onClick={() => selfClock.mutate('in')}
-              >
-                Clock in
-              </button>
-              <button
-                className="btn btn-secondary"
-                disabled={!myOpen || selfClock.isPending}
-                onClick={() => selfClock.mutate('out')}
-              >
-                Clock out
-              </button>
-            </div>
+            {/* State machine: clocked in (incl. stale) => only Clock out;
+                not clocked in => only Clock in. */}
+            {!mineQuery.isLoading && (
+              <div className="mt-3 flex gap-2">
+                {myOpen ? (
+                  <button
+                    className="btn btn-secondary"
+                    disabled={selfClock.isPending}
+                    onClick={() => selfClock.mutate('out')}
+                  >
+                    {selfClock.isPending ? 'Clocking out…' : 'Clock out'}
+                  </button>
+                ) : (
+                  <button
+                    className="btn btn-primary"
+                    disabled={selfClock.isPending}
+                    onClick={() => selfClock.mutate('in')}
+                  >
+                    {selfClock.isPending ? 'Clocking in…' : 'Clock in'}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -294,7 +358,10 @@ export function AttendanceScreen() {
             </div>
             <p className="mt-1 text-[12.5px] text-muted">
               Select a staff member of this branch; they enter their own passcode to resume or
-              close. {isBranchLogin && 'The branch login itself never clocks in.'}
+              close. {isBranchLogin && 'The branch login itself never clocks in.'}{' '}
+              {clockStateText(tillMember, tillBranchName)}
+              {tillMember?.hasPin === false &&
+                ' They have no passcode set, so they cannot clock at the till — an admin can set one from Staff management, or they can use their own My clock card.'}
             </p>
             <div className="mt-3 grid gap-2 sm:grid-cols-3">
               {!isBranchLogin && (
@@ -317,13 +384,23 @@ export function AttendanceScreen() {
               <select
                 className="input"
                 value={tillStaffId}
-                onChange={(e) => setTillStaffId(e.target.value)}
+                onChange={(e) => {
+                  setTillStaffId(e.target.value);
+                  setTillPin('');
+                }}
                 aria-label="Staff member"
               >
                 <option value="">Select staff…</option>
                 {(tillStaffQuery.data ?? []).map((member) => (
                   <option key={member.id} value={member.id}>
                     {member.name}
+                    {member.clock?.status === 'clocked-in'
+                      ? ` — in since ${fmtClockTime(member.clock.clockInAt)}`
+                      : member.clock?.status === 'clocked-in-elsewhere'
+                        ? ` — in at ${member.clock.branchName || 'another branch'} since ${fmtClockTime(member.clock.clockInAt)}`
+                        : member.clock?.isClockedIn
+                          ? ' — stale clock-in'
+                          : ' — not clocked in'}
                     {member.hasPin === false ? ' (no passcode)' : ''}
                   </option>
                 ))}
@@ -335,26 +412,35 @@ export function AttendanceScreen() {
                 autoComplete="off"
                 placeholder="Passcode"
                 value={tillPin}
-                onChange={(e) => setTillPin(e.target.value)}
+                disabled={!tillMember || tillMember.hasPin === false}
+                onChange={(e) => setTillPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 aria-label="Staff passcode"
               />
             </div>
-            <div className="mt-3 flex gap-2">
-              <button
-                className="btn btn-primary"
-                disabled={!tillStaffId || !tillPin || tillClock.isPending}
-                onClick={() => tillClock.mutate('in')}
-              >
-                Clock in
-              </button>
-              <button
-                className="btn btn-secondary"
-                disabled={!tillStaffId || !tillPin || tillClock.isPending}
-                onClick={() => tillClock.mutate('out')}
-              >
-                Clock out
-              </button>
-            </div>
+            {/* State machine: an open record (here, elsewhere, or stale)
+                offers only Clock out; no open record offers only Clock in;
+                nobody selected offers neither. */}
+            {tillMember && (
+              <div className="mt-3 flex gap-2">
+                {tillClockedIn ? (
+                  <button
+                    className="btn btn-secondary"
+                    disabled={!tillPin || tillMember.hasPin === false || tillClock.isPending}
+                    onClick={() => tillClock.mutate('out')}
+                  >
+                    {tillClock.isPending ? 'Clocking out…' : `Clock out ${tillMember.name.split(' ')[0]}`}
+                  </button>
+                ) : (
+                  <button
+                    className="btn btn-primary"
+                    disabled={!tillPin || tillMember.hasPin === false || tillClock.isPending}
+                    onClick={() => tillClock.mutate('in')}
+                  >
+                    {tillClock.isPending ? 'Clocking in…' : `Clock in ${tillMember.name.split(' ')[0]}`}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -456,7 +542,13 @@ export function AttendanceScreen() {
                 <td>
                   <span className={STATUS_BADGE[entry.status]}>{STATUS_LABELS[entry.status]}</span>
                 </td>
-                <td>{entry.record ? fmtTime(entry.record.clockInAt) : '—'}</td>
+                <td>
+                  {entry.record
+                    ? entry.record.isStale
+                      ? fmtDateTime(entry.record.clockInAt)
+                      : fmtClockTime(entry.record.clockInAt)
+                    : '—'}
+                </td>
                 <td>{entry.record ? fmtTime(entry.record.clockOutAt) : '—'}</td>
                 <td className="num">{entry.record ? fmtHours(entry.record) : '—'}</td>
                 <td className="capitalize">{entry.record?.source || '—'}</td>
