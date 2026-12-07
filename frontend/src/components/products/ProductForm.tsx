@@ -1,5 +1,5 @@
 'use client';
-import { useState, useRef, useEffect, DragEvent, ChangeEvent } from 'react';
+import { useState, useRef, DragEvent, ChangeEvent } from 'react';
 import { Control, FieldErrors, Controller, UseFormSetValue, UseFormClearErrors, useWatch } from 'react-hook-form';
 import { IconX, IconUpload } from '@/components/ui/Icons';
 import { Barcode } from '@/components/ui/Barcode';
@@ -11,6 +11,13 @@ import {
   type Category, type SizeProfile, type ProductStones, type StoneType,
 } from '@/lib/api/products';
 import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
+
+/**
+ * Images are stored inline as base64 data URLs, which inflates the payload by
+ * ~33% before it reaches the server's 6mb JSON limit. 4MB is the largest safe
+ * file size despite the old "up to 5MB" copy.
+ */
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
 export interface ProductSizeStock {
   size: string;
@@ -650,6 +657,7 @@ export function ProductForm({ control, errors, setValue, clearErrors, imagePrevi
   const { data: categories = [] } = useCategories();
   const { data: store } = useStore();
   const [dragActive, setDragActive] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
   /** Visible note when a category change reshaped the size/stock fields. */
   const [categoryNotice, setCategoryNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -779,7 +787,7 @@ export function ProductForm({ control, errors, setValue, clearErrors, imagePrevi
       flushStoneNotice();
   };
 
-  const handleDrag = (e: DragEvent<HTMLDivElement>) => {
+  const handleDrag = (e: DragEvent<HTMLElement>) => {
     e.preventDefault();
     e.stopPropagation();
     if (e.type === 'dragenter' || e.type === 'dragover') {
@@ -789,33 +797,42 @@ export function ProductForm({ control, errors, setValue, clearErrors, imagePrevi
     }
   };
 
-  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+  const handleDrop = (e: DragEvent<HTMLElement>, onFile: (file: File) => void) => {
     e.preventDefault();
     e.stopPropagation();
     setDragActive(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      handleFile(e.dataTransfer.files[0]);
-    }
+    const file = e.dataTransfer.files?.[0];
+    if (file && handleFile(file)) onFile(file);
   };
 
+  /** Validates and previews a picked/dropped image. Returns false when rejected. */
   const handleFile = (file: File) => {
-    if (file.type.startsWith('image/')) {
-      const reader = new FileReader();
-      reader.onload = (e) => setImagePreview(e.target?.result as string);
-      reader.readAsDataURL(file);
+    setImageError(null);
+    if (!file.type.startsWith('image/')) {
+      setImageError('Choose an image file (PNG, JPG or GIF).');
+      return false;
     }
+    if (file.size > MAX_IMAGE_BYTES) {
+      setImageError('That image is too large — choose one under 4MB.');
+      return false;
+    }
+    const reader = new FileReader();
+    reader.onload = (e) => setImagePreview(e.target?.result as string);
+    reader.readAsDataURL(file);
+    return true;
   };
 
   const handleFileInput = (e: ChangeEvent<HTMLInputElement>, onChange: (file: File | null) => void) => {
-    if (e.target.files && e.target.files[0]) {
-      handleFile(e.target.files[0]);
-      onChange(e.target.files[0]);
-    }
+    const file = e.target.files?.[0];
+    if (file && handleFile(file)) onChange(file);
+    // Allow picking the same file again after removing or a rejected attempt.
+    e.target.value = '';
   };
 
   const removeImage = (onChange: (file: File | null) => void) => {
     onChange(null);
     setImagePreview(null);
+    setImageError(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -827,46 +844,90 @@ export function ProductForm({ control, errors, setValue, clearErrors, imagePrevi
         <Controller
           name="image"
           control={control}
-          render={({ field }) =>
-            imagePreview ? (
-              <div className="relative w-full h-40 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg overflow-hidden">
-                <img src={imagePreview} alt="Preview" className="w-full h-full object-cover" />
+          render={({ field }) => (
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+              {imagePreview ? (
+                <div className="relative aspect-[4/3] w-full max-w-[220px] shrink-0 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--surface-2)] p-1.5">
+                  <img
+                    src={imagePreview}
+                    alt="Product preview"
+                    className="h-full w-full rounded-lg object-contain"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeImage(field.onChange)}
+                    className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--overlay)] text-white transition-all hover:bg-[var(--overlay)]"
+                    aria-label="Remove product image"
+                  >
+                    <IconX size={14} />
+                  </button>
+                  {isEdit && (
+                    <div className="absolute bottom-3 left-3 rounded bg-[var(--overlay)] px-2 py-1 text-[10px] font-semibold text-white">
+                      New image selected
+                    </div>
+                  )}
+                </div>
+              ) : (
                 <button
                   type="button"
-                  onClick={() => removeImage(field.onChange)}
-                  className="absolute top-2 right-2 w-7 h-7 flex items-center justify-center rounded-lg bg-[var(--overlay)] text-white hover:bg-[var(--overlay)] transition-all"
+                  onClick={() => fileInputRef.current?.click()}
+                  onDragEnter={handleDrag}
+                  onDragLeave={handleDrag}
+                  onDragOver={handleDrag}
+                  onDrop={(e) => handleDrop(e, field.onChange)}
+                  className={`relative aspect-[4/3] w-full max-w-[220px] shrink-0 cursor-pointer rounded-xl border-2 border-dashed transition-all ${
+                    dragActive
+                      ? 'border-[var(--primary)] bg-[var(--primary)]/5'
+                      : 'border-[var(--border-strong)] hover:border-[var(--primary)]'
+                  }`}
                 >
-                  <IconX size={14} />
+                  <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-3 text-center">
+                    <IconUpload size={22} className="text-subtle" />
+                    <span className="text-[12px] font-semibold text-[var(--text)]">Upload image</span>
+                    <span className="text-[11px] text-subtle">Click or drag &amp; drop</span>
+                  </span>
                 </button>
-                {isEdit && (
-                  <div className="absolute bottom-2 left-2 text-[10px] text-muted bg-[var(--overlay)] px-2 py-1 rounded">
-                    New image selected
+              )}
+
+              <div className="min-w-0 flex-1">
+                <p className="text-[12px] text-muted">
+                  {imagePreview
+                    ? 'Shown on the product, in the catalogue and at the register.'
+                    : 'Choose a clear photo of the product. It will be shown in the catalogue and at the register.'}
+                </p>
+                <p className="mt-1 text-[11px] text-subtle">PNG, JPG or GIF · up to 4MB</p>
+                {imagePreview && (
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[12px] font-semibold text-[var(--text)] transition-all hover:border-[var(--primary)]"
+                    >
+                      Replace image
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeImage(field.onChange)}
+                      className="h-8 rounded-lg border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[var(--danger-soft)] px-3 text-[12px] font-semibold text-[var(--danger)] transition-all hover:bg-[var(--danger)] hover:text-white"
+                    >
+                      Remove
+                    </button>
                   </div>
                 )}
+                {imageError && (
+                  <p className="mt-1.5 text-[11.5px] font-medium text-[var(--danger)]">{imageError}</p>
+                )}
               </div>
-            ) : (
-              <div
-                className={`relative w-full h-40 border-2 border-dashed rounded-lg transition-all cursor-pointer ${dragActive ? 'border-[var(--primary)] bg-[var(--primary)]/5' : 'border-[var(--border-strong)] hover:border-[var(--border-strong)]'}`}
-                onDragEnter={handleDrag}
-                onDragLeave={handleDrag}
-                onDragOver={handleDrag}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => handleFileInput(e, field.onChange)}
-                />
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <IconUpload size={24} className="text-subtle mb-2" />
-                  <span className="text-[13px] text-muted">Drag & drop or click to upload</span>
-                  <span className="text-[11px] text-subtle mt-1">PNG, JPG, GIF up to 5MB</span>
-                </div>
-              </div>
-            )
-          }
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => handleFileInput(e, field.onChange)}
+              />
+            </div>
+          )}
         />
       </div>
 

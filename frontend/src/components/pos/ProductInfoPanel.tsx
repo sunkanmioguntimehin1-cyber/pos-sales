@@ -56,8 +56,8 @@ export function ProductInfoPanel({ isOpen, onClose, product, onAddToCart }: Prod
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-5">
           <div className="flex items-start gap-4">
             {product.image ? (
-              <div className="h-20 w-20 flex-shrink-0 rounded-xl overflow-hidden bg-[var(--input-bg)]">
-                <img src={product.image} alt={product.name} className="h-full w-full object-cover" />
+              <div className="h-20 w-20 flex-shrink-0 rounded-xl overflow-hidden bg-[var(--input-bg)] p-1">
+                <img src={product.image} alt={product.name} className="h-full w-full object-contain" />
               </div>
             ) : (
               <div className="text-[40px]">📦</div>
