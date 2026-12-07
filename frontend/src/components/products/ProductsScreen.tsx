@@ -16,6 +16,7 @@ import { SectionBar } from '@/components/shared/SectionBar';
 import { Pagination } from '@/components/shared/Pagination';
 import { downloadCsv, datedCsvName } from '@/lib/utils/csv';
 import { formatMoney } from '@/lib/utils/currency';
+import { productThumbSrc } from '@/lib/utils/productImage';
 import { CreateProductData } from '@/lib/api/products';
 import { useCan } from '@/lib/auth/can';
 
@@ -92,6 +93,7 @@ interface AddProductFormData {
   isActive?: boolean;
   taxable: boolean;
   image?: string;
+  imageThumb?: string;
 }
 
 interface UpdateProductFormData {
@@ -111,7 +113,8 @@ interface UpdateProductFormData {
   stock?: number;
   categoryId: string;
   isActive?: boolean;
-  image?: string;
+  image?: string | null;
+  imageThumb?: string | null;
 }
 
 export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => void } = {}) {
@@ -201,6 +204,7 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
       isActive: productData.isActive ?? true,
       taxable: productData.taxable,
       image: productData.image,
+      imageThumb: productData.imageThumb,
     };
     // mutateAsync so the Add modal can react to a duplicate-barcode 409
     // (auto-regenerate / inline error) instead of closing on failure.
@@ -233,6 +237,7 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
         categoryId: productData.categoryId,
         isActive: productData.isActive ?? true,
         image: productData.image,
+        imageThumb: productData.imageThumb,
       },
     });
   };
@@ -423,7 +428,7 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
                       <div className="flex items-center gap-2.5">
                         <div className="w-9 h-9 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] flex items-center justify-center text-lg flex-shrink-0 overflow-hidden">
-                          {p.image ? <img src={p.image} alt="" className="w-full h-full object-cover" /> : '📦'}
+                          {productThumbSrc(p) ? <img src={productThumbSrc(p)} alt="" className="w-full h-full object-cover" /> : '📦'}
                         </div>
                         <div>
                           <div className="font-semibold text-[var(--text)] text-[13px]">{p.name}</div>

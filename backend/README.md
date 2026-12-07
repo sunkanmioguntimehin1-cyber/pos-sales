@@ -39,6 +39,7 @@ cp .env.example .env
 | `NODE_ENV`        | `dev`              | Set `production` on a real deployment: enables the `JWT_SECRET` / `ADMIN_PASSWORD` boot checks above, disables dev-only email logging, and requires real email config. |
 | `RESEND_API_KEY`  | _empty_             | Resend API key for password-reset + receipt email. Empty = email off (honest errors, no fake sends). |
 | `MAIL_FROM`       | `RetailCore POS <onboarding@resend.dev>` | Sender. See [Email](#email-resend) — the default sender only reaches your own Resend account email. |
+| `IMAGE_STORAGE`   | `inline`            | `inline` stores resized photos on the product in MongoDB (works today, no account). `cloudinary`/`s3` are recognised but **not wired yet** — see [Product images](#product-images). |
 
 ## Running
 
@@ -136,6 +137,74 @@ the email has an account), rate-limited (forgot: 5/15 min per IP+email and
 20/15 min per IP; reset/verify: 10/15 min per IP), tokens are SHA-256
 hashed at rest, expire in 1 hour, and are claimed atomically so a link
 works exactly once even under concurrent submits.
+
+## Product images
+
+How a product photo is stored today, and the path to object storage when
+the catalogue outgrows it. One photo per product (`image` + `imageThumb`);
+a multi-photo gallery is deliberately deferred until object storage —
+inline, every extra photo multiplies database size and list payloads.
+
+**Upload (browser does the heavy lifting).** Picking/dropping a photo in
+the Add/Edit Product form runs it through
+`frontend/src/lib/utils/productImage.ts` before anything is sent:
+
+- Accepts JPG/PNG/WebP (GIF converts to a still) up to **15 MB** original;
+  non-images, SVG/HEIC and oversized files are rejected in the form with a
+  plain-language reason, keeping any previous photo.
+- Re-encodes via canvas (which also strips EXIF/GPS metadata) to a main
+  image of at most **1200px** on the longest side, WebP quality ≈0.8
+  (JPEG fallback), stepped down until ≈**400 KB** or less — plus a
+  **320px thumbnail** (≈40 KB or less) for list/POS payloads.
+- The form shows the result ("3.2 MB → 184 KB, plus an 18 KB thumbnail").
+
+**Server gate** (`src/services/imageStorage.service.js`, applied on create
+and update): `image`/`imageThumb` must be a JPEG/PNG/WebP base64 data URL
+within **500 KB / 64 KB decoded** (bytes checked against the declared
+type), or an `https://` URL. Anything else is a 400 naming the problem.
+`image: null` on update removes photo + thumbnail; a new image without a
+new thumbnail clears the stale thumbnail. An image sent back **unchanged**
+is never re-validated, so legacy products holding a multi-megabyte
+pre-compression photo stay editable — replacing the photo shrinks them.
+
+**Where images are returned.** Detail/create/update carry `image` +
+`imageThumb`. The list excludes both by default; with `?withImage=1`
+(POS grid, Products list) it ships **`imageThumb` only**, keeping the full
+`image` solely as fallback for legacy products that have no thumbnail yet.
+That matters at POS scale: the till loads up to 1,000 products at once.
+Measured on a generated 4000×3000 photo-like JPEG (1.58 MB; real phone
+photos are often 2–8 MB, so this is conservative): base64 payload per
+photo drops from ≈2.1 MB (original) to ≈174 KB (1200px main, JPEG q80;
+≈127 KB as WebP) + ≈10 KB thumbnail. A 1,000-product POS payload goes
+from ≈2,052 MB of images to ≈10 MB of thumbnails; a 25-row Products page
+from ≈51 MB to ≈0.25 MB. Stored size is ≈184 KB per product in MongoDB
+(≈180 MB per 1,000 photographed products) instead of ≈2 MB each.
+
+**Storage modes.** `IMAGE_STORAGE=inline` (default) is the above: no
+account, works today, fine for hundreds of products. `cloudinary` and
+`s3` are recognised config values with placeholder variables in
+`.env.example`, but **no provider upload is wired yet** — setting one
+makes data-URL uploads fail with a clear 501 rather than silently storing
+inline. An `https://` image URL always passes through and displays, in
+every mode.
+
+**Recommended next step when needed: Cloudflare R2** (S3-compatible) over
+Cloudinary for this shop: R2's free tier includes 10 GB storage and —
+decisively for a till re-loading thumbnails all day — **no egress fees**,
+so image traffic never turns into a bandwidth bill; it needs a Cloudflare
+account with a payment method on file to enable R2, a bucket, an API
+token, and ideally a custom domain for public URLs. **Cloudinary's** free
+tier is the easier start (no card, built-in resizing/CDN, upload presets)
+but meters bandwidth/transformations in monthly "credits", which a busy
+POS catalogue can exhaust. Either way the owner must create the account
+and provide the credentials for `.env` (never in code/chat); wiring is
+then a change inside `resolveStoredProductImage` only — upload the data
+URL, store the returned https URL in the same `image`/`imageThumb`
+fields. Existing inline base64 photos keep displaying alongside hosted
+URLs, so migration can be gradual (new uploads hosted first; a backfill
+script can move old ones later). Revisit when the catalogue approaches
+~1,000 photographed products, MongoDB storage/backup size hurts, or a
+multi-photo gallery is wanted.
 
 ## Backups
 
@@ -251,11 +320,11 @@ restore before you need one; an untested backup is a hope, not a backup.
 | POST   | `/categories`            | `products:manage`. `name` required; optional `parentId` (top-level category only — two levels max), `requiresSize`, `sizeProfile` (`none` \| `ring` \| `custom`). |
 | PUT    | `/categories/:categoryId`| `products:manage`. Allowlisted fields (`name`, `description`, `color`, `parentId`, `requiresSize`, `sizeProfile`), validated. Changing the effective size requirement while products use the category is a 409. |
 | DELETE | `/categories/:categoryId`| `products:manage`. 409 while it has subcategories or products. |
-| GET    | `/`                      | `products:view`. Filters: `category` (**an id**; a parent includes its subcategories' products), `search`, `isActive`, `branchId` (re-scopes `stock`/`sizeStocks` to that location, `totalStock` stays company-wide), `page`, `limit`. The base64 `image` is **never** in the list (detail keeps it); `costPrice`/`overheadCost`/`operatingCost` only with `products:cost`. |
+| GET    | `/`                      | `products:view`. Filters: `category` (**an id**; a parent includes its subcategories' products), `search`, `isActive`, `branchId` (re-scopes `stock`/`sizeStocks` to that location, `totalStock` stays company-wide), `page`, `limit`. `?withImage=1` ships `imageThumb` only (full `image` kept solely as the legacy no-thumbnail fallback; detail keeps both — see [Product images](#product-images)); `costPrice`/`overheadCost`/`operatingCost` only with `products:cost`. |
 | POST   | `/`                      | `products:manage`. `name`, `price` required; opening `stock` is booked into the head office and logged. In a size category, `sizeStocks` (opening HQ quantity per size) is required instead. Setting cost fields needs `products:cost`. |
 | GET    | `/export/inventory`      | `stock:manage`. XLSX export for `?branchId=` (or `all`): Product Name \| Product Code \| Size \| Qty, one row per product+size per store. |
 | GET    | `/movements`             | `stock:view`. The movement log: every recorded stock change (incl. `size`), newest first; optional `size` filter. |
-| GET    | `/:productId`            | `products:view`. Single product incl. `image`, `categoryId` populated; optional `branchId` re-scopes stock like the list; cost fields only with `products:cost`. |
+| GET    | `/:productId`            | `products:view`. Single product incl. `image` + `imageThumb`, `categoryId` populated; optional `branchId` re-scopes stock like the list; cost fields only with `products:cost`. |
 | PUT    | `/:productId`            | `products:manage`. Partial update (allowlisted, validated). A `stock` value sets the head-office quantity (unsized) and is movement-logged; for sized products `sizeStocks` sets head-office target quantities per size. |
 | DELETE | `/:productId`            | `products:manage`. Hard delete; remaining units are movement-logged per location+size first. |
 | GET    | `/:productId/stock`      | `stock:view`. Per-location, per-size stock breakdown. |
@@ -421,8 +490,12 @@ Do not expect these to work; they have no route, controller or model behind
 them, or are deliberately out of scope for a single shop:
 
 - Multi-tenancy / SaaS billing (one shop, multiple branches, per deployment)
-- Product image storage backend (images are inline base64 on the product;
-  the list endpoint excludes them, the detail endpoint returns them)
+- Object-storage image backend (Cloudinary/R2 upload not wired — needs the
+  owner's storage account; images are resized in the browser and stored
+  inline meanwhile, thumbnails in list payloads. See
+  [Product images](#product-images))
+- Multi-photo product gallery (deferred until object storage; one photo
+  per product today)
 - Server-side sales reports (the Reports screen is computed client-side from
   the orders list — page through it with `?page=&limit=`)
 - Offline mode

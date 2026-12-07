@@ -27,7 +27,10 @@ interface EditProductFormData {
   /** Subcategory id; a legacy parent/no category must be fixed to save. */
   categoryId: string;
   isActive?: boolean;
-  image?: string;
+  /** Omit = keep stored photo; null = remove it; string = optimised replacement. */
+  image?: string | null;
+  /** Thumbnail companion for a replacement photo; null clears it with the photo. */
+  imageThumb?: string | null;
 }
 
 interface EditProductModalProps {
@@ -78,10 +81,17 @@ const generateProductCode = (): string => {
 
 export function EditProductModal({ isOpen, onClose, product, canViewCost = true, onUpdate }: EditProductModalProps) {
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [imageThumbPreview, setImageThumbPreview] = useState<string | null>(null);
+  // What the preview was seeded with (thumbnail from the list, or the legacy
+  // full image). An unchanged preview is not re-sent on save, so the stored
+  // full photo is preserved exactly — never downgraded to its thumbnail,
+  // and a large pre-compression photo stays editable until replaced.
+  const [initialImagePreview, setInitialImagePreview] = useState<string | null>(null);
   const [barcode, setBarcode] = useState<string>('');
   const [barcodeError, setBarcodeError] = useState<string | null>(null);
   const [barcodeNotice, setBarcodeNotice] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [imageProcessing, setImageProcessing] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const { data: categories = [] } = useCategories();
   // Edit quantities are head-office targets, but product.sizeStocks/stock
@@ -177,7 +187,10 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
         taxable: product.taxable ?? true,
         image: null,
       });
-      setImagePreview(product.image || null);
+      const seededImage = product.image || product.imageThumb || null;
+      setImagePreview(seededImage);
+      setInitialImagePreview(seededImage);
+      setImageThumbPreview(null);
       // Show the stored barcode; legacy products without one get a fresh
       // generated EAN-13 (saved only if the user saves the edit).
       setBarcode(product.barcode || generateUniqueBarcode());
@@ -282,7 +295,7 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
   };
 
   const onSubmit = async (formData: ProductFormData) => {
-    if (!validateForm(formData) || !product || isSubmitting) return;
+    if (!validateForm(formData) || !product || isSubmitting || imageProcessing) return;
 
     const barcodeValue = barcode.trim();
     const formatError = barcodeFormatError(barcodeValue);
@@ -347,7 +360,15 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
         stock: isSized ? undefined : stock,
         categoryId: formData.category,
         isActive: formData.status !== 'inactive',
-        image: imagePreview || undefined,
+        // Unchanged photo: send nothing (server keeps the stored full
+        // image + thumbnail). Removed: null clears both. Replaced: the
+        // form's optimised image + thumbnail.
+        image: imagePreview === initialImagePreview ? undefined : imagePreview,
+        imageThumb: imagePreview === initialImagePreview
+          ? undefined
+          : imagePreview
+            ? imageThumbPreview || undefined
+            : null,
       });
 
       handleClose();
@@ -368,6 +389,8 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
   const handleClose = () => {
     reset(defaultFormData);
     setImagePreview(null);
+    setImageThumbPreview(null);
+    setInitialImagePreview(null);
     setBarcode('');
     setBarcodeError(null);
     setBarcodeNotice(null);
@@ -391,10 +414,10 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
           </button>
           <button
             onClick={handleSubmit(onSubmit)}
-            disabled={isSubmitting || quantitiesLoading || quantitiesError}
+            disabled={isSubmitting || imageProcessing || quantitiesLoading || quantitiesError}
             className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {isSubmitting ? 'Saving…' : quantitiesLoading ? 'Loading quantities…' : 'Save Changes'}
+            {isSubmitting ? 'Saving…' : imageProcessing ? 'Optimising photo…' : quantitiesLoading ? 'Loading quantities…' : 'Save Changes'}
           </button>
         </>
       }
@@ -441,7 +464,9 @@ export function EditProductModal({ isOpen, onClose, product, canViewCost = true,
           setValue={setValue}
           clearErrors={clearErrors}
           imagePreview={imagePreview}
+          onImageProcessingChange={setImageProcessing}
           setImagePreview={setImagePreview}
+          setImageThumbPreview={setImageThumbPreview}
           isEdit
           canViewCost={canViewCost}
           barcode={barcode}

@@ -44,8 +44,8 @@ function Empty({ text }: { text: string }) {
 export function BranchDashboardPanel({ isOpen, onClose, branch, onEdit, onNavigate }: Props) {
   const { has, isSuperAdmin } = useCan();
   const canManage = isSuperAdmin;
-  const canExport = has('stock:manage');
   const [exporting, setExporting] = useState(false);
+  const [productSearch, setProductSearch] = useState('');
   const { data, isLoading, isError, refetch } = useBranchDashboard(
     branch?.id,
     isOpen && !!branch
@@ -54,6 +54,29 @@ export function BranchDashboardPanel({ isOpen, onClose, branch, onEdit, onNaviga
   if (!branch) return null;
   const detail = data?.branch ?? branch;
   const kpis = data?.kpis;
+  // Server-decided: a branch-scoped caller viewing another branch gets a
+  // redacted payload (stock only). The UI mirrors it — no sales/staff
+  // sections, no mutating or sales-exposing quick actions.
+  const readOnly = data?.readOnly ?? false;
+  const canExport = has('stock:manage') && !readOnly;
+  const canRequestTransfer = has('transfers:request');
+  const canViewProducts = has('products:view');
+
+  const stockedProducts = data?.stockedProducts ?? [];
+  const productTerm = productSearch.trim().toLowerCase();
+  const matchingProducts = productTerm
+    ? stockedProducts.filter(
+        (row) =>
+          row.name.toLowerCase().includes(productTerm) ||
+          row.code.toLowerCase().includes(productTerm) ||
+          row.size.toLowerCase().includes(productTerm)
+      )
+    : stockedProducts;
+  // Absent from the redacted payload; default so the full sections below
+  // never dereference undefined even if readOnly were somehow false.
+  const recentOrders = data?.recentOrders ?? [];
+  const recentTransfers = data?.recentTransfers ?? [];
+  const staffList = data?.staff ?? [];
 
   const exportExcel = async () => {
     setExporting(true);
@@ -84,18 +107,24 @@ export function BranchDashboardPanel({ isOpen, onClose, branch, onEdit, onNaviga
     }
   };
 
-  const kpiCards = kpis
-    ? [
-        { label: "Today's sales", value: formatMoney(kpis.todayRevenue) },
-        { label: 'Transactions today', value: String(kpis.todayTransactions) },
-        { label: 'Average basket', value: formatMoney(kpis.todayAverageBasket) },
-        { label: 'Stock units', value: kpis.stockUnits.toLocaleString() },
-        { label: 'Stock value', value: formatMoney(kpis.stockValue) },
-        { label: 'Low stock lines', value: String(kpis.lowStockCount) },
-        { label: 'Staff assigned', value: String(kpis.staffCount) },
-        { label: 'Products stocked', value: String(kpis.productCount) },
-      ]
-    : [];
+  const kpiCards = !kpis
+    ? []
+    : readOnly
+      ? [
+          { label: 'Stock units', value: kpis.stockUnits.toLocaleString() },
+          { label: 'Products stocked', value: String(kpis.productCount) },
+          { label: 'Low stock lines', value: String(kpis.lowStockCount) },
+        ]
+      : [
+          { label: "Today's sales", value: formatMoney(kpis.todayRevenue ?? 0) },
+          { label: 'Transactions today', value: String(kpis.todayTransactions ?? 0) },
+          { label: 'Average basket', value: formatMoney(kpis.todayAverageBasket ?? 0) },
+          { label: 'Stock units', value: kpis.stockUnits.toLocaleString() },
+          { label: 'Stock value', value: formatMoney(kpis.stockValue ?? 0) },
+          { label: 'Low stock lines', value: String(kpis.lowStockCount) },
+          { label: 'Staff assigned', value: String(kpis.staffCount ?? 0) },
+          { label: 'Products stocked', value: String(kpis.productCount) },
+        ];
 
   return (
     <SidePanel isOpen={isOpen} onClose={onClose} title="Branch Dashboard" width="640px">
@@ -126,30 +155,52 @@ export function BranchDashboardPanel({ isOpen, onClose, branch, onEdit, onNaviga
                 {detail.isDefault && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--input-bg)] text-muted">Default</span>
                 )}
+                {readOnly && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--warning-soft)] text-[var(--warning)]">Read-only</span>
+                )}
               </div>
               <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[12px] text-muted">
                 <span className="flex items-center gap-1.5"><IconMapPin size={12} /> {detail.address || 'No address'}</span>
                 <span className="flex items-center gap-1.5"><IconPhone size={12} /> {detail.phone || 'No phone'}</span>
                 <span className="flex items-center gap-1.5"><IconUser size={12} /> Manager: {detail.manager || '—'}</span>
-                <span className="flex items-center gap-1.5 min-w-0">
-                  <IconLock size={12} />
-                  <span className="truncate">
-                    Login: {detail.login?.email || 'No login set up'}
-                    {detail.login && !detail.login.enabled ? ' (disabled)' : ''}
+                {!readOnly && (
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <IconLock size={12} />
+                    <span className="truncate">
+                      Login: {detail.login?.email || 'No login set up'}
+                      {detail.login && !detail.login.enabled ? ' (disabled)' : ''}
+                    </span>
                   </span>
-                </span>
+                )}
               </div>
             </div>
           </div>
 
-          {/* Quick actions */}
+          {/* Quick actions. Read-only (another branch): only checking stock
+              and asking for a transfer — no edit, inventory, sales or
+              export. Inventory/sales are also scoped/blocked for branch
+              logins server-side, so offering them would just error. */}
           <div className="mt-4 flex flex-wrap gap-2">
-            {canManage && (
+            {canManage && !readOnly && (
               <button onClick={() => onEdit(branch)} className="btn btn-secondary btn-sm">
                 <IconEdit size={12} /> Edit branch / login
               </button>
             )}
-            {onNavigate && (
+            {onNavigate && readOnly && (
+              <>
+                {canViewProducts && (
+                  <button onClick={() => onNavigate('products', branch.id)} className="btn btn-secondary btn-sm">
+                    <IconPackage size={12} /> View products
+                  </button>
+                )}
+                {canRequestTransfer && (
+                  <button onClick={() => onNavigate('transfers', branch.id)} className="btn btn-secondary btn-sm">
+                    <IconRefresh size={12} /> Request transfer
+                  </button>
+                )}
+              </>
+            )}
+            {onNavigate && !readOnly && (
               <>
                 <button onClick={() => onNavigate('inventory', branch.id)} className="btn btn-secondary btn-sm">
                   <IconPackage size={12} /> View inventory
@@ -180,7 +231,18 @@ export function BranchDashboardPanel({ isOpen, onClose, branch, onEdit, onNaviga
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {readOnly && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--warning-soft)] px-4 py-3 text-[12px] text-[var(--text)]">
+                <IconLock size={14} />
+                <span>
+                  <strong>Read-only view.</strong> This is another branch — you can check its
+                  stock here, but its sales and staff are not shown and it cannot be edited
+                  or deleted from your login.
+                </span>
+              </div>
+            )}
+
+            <div className={`grid grid-cols-2 gap-3 ${readOnly ? 'sm:grid-cols-3' : 'sm:grid-cols-4'}`}>
               {kpiCards.map((card) => (
                 <div key={card.label} className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-3.5">
                   <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1">{card.label}</div>
@@ -189,12 +251,13 @@ export function BranchDashboardPanel({ isOpen, onClose, branch, onEdit, onNaviga
               ))}
             </div>
 
+            {!readOnly && (
             <Section title="Recent sales">
-              {data.recentOrders.length === 0 ? (
+              {recentOrders.length === 0 ? (
                 <Empty text="No sales recorded at this branch yet." />
               ) : (
                 <div className="flex flex-col gap-2">
-                  {data.recentOrders.map((order) => (
+                  {recentOrders.map((order) => (
                     <div key={order.id} className="flex items-center gap-3 px-3 py-2.5 bg-[var(--card)] border border-[var(--border)] rounded-lg">
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5">
@@ -214,6 +277,48 @@ export function BranchDashboardPanel({ isOpen, onClose, branch, onEdit, onNaviga
                 </div>
               )}
             </Section>
+            )}
+
+            {readOnly && (
+              <Section title={`Products stocked at this branch (${stockedProducts.length})`}>
+                <input
+                  className="w-full h-9 px-3 mb-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] placeholder:text-subtle outline-none focus:border-[var(--primary)] transition-all"
+                  placeholder="Search this branch's products by name or code…"
+                  value={productSearch}
+                  onChange={(e) => setProductSearch(e.target.value)}
+                />
+                {stockedProducts.length === 0 ? (
+                  <Empty text="No products stocked at this branch yet." />
+                ) : matchingProducts.length === 0 ? (
+                  <Empty text={`No product matching "${productSearch.trim()}" at this branch.`} />
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {matchingProducts.slice(0, 100).map((row) => (
+                      <div key={`${row.productId}-${row.size}`} className="flex items-center gap-3 px-3 py-2.5 bg-[var(--card)] border border-[var(--border)] rounded-lg">
+                        <div className="flex-1 min-w-0">
+                          <div className="text-[13px] font-semibold truncate">
+                            {row.name}{row.size ? ` · Size ${row.size}` : ''}
+                          </div>
+                          <div className="text-[11px] text-subtle">{row.code || 'No code'}</div>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          row.quantity === 0
+                            ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+                            : 'bg-[var(--success-soft)] text-[var(--success)]'
+                        }`}>
+                          {row.quantity === 0 ? 'Out of stock' : `${row.quantity} in stock`}
+                        </span>
+                      </div>
+                    ))}
+                    {matchingProducts.length > 100 && (
+                      <div className="px-3 py-2 text-center text-subtle text-[11px]">
+                        Showing first 100 of {matchingProducts.length} — search to narrow the list.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </Section>
+            )}
 
             <Section title="Low stock at this branch">
               {data.lowStock.length === 0 ? (
@@ -241,12 +346,14 @@ export function BranchDashboardPanel({ isOpen, onClose, branch, onEdit, onNaviga
               )}
             </Section>
 
+            {!readOnly && (
+            <>
             <Section title="Recent transfers">
-              {data.recentTransfers.length === 0 ? (
+              {recentTransfers.length === 0 ? (
                 <Empty text="No transfers in or out of this branch yet." />
               ) : (
                 <div className="flex flex-col gap-2">
-                  {data.recentTransfers.map((transfer) => (
+                  {recentTransfers.map((transfer) => (
                     <div key={transfer.id} className="flex items-center gap-3 px-3 py-2.5 bg-[var(--card)] border border-[var(--border)] rounded-lg">
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                         transfer.direction === 'in'
@@ -277,7 +384,7 @@ export function BranchDashboardPanel({ isOpen, onClose, branch, onEdit, onNaviga
               )}
             </Section>
 
-            <Section title={`Staff at this branch (${data.staff.length})`}>
+            <Section title={`Staff at this branch (${staffList.length})`}>
               {onNavigate && data.canViewStaff && (
                 <button
                   onClick={() => {
@@ -291,11 +398,11 @@ export function BranchDashboardPanel({ isOpen, onClose, branch, onEdit, onNaviga
               )}
               {!data.canViewStaff ? (
                 <Empty text="You do not have permission to view staff details." />
-              ) : data.staff.length === 0 ? (
+              ) : staffList.length === 0 ? (
                 <Empty text="No staff assigned to this branch yet." />
               ) : (
                 <div className="flex flex-col gap-2">
-                  {data.staff.map((member) => (
+                  {staffList.map((member) => (
                     <div key={member.id} className="flex items-center gap-3 px-3 py-2.5 bg-[var(--card)] border border-[var(--border)] rounded-lg">
                       <div className="w-8 h-8 rounded-full bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center text-[11px] font-bold flex-shrink-0">
                         {member.name.split(' ').filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase()}
@@ -313,6 +420,8 @@ export function BranchDashboardPanel({ isOpen, onClose, branch, onEdit, onNaviga
                 </div>
               )}
             </Section>
+            </>
+            )}
           </>
         )}
       </div>

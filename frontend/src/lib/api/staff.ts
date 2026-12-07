@@ -4,13 +4,12 @@ import { appendPagination, toPagedResult, type PaginationMeta, type PaginationPa
 /**
  * A staff member's current clock state, as judged by the server
  * (clockGate.service.js) against the branch the list was read for:
- * - 'clocked-in': open record today at this branch — may sell; the only
- *   clock action offered is Clock Out.
- * - 'not-clocked-in': no open record — only Clock In is offered, and the
- *   POS picker cannot attribute a sale until they clock in.
+ * - 'clocked-in': open record today at this branch — may sell.
+ * - 'not-clocked-in': no open record — the POS picker shows them
+ *   disabled and refers them to the Attendance page to clock in.
  * - 'clocked-in-elsewhere' / 'stale-clock-in' (previous day or >16h) /
  *   'future-clock-in': an open record exists but does not count here —
- *   sale blocked; only Clock Out (or admin correction) is offered.
+ *   sale blocked; clock out / correct it on the Attendance page first.
  */
 export interface StaffClockStatus {
   status:
