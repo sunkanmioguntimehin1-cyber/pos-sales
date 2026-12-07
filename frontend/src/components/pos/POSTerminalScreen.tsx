@@ -181,24 +181,25 @@ export function POSTerminalScreen() {
     return ids;
   }, [activeCat, categories]);
 
-  // Pills ordered as a tree: each parent followed by its subcategories,
-  // labelled "Parent › Child" so the cashier can tell them apart.
-  const categoryPills = useMemo(() => {
+  // Options ordered as a tree: each parent followed by its subcategories,
+  // labelled "Parent › Child" so the cashier can tell them apart. Parent
+  // selection includes every subcategory; "All products" clears the filter.
+  const categoryOptions = useMemo(() => {
     const parents = categories.filter((category) => !category.parentId);
-    const pills: { id: string; name: string }[] = [{ id: ALL_CATEGORIES, name: 'All products' }];
+    const options: { id: string; name: string }[] = [{ id: ALL_CATEGORIES, name: 'All products' }];
     parents.forEach((parent) => {
-      pills.push({ id: parent.id, name: parent.name });
+      options.push({ id: parent.id, name: parent.name });
       categories
         .filter((category) => category.parentId === parent.id)
-        .forEach((child) => pills.push({ id: child.id, name: `${parent.name} › ${child.name}` }));
+        .forEach((child) => options.push({ id: child.id, name: `${parent.name} › ${child.name}` }));
     });
-    // Orphan subcategories (parent deleted in legacy data) still get a pill.
+    // Orphan subcategories (parent deleted in legacy data) still get an option.
     categories.forEach((category) => {
       if (category.parentId && !parents.some((parent) => parent.id === category.parentId)) {
-        pills.push({ id: category.id, name: category.name });
+        options.push({ id: category.id, name: category.name });
       }
     });
-    return pills;
+    return options;
   }, [categories]);
 
   const filtered = products.filter((product: Product) =>
@@ -766,24 +767,10 @@ export function POSTerminalScreen() {
                 onSearchKeyDown={handleSearchKeyDown}
                 searchRef={searchRef}
                 cartLocked={cart.length > 0}
+                categoryOptions={categoryOptions}
+                activeCategory={activeCat}
+                onCategoryChange={setActiveCat}
               />
-
-              <div className="scroll-area flex flex-shrink-0 gap-1.5 overflow-x-auto pb-0.5">
-                {categoryPills.map((category) => (
-                  <button
-                    key={category.id}
-                    type="button"
-                    onClick={() => setActiveCat(category.id)}
-                    className={`whitespace-nowrap rounded-full border px-3.5 py-2 text-[12px] font-semibold transition-all ${
-                      activeCat === category.id
-                        ? 'border-[var(--primary)] bg-[var(--primary)] text-white'
-                        : 'border-[var(--border)] bg-[var(--card)] text-muted hover:border-[var(--border-strong)] hover:text-[var(--text)]'
-                    }`}
-                  >
-                    {category.name}
-                  </button>
-                ))}
-              </div>
 
               <div className="scroll-area min-h-0 md:flex-1 md:overflow-y-auto md:pr-1">
                 <ProductGrid
