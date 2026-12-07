@@ -106,11 +106,18 @@ export function ViewProductPanel({ isOpen, onClose, product, canViewCost = true,
     >
       {product && (
         <div className="space-y-5">
-          <div className="w-full h-48 bg-[var(--surface-2)] border border-[var(--border)] rounded-xl overflow-hidden flex items-center justify-center">
+          <div className="mx-auto flex aspect-[4/3] w-full max-w-[300px] items-center justify-center overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-2">
             {productFullSrc(product) ? (
-              <img src={productFullSrc(product)} alt={product.name} className="w-full h-full object-cover" />
+              <img
+                src={productFullSrc(product)}
+                alt={product.name}
+                className="h-full w-full rounded-lg object-contain"
+              />
             ) : (
-              <span className="text-6xl">📦</span>
+              <span className="flex flex-col items-center gap-1 text-subtle">
+                <span className="text-5xl">📦</span>
+                <span className="text-[11px] font-semibold">No image</span>
+              </span>
             )}
           </div>
 

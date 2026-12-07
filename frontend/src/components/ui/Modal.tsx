@@ -1,7 +1,9 @@
 'use client';
 import { useEffect, useCallback, ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { IconX } from './Icons';
 import { useScrollLock } from './useScrollLock';
+import { useIsClient } from './useIsClient';
 
 interface ModalProps {
   isOpen: boolean;
@@ -20,6 +22,14 @@ const widthClasses = {
 };
 
 export function Modal({ isOpen, onClose, title, children, footer, width = 'md' }: ModalProps) {
+  // Portals resolve after hydration so the dialog is attached to
+  // document.body instead of the screen subtree. Rendering under the page
+  // content (the Shell animates it with `transform`, which becomes the
+  // containing block for `position: fixed`) made the overlay size to the
+  // page content rather than the viewport, clipping the dialog and breaking
+  // its scroll area.
+  const isClient = useIsClient();
+
   const handleEscape = useCallback((e: KeyboardEvent) => {
     if (e.key === 'Escape') onClose();
   }, [onClose]);
@@ -32,11 +42,11 @@ export function Modal({ isOpen, onClose, title, children, footer, width = 'md' }
     return () => document.removeEventListener('keydown', handleEscape);
   }, [isOpen, handleEscape]);
 
-  if (!isOpen) return null;
+  if (!isOpen || !isClient) return null;
 
   // Overlay scrolls as a last resort so the dialog top is never clipped
   // by flex centring on short viewports (small laptop, landscape phone, zoom).
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4 sm:pt-[max(1rem,env(safe-area-inset-top))] sm:pb-[max(1rem,env(safe-area-inset-bottom))]">
       <div
         className="animate-fade-in fixed inset-0 backdrop-blur-sm"
@@ -79,6 +89,7 @@ export function Modal({ isOpen, onClose, title, children, footer, width = 'md' }
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

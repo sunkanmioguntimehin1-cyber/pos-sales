@@ -1,7 +1,9 @@
 'use client';
 import { useEffect, useCallback, ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { IconX } from './Icons';
 import { useScrollLock } from './useScrollLock';
+import { useIsClient } from './useIsClient';
 
 interface SidePanelProps {
   isOpen: boolean;
@@ -13,6 +15,12 @@ interface SidePanelProps {
 }
 
 export function SidePanel({ isOpen, onClose, title, children, footer, width = '480px' }: SidePanelProps) {
+  // Attach to document.body after hydration: a `position: fixed` panel
+  // rendered under an animated (transformed) page wrapper is confined to
+  // that wrapper instead of the viewport, clipping it and breaking its
+  // internal scroll.
+  const isClient = useIsClient();
+
   const handleEscape = useCallback((e: KeyboardEvent) => {
     if (e.key === 'Escape') onClose();
   }, [onClose]);
@@ -25,9 +33,9 @@ export function SidePanel({ isOpen, onClose, title, children, footer, width = '4
     return () => document.removeEventListener('keydown', handleEscape);
   }, [isOpen, handleEscape]);
 
-  if (!isOpen) return null;
+  if (!isOpen || !isClient) return null;
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex justify-end">
       <div
         className="animate-fade-in absolute inset-0 backdrop-blur-sm"
@@ -68,6 +76,7 @@ export function SidePanel({ isOpen, onClose, title, children, footer, width = '4
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
