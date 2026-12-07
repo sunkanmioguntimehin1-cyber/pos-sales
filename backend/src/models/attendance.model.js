@@ -57,6 +57,18 @@ attendanceSchema.index({ staffId: 1, clockInAt: -1 });
 attendanceSchema.index({ branchId: 1, clockInAt: -1 });
 // The "no double clock-in" lookup: open records per staff member.
 attendanceSchema.index({ staffId: 1, clockOutAt: 1 });
+// At most ONE open record per staff member, enforced by the database, not
+// just the controller's check-then-create (two tills clocking the same
+// person in at the same moment must not both succeed — the loser gets a
+// duplicate-key error the controller turns into the same 409). Closed
+// records are outside the partial filter, so history is unlimited.
+// NOTE: if a database already holds duplicate open records for someone
+// (created before this index), index creation will fail until those are
+// closed/corrected — check the boot log after deploying.
+attendanceSchema.index(
+  { staffId: 1 },
+  { unique: true, partialFilterExpression: { clockOutAt: null } }
+);
 
 applyIdVirtual(attendanceSchema);
 

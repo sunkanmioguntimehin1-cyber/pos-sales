@@ -16,6 +16,7 @@ import { recordMovementsReliably } from '../services/stockLog.service.js';
 import { presentPaymentMethods } from './store.controller.js';
 import { isEmailConfigured, sendReceiptEmail } from '../utils/mailer.js';
 import { logActivity } from '../services/activity.service.js';
+import { checkClockGate } from '../services/clockGate.service.js';
 
 function generateOrderNumber() {
   const date = new Date();
@@ -664,6 +665,35 @@ export async function createOrder(req, res) {
       return;
     }
 
+    // Clock gate: the attributed seller must be clocked in AT THIS BRANCH
+    // today (open record, opened today, ≤16h — see clockGate.service.js).
+    // Everyone, no exceptions: a super admin/manager attributed to
+    // themselves clocks themselves in first; a branch-login till picks a
+    // clocked-in staff member (the picker offers Clock In with their
+    // passcode when they are not). Clocking in at another branch, or a
+    // stale open record from yesterday/>16h, does not count.
+    //
+    // Placement matters: this is AFTER the idempotent-replay return above,
+    // so retrying an already-recorded sale returns the original order even
+    // if the seller has since clocked out. It is checked again just before
+    // the write pass, so clocking out mid-checkout cannot slip a sale
+    // through on a stale check.
+    const ensureSellerClockedIn = async () => {
+      const gate = await checkClockGate({
+        staffId: attributedStaffId,
+        staffName: attributedStaff.name,
+        branchId: sourceBranchId,
+        branchName: sourceBranch.name,
+        action: 'completing this sale',
+      });
+      if (!gate.ok) {
+        res.status(gate.status).json({ error: gate.error, code: gate.code, clock: gate.clock });
+        return false;
+      }
+      return true;
+    };
+    if (!(await ensureSellerClockedIn())) return;
+
     // VALIDATION + PRICING PASS — no writes. Products are loaded server-side;
     // unknown/inactive products are rejected, prices come from the database.
     const lines = [];
@@ -840,6 +870,11 @@ export async function createOrder(req, res) {
       });
       return;
     }
+
+    // Clock gate, re-checked at the last moment before any write: if the
+    // seller clocked out while this checkout was being priced/paid, the
+    // sale stops here with nothing deducted.
+    if (!(await ensureSellerClockedIn())) return;
 
     // WRITE PASS — conditional atomic decrements + compensating rollback
     // (no Mongoose transaction: standalone in-memory Mongo has no replica
@@ -1156,6 +1191,45 @@ export async function updateOrderStatus(req, res) {
           : `Cannot move an order from ${previousStatus} to ${status}`,
       });
       return;
+    }
+
+    // Clock gate for reversals — the same rule as selling, applied to the
+    // actor. A refund (and a cancellation, which reverses stock/customer
+    // credit in exactly the same way) may only be processed by someone
+    // clocked in at the order's branch today; the original seller being
+    // clocked in does not count, and neither does clocking in elsewhere or
+    // a stale open record. Completing a pending order is not gated: it
+    // moves no money or stock back.
+    //
+    // There is no passcode attribution on this endpoint — the actor is the
+    // signed-in user — so a branch login (which never clocks in, and holds
+    // no orders:manage by default) cannot refund/cancel: a clocked-in
+    // manager/admin must sign in and do it. Legacy orders with no branch
+    // recorded accept a valid clock-in at any branch.
+    //
+    // Checked after the transition validation above, so re-applying
+    // refunded/cancelled still 409s as already-done even after clock-out.
+    if (RESTOCKING_STATUSES.has(status)) {
+      const action = status === 'refunded' ? 'processing this refund' : 'cancelling this sale';
+      if (req.user?.role === 'branch') {
+        res.status(403).json({
+          error:
+            `The branch login cannot ${status === 'refunded' ? 'process refunds' : 'cancel sales'} — ` +
+            `a staff member clocked in at this branch must sign in and do it`,
+          code: 'branch-login-cannot-refund',
+        });
+        return;
+      }
+      const gate = await checkClockGate({
+        staffId: req.user?.userId,
+        staffName: req.user?.name,
+        branchId: orderBranchIdOf(existing) || undefined,
+        action,
+      });
+      if (!gate.ok) {
+        res.status(gate.status).json({ error: gate.error, code: gate.code, clock: gate.clock });
+        return;
+      }
     }
 
     // Claim the transition atomically: the filter pins the status we just

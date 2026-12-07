@@ -7,6 +7,14 @@ import { getRoleByKey, getRolesMap } from '../services/role.service.js';
 import { respondWithError } from '../utils/respondWithError.js';
 import { parsePagination, paginationMeta } from '../utils/pagination.js';
 import { logActivity } from '../services/activity.service.js';
+import { getClockStatusesByStaff } from '../services/clockGate.service.js';
+import {
+  pinLockStatus,
+  recordPinFailure,
+  recordPinSuccess,
+  clearPinLockout,
+  pinLockedMessage,
+} from '../utils/pinLockout.js';
 
 /**
  * The role ceiling: nobody can hand out, or take away, authority they do not
@@ -89,7 +97,7 @@ const BRANCH_LOGIN_ERROR =
  * `rolesMap` also attaches the display name and badge colour for the role key
  * stored on the record, so the whole staff list is labelled in one pass.
  */
-function toPublicStaff(s, rolesMap, { includeContact = true } = {}) {
+function toPublicStaff(s, rolesMap, { includeContact = true, clock } = {}) {
   const branch = s.branchId && typeof s.branchId === 'object' && s.branchId.name
     ? s.branchId
     : null;
@@ -114,6 +122,12 @@ function toPublicStaff(s, rolesMap, { includeContact = true } = {}) {
     // Whether a POS passcode exists, without ever exposing the hash. The POS
     // uses this to block a sale by a staff member who has not set one yet.
     hasPin: Boolean(s.pinHash),
+    // Current clock state (clockGate.service.js shape), attached by the
+    // list/member reads: the POS picker and attendance till render
+    // clocked-in-since / not-clocked-in / stale from it and offer only the
+    // matching clock action. Undefined on write responses, which do not
+    // read attendance.
+    ...(clock ? { clock } : {}),
     createdAt: s.createdAt,
   };
 }
@@ -211,8 +225,23 @@ export async function getStaff(req, res) {
     const includeContact =
       permissions.includes('staff:view') || permissions.includes('staff:manage');
 
+    // Clock status per person, in one query. When the list is narrowed to
+    // a branch (POS picker, attendance till) validity is judged against
+    // that branch — clocked in elsewhere or stale reads as such, and only
+    // Clock Out is offered for them. Unfiltered, a fresh open record at
+    // any branch reads as clocked in, with the branch named.
+    const clockByStaff = await getClockStatusesByStaff(
+      staff.map((member) => member._id),
+      { branchId: branchId && branchId !== 'all' ? branchId : undefined }
+    );
+
     res.json({
-      staff: staff.map((member) => toPublicStaff(member, rolesMap, { includeContact })),
+      staff: staff.map((member) =>
+        toPublicStaff(member, rolesMap, {
+          includeContact,
+          clock: clockByStaff.get(String(member._id)),
+        })
+      ),
       pagination: paginationMeta(pagination, total),
     });
   } catch (error) {
@@ -232,7 +261,12 @@ export async function getStaffMember(req, res) {
     }
 
     const rolesMap = await getRolesMap();
-    res.json({ staff: toPublicStaff(staff, rolesMap) });
+    const clockByStaff = await getClockStatusesByStaff([staff._id], {
+      branchId: staff.branchId?._id || staff.branchId || undefined,
+    });
+    res.json({
+      staff: toPublicStaff(staff, rolesMap, { clock: clockByStaff.get(String(staff._id)) }),
+    });
   } catch (error) {
     respondWithError(res, error, { context: 'Get staff member error', message: 'Failed to get staff' });
   }
@@ -416,6 +450,8 @@ export async function updateStaff(req, res) {
     if (resolvedBranch) staff.branchId = resolvedBranch;
 
     await staff.save();
+    // An admin-set passcode starts unlocked, same as the reset endpoint.
+    if (pin) clearPinLockout(staff._id);
     await staff.populate('branchId', 'name type');
 
     // Field names only — never the password/passcode values themselves.
@@ -461,8 +497,10 @@ export async function updateStaff(req, res) {
  *
  * Replacing `pinHash` is the invalidation: verifyPin compares against this
  * single hash, so the old passcode stops working the moment this saves.
- * There are no passcode sessions/tokens to revoke. The response carries the
- * public staff record (`hasPin: true`) and never the PIN or its hash.
+ * There are no passcode sessions/tokens to revoke. A reset also clears any
+ * passcode-guessing lockout (utils/pinLockout.js) — it is the recovery path
+ * for a locked passcode. The response carries the public staff record
+ * (`hasPin: true`) and never the PIN or its hash.
  */
 export async function resetStaffPin(req, res) {
   try {
@@ -495,6 +533,8 @@ export async function resetStaffPin(req, res) {
 
     staff.pinHash = await bcrypt.hash(pin, 10);
     await staff.save();
+    // Recovery path for a locked passcode: a fresh passcode starts unlocked.
+    clearPinLockout(staff._id);
     await staff.populate('branchId', 'name type');
 
     await logActivity({
@@ -550,6 +590,7 @@ export async function deleteStaff(req, res) {
     }
 
     await Staff.findByIdAndDelete(staff._id);
+    clearPinLockout(staff._id);
 
     await logActivity({
       req,
@@ -606,11 +647,36 @@ export async function verifyPin(req, res) {
       return;
     }
 
-    const isValid = await bcrypt.compare(pin, staff.pinHash);
+    // Passcode guessing lockout (utils/pinLockout.js): 5 failures within
+    // 15 minutes locks this staff member's passcode for 15 minutes, across
+    // every till session. Checked before the compare so a locked passcode
+    // refuses even the correct PIN until the lock expires or an admin
+    // resets the passcode.
+    const lock = pinLockStatus(staff._id);
+    if (lock.locked) {
+      res.set('Retry-After', String(lock.retryAfterSeconds));
+      res.status(429).json({
+        error: pinLockedMessage(lock.retryAfterSeconds),
+        retryAfterSeconds: lock.retryAfterSeconds,
+      });
+      return;
+    }
+
+    const isValid = await bcrypt.compare(String(pin), staff.pinHash);
     if (!isValid) {
+      const afterFailure = recordPinFailure(staff._id);
+      if (afterFailure.locked) {
+        res.set('Retry-After', String(afterFailure.retryAfterSeconds));
+        res.status(429).json({
+          error: pinLockedMessage(afterFailure.retryAfterSeconds),
+          retryAfterSeconds: afterFailure.retryAfterSeconds,
+        });
+        return;
+      }
       res.status(401).json({ error: 'Invalid PIN' });
       return;
     }
+    recordPinSuccess(staff._id);
 
     const role = await getRoleByKey(staff.role);
 
@@ -664,15 +730,37 @@ export async function setMyPin(req, res) {
         res.status(400).json({ error: 'Current passcode is required' });
         return;
       }
-      const isCurrent = await bcrypt.compare(currentPin, staff.pinHash);
+      // Same guessing lockout as verify-pin: this checks the same credential,
+      // so it shares the counter (utils/pinLockout.js).
+      const lock = pinLockStatus(staff._id);
+      if (lock.locked) {
+        res.set('Retry-After', String(lock.retryAfterSeconds));
+        res.status(429).json({
+          error: pinLockedMessage(lock.retryAfterSeconds),
+          retryAfterSeconds: lock.retryAfterSeconds,
+        });
+        return;
+      }
+      const isCurrent = await bcrypt.compare(String(currentPin), staff.pinHash);
       if (!isCurrent) {
+        const afterFailure = recordPinFailure(staff._id);
+        if (afterFailure.locked) {
+          res.set('Retry-After', String(afterFailure.retryAfterSeconds));
+          res.status(429).json({
+            error: pinLockedMessage(afterFailure.retryAfterSeconds),
+            retryAfterSeconds: afterFailure.retryAfterSeconds,
+          });
+          return;
+        }
         res.status(401).json({ error: 'Current passcode is incorrect' });
         return;
       }
+      recordPinSuccess(staff._id);
     }
 
     staff.pinHash = await bcrypt.hash(pin, 10);
     await staff.save();
+    clearPinLockout(staff._id);
 
     res.json({ success: true });
   } catch (error) {

@@ -1,5 +1,8 @@
 import api from './axios';
 import type { PaginationMeta } from './pagination';
+import type { StaffClockStatus } from './staff';
+
+export type { StaffClockStatus };
 
 export type AttendanceStatus = 'present' | 'still-clocked-in' | 'missing-clock-out';
 
@@ -28,6 +31,9 @@ export interface AttendanceRecord {
   hoursWorked: number;
   status: AttendanceStatus;
   isOpen: boolean;
+  /** Open from a previous day or >16h: does not count for sales today. */
+  isStale: boolean;
+  staleReason: 'previous-day' | 'over-16-hours' | 'future-clock-in' | null;
   source: 'self' | 'till' | 'admin';
   clockOutSource?: 'self' | 'till' | 'admin';
   notes?: string;
@@ -47,6 +53,8 @@ export interface AttendanceRosterEntry {
   branchName?: string;
   status: AttendanceStatus | 'not-in';
   record: AttendanceRecord | null;
+  /** Current clock state vs the member's assigned branch. */
+  clock: StaffClockStatus;
 }
 
 export interface AttendanceToday {
@@ -58,7 +66,10 @@ export interface AttendanceToday {
 }
 
 export interface ClockData {
-  /** Omit to clock yourself in/out with your own login. */
+  /**
+   * Omit to clock yourself in/out with your own login. Naming a staff
+   * member (even yourself) is till clocking and requires their passcode.
+   */
   staffId?: string;
   /** The selected staff member's POS passcode (till clocking only). */
   pin?: string;
@@ -96,9 +107,12 @@ export const attendanceApi = {
 
   getMine: () =>
     api
-      .get<{ isBranchLogin: boolean; open: AttendanceRecord | null; today: AttendanceRecord[] }>(
-        '/api/attendance/me'
-      )
+      .get<{
+        isBranchLogin: boolean;
+        open: AttendanceRecord | null;
+        today: AttendanceRecord[];
+        clock: StaffClockStatus;
+      }>('/api/attendance/me')
       .then((res) => res.data),
 
   getToday: (params: { date?: string; branchId?: string; staffId?: string } = {}) =>
