@@ -156,7 +156,7 @@ export function Topbar({ title, subtitle, section, actions, onOpenMobileNav, not
 
           {menuOpen && (
             <div
-              className="animate-scale-in absolute right-0 top-[calc(100%+8px)] z-50 w-56 overflow-hidden rounded-[var(--radius-lg)] border"
+              className="animate-scale-in scroll-area absolute right-0 top-[calc(100%+8px)] z-50 max-h-[calc(100dvh-5rem)] w-56 overflow-y-auto overscroll-contain rounded-[var(--radius-lg)] border"
               style={{
                 backgroundColor: 'var(--card)',
                 borderColor: 'var(--border)',

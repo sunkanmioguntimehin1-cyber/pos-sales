@@ -5,8 +5,21 @@ import { Staff } from '../models/staff.model.js';
 import { Branch } from '../models/branch.model.js';
 import { getHeadOfficeId } from '../services/stock.service.js';
 import { logActivity } from '../services/activity.service.js';
+import {
+  MAX_CLOCK_IN_AGE_HOURS,
+  isStaleOpenRecord,
+  presentClockStatus,
+  staleReasonFor,
+  startOfLocalDay,
+} from '../services/clockGate.service.js';
 import { respondWithError } from '../utils/respondWithError.js';
 import { parsePagination, paginationMeta } from '../utils/pagination.js';
+import {
+  pinLockStatus,
+  recordPinFailure,
+  recordPinSuccess,
+  pinLockedMessage,
+} from '../utils/pinLockout.js';
 
 /**
  * Attendance: clock in/out per staff member per branch.
@@ -20,8 +33,18 @@ import { parsePagination, paginationMeta } from '../utils/pagination.js';
  *   account, not a person.
  *
  * Guards: no double clock-in, no clock-out without a clock-in, staff only
- * clock at their assigned branch (a super admin may override with a reason,
- * which is recorded), inactive staff and branch-role accounts cannot clock.
+ * clock IN at their assigned branch (a super admin may override with a
+ * reason, which is recorded), inactive staff and branch-role accounts
+ * cannot clock. Clocking OUT closes the open record wherever the person
+ * presents their passcode — that is how a stale or wrong-branch clock-in
+ * gets cleared at the till they are actually standing at.
+ *
+ * The state machine every surface renders (see clockGate.service.js):
+ * an open record means the only clock action is Clock Out (with the
+ * clocked-in-since time shown); no open record means only Clock In. An
+ * open record from a previous day or older than 16 hours is stale: it
+ * still blocks a fresh clock-in (409) and does not authorise sales today
+ * until it is clocked out or corrected by an admin.
  *
  * Reading is scoped: `attendance:manage` (manager/admin/super admin) sees
  * every branch; a branch login with `attendance:view` sees its own branch;
@@ -32,8 +55,12 @@ import { parsePagination, paginationMeta } from '../utils/pagination.js';
 
 const BRANCH_ROLE_KEY = 'branch';
 const SUPER_ADMIN_ROLES = ['super-admin', 'admin'];
-/** Still open after this long = the clock-out was almost certainly forgotten. */
-const MISSING_CLOCK_OUT_HOURS = 16;
+/**
+ * Still open after this long (or since a previous day) = the clock-out was
+ * almost certainly forgotten. Shared with the sale gate so "missing
+ * clock-out" on the board and "stale, cannot sell" always mean the same.
+ */
+const MISSING_CLOCK_OUT_HOURS = MAX_CLOCK_IN_AGE_HOURS;
 
 const isSuperAdmin = (req) => SUPER_ADMIN_ROLES.includes(req.user?.role);
 const hasPermission = (req, permission) =>
@@ -78,8 +105,10 @@ async function applyScope(req, filter, { branchId, staffId } = {}) {
 
 export function effectiveStatus(record, now = new Date()) {
   if (record.clockOutAt) return 'present';
-  const openHours = (now - new Date(record.clockInAt)) / 3_600_000;
-  return openHours > MISSING_CLOCK_OUT_HOURS ? 'missing-clock-out' : 'still-clocked-in';
+  // Previous day counts even when under 16 hours (clocked in 23:00, still
+  // open at 01:00): that is yesterday's forgotten clock-out, and the sale
+  // gate treats it as stale — the board must say the same.
+  return isStaleOpenRecord(record, now) ? 'missing-clock-out' : 'still-clocked-in';
 }
 
 function presentRecord(record, now = new Date()) {
@@ -106,6 +135,11 @@ function presentRecord(record, now = new Date()) {
     hoursWorked: Math.round((durationMinutes / 60) * 100) / 100,
     status: effectiveStatus(doc, now),
     isOpen: !clockOutAt,
+    // Open but not counting for work/sales today (previous day, >16h, or a
+    // future-dated manual entry): the UI shows only Clock Out for it and
+    // says it must be closed/corrected before clocking in again.
+    isStale: isStaleOpenRecord(doc, now),
+    staleReason: staleReasonFor(doc, now),
     source: doc.source,
     clockOutSource: doc.clockOutSource,
     notes: doc.notes,
@@ -156,13 +190,18 @@ function parseDateInput(value, field) {
 }
 
 /**
- * Resolves who is clocking and proves it: self (own login) or till
- * (selected staff + their passcode). Branch checks are separate because
- * clock-out must be allowed to close the branch the record was opened at.
+ * Resolves who is clocking and proves it: self (own login, no staffId sent)
+ * or till (a named staff member + their passcode). Naming a staffId is
+ * always till mode — even when it names the signed-in user — because the
+ * till surfaces ask for that person's passcode, and accepting any digits
+ * (or none) for yourself there would make the passcode field a lie. To
+ * clock yourself without a passcode, omit staffId (the self-service card).
+ * Branch checks are separate because clock-out must be allowed to close
+ * the branch the record was opened at.
  * Returns { target, source } or { status, error }.
  */
 async function resolveClockingStaff(req, { staffId, pin }) {
-  const selfMode = !staffId || String(staffId) === String(req.user?.userId);
+  const selfMode = !staffId;
 
   if (selfMode && req.user?.role === BRANCH_ROLE_KEY) {
     return {
@@ -187,7 +226,9 @@ async function resolveClockingStaff(req, { staffId, pin }) {
   }
 
   if (!selfMode) {
+    const isCaller = String(target._id) === String(req.user?.userId);
     const canUseTill =
+      isCaller ||
       req.user?.role === BRANCH_ROLE_KEY ||
       hasPermission(req, 'pos') ||
       hasPermission(req, 'attendance:view') ||
@@ -199,11 +240,28 @@ async function resolveClockingStaff(req, { staffId, pin }) {
       return { status: 400, error: 'Enter the staff member\'s passcode to clock them in or out at the till' };
     }
     if (!target.pinHash) {
-      return { status: 400, error: 'This staff member has no passcode set — an admin can set one from Staff management' };
+      return {
+        status: 400,
+        error: isCaller
+          ? 'You have no passcode set — use the My clock card to clock yourself, or set a passcode in Settings → Security'
+          : 'This staff member has no passcode set — an admin can set one from Staff management',
+      };
+    }
+    // Same passcode-guessing lockout as POS verify-pin (utils/pinLockout.js):
+    // shared counter, so clock in/out cannot be used to guess a passcode
+    // that is locked at the till, or vice versa.
+    const lock = pinLockStatus(target._id);
+    if (lock.locked) {
+      return { status: 429, error: pinLockedMessage(lock.retryAfterSeconds) };
     }
     if (!(await bcrypt.compare(String(pin), target.pinHash))) {
+      const afterFailure = recordPinFailure(target._id);
+      if (afterFailure.locked) {
+        return { status: 429, error: pinLockedMessage(afterFailure.retryAfterSeconds) };
+      }
       return { status: 401, error: 'Invalid passcode' };
     }
+    recordPinSuccess(target._id);
   }
 
   return { target, source: selfMode ? 'self' : 'till' };
@@ -263,6 +321,38 @@ function cleanNotes(notes) {
   return String(notes).trim().slice(0, 500) || undefined;
 }
 
+/**
+ * The double clock-in 409, worded by WHY the existing open record blocks a
+ * fresh one: a valid clock-in here, a clock-in at another branch, or a
+ * stale/future record that must be closed or corrected first. Carries the
+ * record and the shared clock status so clients can flip straight to
+ * "only Clock Out" without a refetch.
+ */
+async function respondAlreadyClockedIn(res, target, branchId) {
+  const open = await populateRecord(
+    Attendance.findOne({ staffId: target._id, clockOutAt: null }).sort({ clockInAt: -1 })
+  );
+  if (!open) {
+    res.status(409).json({ error: `${target.name} is already clocked in — clock out first` });
+    return;
+  }
+  const presented = presentRecord(open);
+  const clock = presentClockStatus(open, { branchId });
+  const since = new Date(presented.clockInAt).toLocaleString('en-GB', {
+    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
+  });
+  const at = presented.branchName ? ` at ${presented.branchName}` : '';
+  const error =
+    clock.status === 'stale-clock-in'
+      ? `${target.name} has a stale clock-in${at} since ${since} — clock out or ask an admin to correct that record first, then clock in again`
+      : clock.status === 'future-clock-in'
+        ? `${target.name}'s clock-in${at} is dated in the future (${since}) — clock out or ask an admin to correct that record first, then clock in again`
+        : clock.status === 'clocked-in-elsewhere'
+          ? `${target.name} is already clocked in${at} since ${since} — clock out there first, then clock in here`
+          : `${target.name} is already clocked in${at} since ${since} — clock out first`;
+  res.status(409).json({ error, code: 'already-clocked-in', record: presented, clock });
+}
+
 export async function clockIn(req, res) {
   try {
     const { staffId, pin, branchId, notes, overrideReason } = req.body || {};
@@ -283,22 +373,31 @@ export async function clockIn(req, res) {
     const open = await Attendance.findOne({ staffId: target._id, clockOutAt: null })
       .sort({ clockInAt: -1 });
     if (open) {
-      res.status(409).json({
-        error: `${target.name} is already clocked in (since ${open.clockInAt.toISOString()}) — clock out first`,
-        record: await presentById(open._id),
-      });
+      await respondAlreadyClockedIn(res, target, branch.branchId);
       return;
     }
 
-    const record = await Attendance.create({
-      staffId: target._id,
-      branchId: branch.branchId,
-      clockInAt: new Date(),
-      clockOutAt: null,
-      status: 'still-clocked-in',
-      source,
-      notes: cleanNotes(notes),
-    });
+    let record;
+    try {
+      record = await Attendance.create({
+        staffId: target._id,
+        branchId: branch.branchId,
+        clockInAt: new Date(),
+        clockOutAt: null,
+        status: 'still-clocked-in',
+        source,
+        notes: cleanNotes(notes),
+      });
+    } catch (error) {
+      // The partial unique index (one open record per staff member) caught
+      // a concurrent clock-in that slipped past the check above: same 409,
+      // not a 500.
+      if (error?.code === 11000) {
+        await respondAlreadyClockedIn(res, target, branch.branchId);
+        return;
+      }
+      throw error;
+    }
 
     await logActivity({
       req,
@@ -320,7 +419,14 @@ export async function clockIn(req, res) {
       },
     });
 
-    res.status(201).json({ record: await presentById(record._id) });
+    const presented = await presentById(record._id);
+    res.status(201).json({
+      record: presented,
+      clock: presentClockStatus(
+        { ...presented, branchId: { _id: presented.branchId, name: presented.branchName } },
+        { branchId: branch.branchId }
+      ),
+    });
   } catch (error) {
     respondWithError(res, error, { context: 'Clock in error', message: 'Failed to clock in' });
   }
@@ -328,7 +434,8 @@ export async function clockIn(req, res) {
 
 export async function clockOut(req, res) {
   try {
-    const { staffId, pin, branchId, notes, overrideReason } = req.body || {};
+    // No overrideReason: clocking out needs no branch override (see below).
+    const { staffId, pin, branchId, notes } = req.body || {};
 
     const resolved = await resolveClockingStaff(req, { staffId, pin });
     if (resolved.error) {
@@ -340,36 +447,58 @@ export async function clockOut(req, res) {
     const open = await Attendance.findOne({ staffId: target._id, clockOutAt: null })
       .sort({ clockInAt: -1 });
     if (!open) {
-      res.status(409).json({ error: `${target.name} is not clocked in — clock in first` });
-      return;
-    }
-
-    // Closing happens where the record was opened. Naming a different
-    // branch is the wrong-branch case (super-admin override with reason);
-    // naming none simply closes the open record, even if it was opened at
-    // an override branch.
-    if (branchId && String(branchId) !== String(open.branchId)) {
-      const branch = await resolveClockBranch(req, target, { branchId, overrideReason });
-      if (branch.error) {
-        res.status(branch.status).json({ error: branch.error });
-        return;
-      }
-      if (!isSuperAdmin(req)) {
-        res.status(403).json({
-          error: 'Staff can only clock out at the branch they clocked in at',
-        });
-        return;
-      }
-    } else if (
-      req.user?.role === BRANCH_ROLE_KEY &&
-      req.user?.branchId &&
-      String(open.branchId) !== String(req.user.branchId)
-    ) {
-      res.status(403).json({
-        error: 'A branch login can only clock staff in or out at its own branch',
+      res.status(409).json({
+        error: `${target.name} is not clocked in — clock in first`,
+        code: 'not-clocked-in',
+        clock: presentClockStatus(null, { branchId }),
       });
       return;
     }
+
+    // Clocking OUT closes the open record wherever the person proves who
+    // they are (own login, or their passcode at a till) — including a
+    // stale record from yesterday or one opened at another branch. That
+    // cleanup path is what unblocks today's clock-in and sale; forcing a
+    // trip back to the opening branch (or an admin correction) for every
+    // forgotten clock-out would strand people. The record keeps the branch
+    // it was opened at, and the activity log notes the till branch when it
+    // differs. Clocking IN stays assigned-branch strict (above).
+    //
+    // The one scope kept: a branch login may only close records for its
+    // own branch's staff, or records opened at its branch — it cannot
+    // reach into another branch's roster.
+    if (req.user?.role === BRANCH_ROLE_KEY && req.user?.branchId) {
+      const callerBranchId = String(req.user.branchId);
+      const assigned = await assignedBranchId(target);
+      if (assigned !== callerBranchId && String(open.branchId) !== callerBranchId) {
+        res.status(403).json({
+          error: 'A branch login can only clock its own branch\'s staff in or out',
+        });
+        return;
+      }
+      if (branchId && String(branchId) !== callerBranchId) {
+        res.status(403).json({
+          error: 'A branch login can only clock staff in or out at its own branch',
+        });
+        return;
+      }
+    }
+    // A named till branch must at least be a real branch (it is recorded
+    // in the activity log when it differs from the record's branch).
+    let tillBranchName;
+    if (branchId) {
+      if (!mongoose.isValidObjectId(branchId)) {
+        res.status(400).json({ error: 'branchId must be a valid branch id' });
+        return;
+      }
+      const tillBranch = await Branch.findById(branchId).select('name').lean();
+      if (!tillBranch) {
+        res.status(404).json({ error: 'Branch not found' });
+        return;
+      }
+      tillBranchName = tillBranch.name;
+    }
+
 
     open.clockOutAt = new Date();
     open.durationMinutes = Math.max(
@@ -399,10 +528,15 @@ export async function clockOut(req, res) {
         source,
         durationMinutes: open.durationMinutes,
         ...(source === 'till' ? { viaName: req.user?.name, viaRole: req.user?.role } : {}),
+        // Closed at a different till than it was opened at (stale or
+        // wrong-branch cleanup): keep both branches on the record of it.
+        ...(branchId && String(branchId) !== String(open.branchId)
+          ? { clockedOutAtBranchId: String(branchId), clockedOutAtBranchName: tillBranchName }
+          : {}),
       },
     });
 
-    res.json({ record: presented });
+    res.json({ record: presented, clock: presentClockStatus(null, { branchId }) });
   } catch (error) {
     respondWithError(res, error, { context: 'Clock out error', message: 'Failed to clock out' });
   }
@@ -412,7 +546,12 @@ export async function clockOut(req, res) {
 export async function getMyAttendance(req, res) {
   try {
     if (req.user?.role === BRANCH_ROLE_KEY) {
-      res.json({ isBranchLogin: true, open: null, today: [] });
+      res.json({
+        isBranchLogin: true,
+        open: null,
+        today: [],
+        clock: presentClockStatus(null),
+      });
       return;
     }
     const { start, end } = dayBounds();
@@ -429,6 +568,9 @@ export async function getMyAttendance(req, res) {
       isBranchLogin: false,
       open: open ? presentRecord(open) : null,
       today: today.map((record) => presentRecord(record)),
+      // The self-service state machine in one field: clocked-in (incl.
+      // stale) => only Clock Out; not-clocked-in => only Clock In.
+      clock: presentClockStatus(open || null),
     });
   } catch (error) {
     respondWithError(res, error, { context: 'My attendance error', message: 'Failed to load attendance' });
@@ -490,15 +632,27 @@ export async function getAttendanceToday(req, res) {
       .lean();
 
     const latestByStaff = new Map();
-    for (const record of presented) latestByStaff.set(record.staffId, record);
+    const openByStaff = new Map();
+    for (const record of presented) {
+      latestByStaff.set(record.staffId, record);
+      if (record.isOpen) openByStaff.set(record.staffId, record);
+    }
 
     const roster = rosterStaff.map((member) => {
-      const record = latestByStaff.get(String(member._id)) || null;
+      const openRecord = openByStaff.get(String(member._id)) || null;
+      // An open record is the person's current state and wins over a
+      // closed record from earlier today — otherwise a stale open record
+      // from yesterday would hide behind today's closed one and the board
+      // would read "present" while the sale gate (correctly) blocks them.
+      const record = openRecord || latestByStaff.get(String(member._id)) || null;
+      const memberBranchId = member.branchId
+        ? String(member.branchId._id || member.branchId)
+        : null;
       return {
         staffId: String(member._id),
         staffName: member.name,
         staffRole: member.role,
-        branchId: member.branchId ? String(member.branchId._id || member.branchId) : null,
+        branchId: memberBranchId,
         branchName: member.branchId?.name,
         status: !record
           ? 'not-in'
@@ -506,6 +660,17 @@ export async function getAttendanceToday(req, res) {
             ? record.status
             : 'present',
         record,
+        // Current clock state vs their assigned branch (an open record
+        // elsewhere / stale shows as such, not as "in").
+        clock: presentClockStatus(
+          openRecord
+            ? {
+                ...openRecord,
+                branchId: { _id: openRecord.branchId, name: openRecord.branchName },
+              }
+            : null,
+          { branchId: memberBranchId }
+        ),
       };
     });
 
@@ -575,11 +740,23 @@ export async function getAttendanceHistory(req, res) {
     if (status === 'present') filter.clockOutAt = { $ne: null };
     if (status === 'still-clocked-in' || status === 'missing-clock-out') {
       filter.clockOutAt = null;
-      const cutoff = new Date(Date.now() - MISSING_CLOCK_OUT_HOURS * 3_600_000);
-      filter.clockInAt = {
-        ...(filter.clockInAt || {}),
-        ...(status === 'missing-clock-out' ? { $lt: cutoff } : { $gte: cutoff }),
-      };
+      // Stale = opened before today OR more than 16h ago, i.e. before the
+      // later of those two bounds; still-in is the complement. Merge with
+      // any from/to range instead of clobbering it.
+      const now = new Date();
+      const staleBefore = new Date(
+        Math.max(
+          startOfLocalDay(now).getTime(),
+          now.getTime() - MISSING_CLOCK_OUT_HOURS * 3_600_000
+        )
+      );
+      const range = { ...(filter.clockInAt || {}) };
+      if (status === 'missing-clock-out') {
+        range.$lt = range.$lt && range.$lt < staleBefore ? range.$lt : staleBefore;
+      } else {
+        range.$gte = range.$gte && range.$gte > staleBefore ? range.$gte : staleBefore;
+      }
+      filter.clockInAt = range;
     }
 
     const scopeError = await applyScope(req, filter, { branchId, staffId });

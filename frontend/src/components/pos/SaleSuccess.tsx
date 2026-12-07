@@ -28,7 +28,7 @@ export function SaleSuccess({
   onNewSale,
 }: SaleSuccessProps) {
   return (
-    <div className="flex min-h-[calc(100vh-140px)] items-center justify-center py-4 md:h-[calc(100vh-96px)] md:min-h-0">
+    <div className="flex min-h-[calc(100dvh-140px)] items-center justify-center py-4 md:h-[calc(100dvh-96px)] md:min-h-0">
       <div className="w-full max-w-md overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-[var(--shadow-md)]">
         <div className="flex flex-col items-center gap-2 border-b border-[var(--border)] bg-[var(--success-soft)] px-6 py-7 text-center">
           <div className="flex h-16 w-16 items-center justify-center rounded-full border-2 border-[var(--success)] bg-[var(--card)] text-[var(--success)]">

@@ -95,14 +95,13 @@ export function LocationSwitcher({ locked = false }: LocationSwitcherProps) {
   const disabled = locked || branchLocked;
 
   return (
-    <div className="flex items-center gap-2">
-      <div className="relative flex-shrink-0">
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <div className="relative min-w-0 w-full">
         <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-subtle pointer-events-none">
           <IconStore size={14} />
         </span>
         <select
           className={selectCls}
-          style={{ width: `${Math.max(11, Math.min(26, (activeBranch?.name.length ?? 10) + 4))}ch` }}
           value={activeBranch?.id ?? ''}
           disabled={disabled}
           onChange={(e) => setActiveBranchId(e.target.value)}
@@ -125,19 +124,19 @@ export function LocationSwitcher({ locked = false }: LocationSwitcherProps) {
       </div>
 
       {activeBranch?.type === 'head_office' && (
-        <span className="hidden lg:inline-flex px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-400 text-[10px] font-bold whitespace-nowrap">
+        <span className="inline-flex w-fit items-center px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-400 text-[10px] font-bold whitespace-nowrap">
           Headquarters
         </span>
       )}
 
       {branchLocked && (
-        <span className="hidden lg:flex items-center gap-1 text-[11px] text-subtle whitespace-nowrap">
+        <span className="flex items-center gap-1 text-[11px] text-subtle">
           <IconLock size={12} /> Your assigned branch
         </span>
       )}
 
       {locked && !branchLocked && (
-        <span className="hidden lg:flex items-center gap-1 text-[11px] text-[var(--warning)] whitespace-nowrap">
+        <span className="flex items-center gap-1 text-[11px] text-[var(--warning)]">
           <IconAlertTriangle size={12} /> Clear the cart to switch
         </span>
       )}

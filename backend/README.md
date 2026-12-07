@@ -32,11 +32,11 @@ cp .env.example .env
 | `MONGODB_URI`     | _empty_             | Atlas connection string. **Required** unless `USE_MEMORY_DB=true`; if set but unreachable, the server refuses to start. |
 | `USE_MEMORY_DB`   | `false`             | Set `true` to explicitly use the throwaway in-memory database (local dev only). |
 | `FRONTEND_URL`    | _empty_             | Comma-separated CORS origins; the **first** is also the origin password-reset links point at. |
-| `JWT_SECRET`      | _empty_             | **Required for a real deployment.**                                      |
+| `JWT_SECRET`      | _empty_            | **Required in production** (`NODE_ENV=production` refuses to boot without a secret of at least 32 characters; the built-in dev secret and the `.env.example` placeholder are rejected). Outside production a missing/weak secret boots with a loud warning using a development-only fallback. Generate: `openssl rand -hex 32`. |
 | `ADMIN_EMAIL`     | `admin@example.com` | Email of the seeded admin. The seed is keyed on this, not on role.       |
-| `ADMIN_PASSWORD`  | `password`          | Password of the seeded admin. **Change before your first run.** Applied only at creation. |
+| `ADMIN_PASSWORD`  | `password` (dev only) | Password of the seeded admin, applied only at creation. **Required in production when seeding a fresh database** — boot refuses if it is missing, the built-in default, the `.env.example` placeholder, or under 8 characters. An existing admin account is untouched, so restarts do not need it. |
 | `ADMIN_NAME`      | `Admin`             | Display name for the seeded admin.                                        |
-| `NODE_ENV`        | `dev`               | `production` disables dev-only email logging and requires real email config. |
+| `NODE_ENV`        | `dev`              | Set `production` on a real deployment: enables the `JWT_SECRET` / `ADMIN_PASSWORD` boot checks above, disables dev-only email logging, and requires real email config. |
 | `RESEND_API_KEY`  | _empty_             | Resend API key for password-reset + receipt email. Empty = email off (honest errors, no fake sends). |
 | `MAIL_FROM`       | `RetailCore POS <onboarding@resend.dev>` | Sender. See [Email](#email-resend) — the default sender only reaches your own Resend account email. |
 

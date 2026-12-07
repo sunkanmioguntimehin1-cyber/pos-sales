@@ -131,7 +131,7 @@ export function CheckoutView({
             : (split.errors[0] ?? 'Check the split-payment lines');
 
   return (
-    <div className="flex flex-col gap-3 md:h-[calc(100vh-96px)] md:min-h-0">
+    <div className="flex flex-col gap-3 md:h-[calc(100dvh-96px)] md:min-h-0">
       <header className="flex flex-shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 py-2.5 shadow-[var(--shadow-xs)]">
         <div className="flex min-w-0 items-center gap-2">
           <button

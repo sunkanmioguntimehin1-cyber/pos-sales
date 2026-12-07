@@ -488,7 +488,7 @@ function NewTicketModal({
       isOpen={isOpen}
       onClose={handleClose}
       title="New support request"
-      width="lg"
+      width="xl"
       footer={
         <>
           <button
