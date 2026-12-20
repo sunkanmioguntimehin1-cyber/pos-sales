@@ -15,9 +15,11 @@ export type PermissionKey =
   | 'staff:view' | 'staff:manage'
   | 'roles:manage'
   | 'reports:view'
+  | 'accounting:view' | 'accounting:manage' | 'expenses:manage'
   | 'settings:manage'
   | 'support:create' | 'support:view-own' | 'support:manage'
   | 'attendance:view' | 'attendance:manage'
+  | 'leave:manage' | 'leave:apply'
   | 'activity:view';
 
 export interface PermissionDefinition {
@@ -46,12 +48,17 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
   { key: 'staff:manage', label: 'Create, edit and delete staff and assign their roles' },
   { key: 'roles:manage', label: 'Create and edit roles and their permissions (role deletion is super-admin approved)' },
   { key: 'reports:view', label: 'View reports and dashboard analytics' },
+  { key: 'accounting:view', label: 'View accounting, profit & loss, tax and journal' },
+  { key: 'accounting:manage', label: 'Manage the chart of accounts, backfill and reverse journal entries' },
+  { key: 'expenses:manage', label: 'Record, edit and delete expenses' },
   { key: 'settings:manage', label: 'Edit store settings' },
   { key: 'support:create', label: 'Raise support tickets and product requests' },
   { key: 'support:view-own', label: 'View support tickets for your branch' },
   { key: 'support:manage', label: 'Manage support tickets for all branches (status, assignee)' },
   { key: 'attendance:view', label: 'View attendance (own records; branch login: its branch)' },
   { key: 'attendance:manage', label: 'View all attendance and correct clock times' },
+  { key: 'leave:manage', label: 'Set leave allowances and off-day patterns; approve or reject leave' },
+  { key: 'leave:apply', label: 'Apply for own leave and mark own off days' },
   { key: 'activity:view', label: 'View the staff activity log (super admin only)' },
 ];
 
@@ -68,7 +75,9 @@ export const PERMISSION_GROUPS: { label: string; permissions: PermissionKey[] }[
   { label: 'Staff', permissions: ['staff:view', 'staff:manage'] },
   { label: 'Roles', permissions: ['roles:manage'] },
   { label: 'Reports', permissions: ['reports:view'] },
+  { label: 'Accounting', permissions: ['accounting:view', 'accounting:manage', 'expenses:manage'] },
   { label: 'Settings', permissions: ['settings:manage'] },
+  { label: 'Leave & Off Days', permissions: ['leave:manage', 'leave:apply'] },
   { label: 'Support', permissions: ['support:create', 'support:view-own', 'support:manage'] },
   { label: 'Attendance & Activity', permissions: ['attendance:view', 'attendance:manage', 'activity:view'] },
 ];

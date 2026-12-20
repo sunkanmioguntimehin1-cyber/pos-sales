@@ -63,9 +63,23 @@ const fmtClockDateTime = (iso?: string | null) =>
  * One-line clock state for a picker row. The server judges validity
  * (today, ≤16h, this branch); this only words it. Anyone who may not
  * sell here is pointed at the Attendance page — clocking in/out never
- * happens from the sale flow.
+ * happens from the sale flow. Leave / off days are judged the same way:
+ * off or on leave means not selectable, with the reason named.
  */
 function clockLine(staff: Staff, branchName?: string): { text: string; className: string } {
+  const leave = staff.leaveStatus;
+  if (leave?.kind === 'on-leave') {
+    return {
+      text: `On approved leave until ${leave.endDate} (${leave.reason}) — cannot sell`,
+      className: 'text-[var(--warning)]',
+    };
+  }
+  if (leave?.kind === 'off') {
+    return {
+      text: `Off today (${leave.reason}) — cannot sell`,
+      className: 'text-[var(--warning)]',
+    };
+  }
   const clock = staff.clock;
   if (!clock) {
     return {
@@ -164,21 +178,24 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
   const activeStaff = staffList.filter(s => s.status === 'active' && s.role !== 'branch');
   const selectedStaff = activeStaff.find(s => s.id === selectedStaffId) ?? null;
   const clock = selectedStaff?.clock;
-  const canSell = clock?.isValidForSale ?? false;
+  // Off / on leave is not selectable even if a clock record would allow
+  // it: the server sale gate blocks it too, so the picker and the gate agree.
+  const canSell = (clock?.isValidForSale ?? false) && !selectedStaff?.leaveStatus;
   const noPasscode = !!selectedStaff && selectedStaff.hasPin === false;
   const pinReady = /^\d{4,6}$/.test(pin);
   const busy = verifyPin.isPending;
   const canConfirm = !!selectedStaff && canSell && !noPasscode && pinReady && !busy;
-  const hasUnselectableStaff = activeStaff.some(s => !s.clock?.isValidForSale);
+  const hasUnselectableStaff = activeStaff.some(s => !s.clock?.isValidForSale || !!s.leaveStatus);
   // The Attendance tab needs attendance:view (every system role has it;
   // a custom role might not) — without it, name the page but offer no
   // button that would only land on Access Denied.
   const canGoToAttendance = !!onGoToAttendance && has('attendance:view');
 
   const handleSelectStaff = (staff: Staff) => {
-    // Not clocked in at this branch: not clickable, full stop. The row
-    // is disabled too; this guard keeps the rule if that ever changes.
-    if (!staff.clock?.isValidForSale) return;
+    // Not clocked in at this branch, or off / on leave: not clickable,
+    // full stop. The row is disabled too; this guard keeps the rule if
+    // that ever changes.
+    if (!staff.clock?.isValidForSale || staff.leaveStatus) return;
     setSelectedStaffId(staff.id);
     setPin('');
     setError('');
@@ -264,7 +281,7 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
             ) : (
               activeStaff.map(staff => {
                 const line = clockLine(staff, branchName);
-                const selectable = !!staff.clock?.isValidForSale;
+                const selectable = !!staff.clock?.isValidForSale && !staff.leaveStatus;
                 return (
                   <button
                     key={staff.id}
@@ -274,7 +291,11 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
                     title={
                       selectable
                         ? undefined
-                        : `${staff.name} is not clocked in at ${branchName || 'this branch'} — they must clock in on the Attendance page before they can sell`
+                        : staff.leaveStatus?.kind === 'on-leave'
+                          ? `${staff.name} is on approved leave until ${staff.leaveStatus.endDate} — they cannot sell`
+                          : staff.leaveStatus?.kind === 'off'
+                            ? `${staff.name} is off today (${staff.leaveStatus.reason}) — they cannot sell`
+                            : `${staff.name} is not clocked in at ${branchName || 'this branch'} — they must clock in on the Attendance page before they can sell`
                     }
                     className={`w-full px-4 py-3 flex items-center gap-3 border-b border-[var(--border)] last:border-0 transition-colors ${
                       !selectable
@@ -389,13 +410,17 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
         )}
 
         {/* Selected while valid, then their clock state changed under the
-            open picker (e.g. clocked out at another till): no passcode
-            prompt, no sale — Attendance page first, like everyone else. */}
+            open picker (e.g. clocked out at another till, or marked off /
+            approved leave): no passcode prompt, no sale — Attendance page
+            first, like everyone else. */}
         {selectedStaff && !canSell && (
           <div className="p-3 bg-[var(--danger-soft)] border border-[color-mix(in_srgb,var(--danger)_25%,transparent)] rounded-lg text-[12px] text-[var(--danger)]">
-            <span className="font-semibold">{selectedStaff.name}</span> is no longer clocked in
-            at {branchName || 'this branch'}, so they cannot complete this sale. They must
-            clock in on the <span className="font-semibold">Attendance</span> page first.
+            <span className="font-semibold">{selectedStaff.name}</span>{' '}
+            {selectedStaff.leaveStatus?.kind === 'on-leave'
+              ? `is on approved leave until ${selectedStaff.leaveStatus.endDate}, so they cannot complete this sale.`
+              : selectedStaff.leaveStatus?.kind === 'off'
+                ? `is off today (${selectedStaff.leaveStatus.reason}), so they cannot complete this sale.`
+                : `is no longer clocked in at ${branchName || 'this branch'}, so they cannot complete this sale. They must clock in on the Attendance page first.`}
           </div>
         )}
       </div>

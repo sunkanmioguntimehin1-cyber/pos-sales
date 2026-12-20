@@ -15,6 +15,9 @@ import { PasswordField } from "@/components/shared/PasswordField";
 import { downloadCsv, datedCsvName, type CsvCell } from "@/lib/utils/csv";
 import { formatMoney } from "@/lib/utils/currency";
 
+/** Accounting lives in its own screen file; re-exported here so the dashboard routes it like Reports/Settings. */
+export { AccountingScreen } from "@/components/accounting/AccountingScreen";
+
 
 interface ReportDef {
   id: string;

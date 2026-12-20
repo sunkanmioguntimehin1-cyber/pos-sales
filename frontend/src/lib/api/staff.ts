@@ -1,5 +1,8 @@
 import api from './axios';
 import { appendPagination, toPagedResult, type PaginationMeta, type PaginationParams, type PagedResult } from './pagination';
+import type { LeaveDayStatus } from './leave';
+
+export type { LeaveDayStatus } from './leave';
 
 /**
  * A staff member's current clock state, as judged by the server
@@ -53,6 +56,12 @@ export interface Staff {
   hasPin?: boolean;
   /** Current clock state; present on list/member reads. */
   clock?: StaffClockStatus;
+  /**
+   * Today's leave/off state (leave.service.js shape): approved leave or
+   * an off day. Present on list/member reads. The POS picker treats it
+   * as not selectable, and the server sale gate blocks it too.
+   */
+  leaveStatus?: LeaveDayStatus | null;
   createdAt: string;
 }
 

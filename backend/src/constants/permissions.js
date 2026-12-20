@@ -51,6 +51,17 @@ export const PERMISSIONS = {
 
   'reports:view': 'View reports and dashboard analytics',
 
+  // Accounting: the books live inside pos-sales. `accounting:view` opens
+  // the Accounting screen (P&L, tax, cash & bank, journal — all scoped
+  // server-side by branch/staff, like Reports). `accounting:manage`
+  // renames/deletes chart accounts, runs the backfill and reverses
+  // journal entries. `expenses:manage` records, edits and deletes
+  // expenses (each edit/delete reverses its journal entry and is
+  // activity-logged). Journal entries themselves are never edited.
+  'accounting:view': 'View accounting, profit & loss, tax and journal',
+  'accounting:manage': 'Manage the chart of accounts, backfill and reverse journal entries',
+  'expenses:manage': 'Record, edit and delete expenses',
+
   // Clock in/out. `attendance:view` is scoped in the controller: staff see
   // their own records, a branch login sees its branch, and only
   // `attendance:manage` holders (manager/admin/super admin) see every
@@ -72,6 +83,16 @@ export const PERMISSIONS = {
   'support:create': 'Raise support tickets and product requests',
   'support:view-own': 'View support tickets for your branch',
   'support:manage': 'Manage support tickets for all branches (status, assignee)',
+
+  // Leave & off days. `leave:manage` (super admin / admin) sets leave
+  // allowances and weekly off-day patterns and approves/rejects leave;
+  // `leave:apply` is every staff member applying for their own leave and
+  // marking their own off days. A branch login holds neither: it can only
+  // view its branch's leave calendar (enforced by role in the controller,
+  // not by a permission). System roles hold both automatically because
+  // they are granted ALL_PERMISSIONS on boot (see role.service.js).
+  'leave:manage': 'Set leave allowances and off-day patterns; approve or reject leave',
+  'leave:apply': 'Apply for own leave and mark own off days',
 };
 
 export const ALL_PERMISSIONS = Object.keys(PERMISSIONS);
@@ -87,7 +108,9 @@ export const PERMISSION_GROUPS = [
   { label: 'Staff', permissions: ['staff:view', 'staff:manage'] },
   { label: 'Roles', permissions: ['roles:manage'] },
   { label: 'Reports', permissions: ['reports:view'] },
+  { label: 'Accounting', permissions: ['accounting:view', 'accounting:manage', 'expenses:manage'] },
   { label: 'Attendance & Activity', permissions: ['attendance:view', 'attendance:manage', 'activity:view'] },
   { label: 'Settings', permissions: ['settings:manage'] },
+  { label: 'Leave & Off Days', permissions: ['leave:manage', 'leave:apply'] },
   { label: 'Support', permissions: ['support:create', 'support:view-own', 'support:manage'] },
 ];

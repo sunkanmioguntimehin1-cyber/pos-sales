@@ -16,7 +16,7 @@ import { ActivityScreen } from '@/components/activity/ActivityScreen';
 import { BranchesScreen } from '@/components/branches/BranchesScreen';
 import { StaffScreen } from '@/components/staff/StaffScreen';
 import { RolesScreen } from '@/components/roles/RolesScreen';
-import { ReportsScreen, SettingsScreen } from '@/components/screens/OtherScreens';
+import { ReportsScreen, SettingsScreen, AccountingScreen } from '@/components/screens/OtherScreens';
 import { useAuthStore } from '@/store/authStore';
 import { useActiveBranchStore } from '@/store/activeBranchStore';
 import { can, canAny } from '@/lib/auth/can';
@@ -41,10 +41,13 @@ const TAB_PERMISSION: Partial<Record<string, PermissionKey>> = {
   transfers: 'stock:view',
   customers: 'customers:view',
   reports: 'reports:view',
+  accounting: 'accounting:view',
   branches: 'branches:view',
   staff: 'staff:view',
   roles: 'staff:view',
   attendance: 'attendance:view',
+  // Leave & Off Days opens the Attendance screen (Leave panel).
+  leave: 'attendance:view',
   // Super-admin only: activity:view seeds only on the system roles and
   // the API re-checks the role.
   activity: 'activity:view',
@@ -53,6 +56,7 @@ const TAB_PERMISSION: Partial<Record<string, PermissionKey>> = {
 /** Sections openable with any one of several permissions (mirrors the backend's requireAnyPermission). */
 const TAB_PERMISSION_ANY: Partial<Record<string, PermissionKey[]>> = {
   support: ['support:view-own', 'support:manage'],
+  leave: ['leave:apply', 'leave:manage'],
 };
 
 function AccessDenied({ tab }: { tab: string }) {
@@ -120,6 +124,7 @@ export default function DashboardPage() {
           case 'customers':  return <CustomersScreen />;
           case 'support':    return <SupportScreen />;
           case 'reports':    return <ReportsScreen />;
+          case 'accounting': return <AccountingScreen />;
           case 'branches':   return (
             <BranchesScreen
               onNavigate={(tab, branchId) => {
@@ -130,6 +135,7 @@ export default function DashboardPage() {
           );
           case 'staff':      return <StaffScreen />;
           case 'attendance': return <AttendanceScreen />;
+          case 'leave':      return <AttendanceScreen />;
           case 'activity':   return <ActivityScreen />;
           case 'roles':      return <RolesScreen />;
           case 'settings':   return <SettingsScreen />;
