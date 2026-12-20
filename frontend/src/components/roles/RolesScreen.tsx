@@ -93,7 +93,7 @@ export function RolesScreen() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${role.color || 'bg-[var(--primary-soft)] text-[var(--primary)]'}`}>
-                        {role.name}
+                        {role.key === 'branch' ? 'Branch Login' : role.name}
                       </span>
                       {role.isSystem && (
                         <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-subtle">
@@ -151,6 +151,11 @@ export function RolesScreen() {
                 </div>
 
                 {role.description && <p className="text-[12.5px] text-muted line-clamp-2">{role.description}</p>}
+                {/* The seeded description alone reads like a location, so say
+                    plainly what the account is. Role key stays 'branch'. */}
+                {role.key === 'branch' && (
+                  <p className="text-[12.5px] text-muted -mt-2">Login for a branch location, not a person.</p>
+                )}
 
                 <div className="flex items-center gap-3 text-[11px] text-subtle flex-wrap">
                   <span className="inline-flex items-center gap-1">

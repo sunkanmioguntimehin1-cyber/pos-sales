@@ -255,7 +255,10 @@ export async function getStaffMember(req, res) {
 
     const staff = await Staff.findById(staffId).populate('branchId', 'name type');
 
-    if (!staff) {
+    if (!staff || staff.role === BRANCH_ROLE_KEY) {
+      // Branch logins are not staff members and are managed from the
+      // Branches page, so they are not retrievable as staff either
+      // (consistent with the list exclusion in getStaff).
       res.status(404).json({ error: 'Staff not found' });
       return;
     }

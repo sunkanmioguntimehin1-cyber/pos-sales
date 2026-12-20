@@ -188,5 +188,7 @@ export const rolesApi = {
 };
 
 export function roleLabel(staff: Pick<Staff, 'role' | 'roleName'>): string {
+  // A branch login is a shared location account, not a person.
+  if (staff.role === 'branch') return 'Branch Login';
   return staff.roleName ?? staff.role;
 }

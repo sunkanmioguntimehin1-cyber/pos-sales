@@ -159,7 +159,7 @@ async function validateLoginRequest(req, login, existing) {
     role = await getRoleByKey(BRANCH_ROLE_KEY);
   }
   if (!role) {
-    return { error: 'The Branch role is not available', status: 500 };
+    return { error: 'The Branch Login role is not available', status: 500 };
   }
 
   // Role ceiling, same as staff creation: creating/resetting a branch login

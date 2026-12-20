@@ -16,6 +16,7 @@ const roleColors: Record<string, string> = {
 const roleLabels: Record<string, string> = {
   admin: 'Admin',
   cashier: 'Cashier',
+  branch: 'Branch Login',
 };
 
 export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
