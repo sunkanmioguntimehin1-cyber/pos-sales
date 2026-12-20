@@ -19,7 +19,9 @@ import supportRoutes from './routes/support.routes.js';
 import attendanceRoutes from './routes/attendance.routes.js';
 import activityRoutes from './routes/activity.routes.js';
 import leaveRoutes from './routes/leave.routes.js';
+import notificationsRoutes from './routes/notifications.routes.js';
 import accountingRoutes from './routes/accounting.routes.js';
+import { runSalesDigest } from './services/salesDigest.service.js';
 
 dotenv.config();
 
@@ -60,6 +62,7 @@ app.use('/api/support', supportRoutes);
 app.use('/api/attendance', attendanceRoutes);
 app.use('/api/activity', activityRoutes);
 app.use('/api/leave', leaveRoutes);
+app.use('/api/notifications', notificationsRoutes);
 app.use('/api/accounting', accountingRoutes);
 
 app.use((_req, res) => {
@@ -139,6 +142,28 @@ async function startServer() {
   const server = app.listen(PORT, () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });
+
+  // Hourly sales digest (see salesDigest.service.js): every 5 minutes,
+  // send the summary for any Lagos clock hour that has finished since
+  // the last run. The digest is idempotent — a sent branch-hour is
+  // never sent twice — so overlapping runs and restarts are safe.
+  // This assumes exactly one backend instance (see the deployment
+  // notes); with two instances the unique index still prevents a
+  // double-send, but both would try. The timer is unref'd so it never
+  // holds the process open on shutdown.
+  const digestTimer = setInterval(() => {
+    runSalesDigest().catch((error) =>
+      console.error('Sales digest scheduler failed:', error.message)
+    );
+  }, 5 * 60 * 1000);
+  digestTimer.unref();
+  // One run shortly after boot, so a pilot hour does not wait 5 minutes
+  // for its first summary.
+  setTimeout(() => {
+    runSalesDigest().catch((error) =>
+      console.error('Sales digest scheduler failed:', error.message)
+    );
+  }, 60 * 1000).unref();
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {

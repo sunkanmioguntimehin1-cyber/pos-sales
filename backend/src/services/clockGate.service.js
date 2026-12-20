@@ -229,8 +229,9 @@ export async function checkClockGate({
   // block clocking in AND selling on those dates, even for someone who
   // somehow still holds an open record. The clock-in handler enforces
   // the same rule (see attendance.controller.js), so the gate and the
-  // picker can never disagree.
-  const unavailable = await checkDayUnavailable(staffId, now, name);
+  // picker can never disagree. `now` is passed as both the date and the
+  // current time so a half-day leave blocks only its half.
+  const unavailable = await checkDayUnavailable(staffId, now, name, now);
   if (unavailable.unavailable) {
     return { ok: false, status: 403, code: unavailable.code, error: unavailable.error, clock };
   }

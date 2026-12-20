@@ -16,6 +16,7 @@ import { recordMovementsReliably } from '../services/stockLog.service.js';
 import { presentPaymentMethods } from './store.controller.js';
 import { isEmailConfigured, sendReceiptEmail } from '../utils/mailer.js';
 import { logActivity } from '../services/activity.service.js';
+import { notifyBranchAdmins, notifySaleCompleted } from '../services/notification.service.js';
 import { checkClockGate } from '../services/clockGate.service.js';
 import { resolveReportScope } from '../services/reportScope.service.js';
 import { postSaleJournalForOrder, postReversalJournalForOrder } from '../services/accounting.service.js';
@@ -1039,6 +1040,25 @@ export async function createOrder(req, res) {
       },
     });
 
+    // Notify the branch admins / super admins about the sale.
+    // Best-effort (notifySaleCompleted never throws) and after the
+    // order is saved, so a notification failure can never lose a sale
+    // and the till never waits on it. The seller never notifies
+    // themselves. Each admin gets the sale the way they asked for it
+    // (see notificationPreference.model.js): immediate mode gets one
+    // message per sale, digest mode gets the hourly summary instead,
+    // and a large sale always comes straight away. `paymentLabel` is
+    // the same server label the receipt uses; the total is the
+    // server-computed total, not a client figure.
+    await notifySaleCompleted({
+      branchId: sourceBranchId,
+      branchName: sourceBranch.name,
+      order,
+      sellerId: attributedStaffId,
+      sellerName: attributedStaff?.name || req.user.name,
+      paymentLabel: order.paymentMethod || 'sale',
+    });
+
     res.status(201).json({ order: await populateOrder(order), ...(warnings.length > 0 ? { warnings } : {}) });
   } catch (error) {
     // Compensation: undo every write that landed before the failure, using
@@ -1409,6 +1429,32 @@ export async function updateOrderStatus(req, res) {
       entityRef: order.orderNumber,
       metadata: { total: order.total, previousStatus, status },
     });
+
+    // A refund / cancellation is a reversal worth telling the branch
+    // admins about — its own notification, not a "sale" one. Best-effort
+    // and after the status change stands. The actor never notifies
+    // themselves.
+    if (RESTOCKING_STATUSES.has(status)) {
+      const branchName = order.branchId?.name || 'the branch';
+      await notifyBranchAdmins(
+        order.branchId?._id || order.branchId,
+        {
+          type: status === 'refunded' ? 'order.refunded' : 'order.cancelled',
+          title:
+            status === 'refunded'
+              ? `Refund of ${formatNaira(order.total)} (${order.orderNumber})`
+              : `Sale cancelled — ${formatNaira(order.total)} (${order.orderNumber})`,
+          body:
+            status === 'refunded'
+              ? `${req.user.name} refunded ${formatNaira(order.total)} at ${branchName} (order ${order.orderNumber}, originally sold by ${order.staffId?.name || 'a staff member'})`
+              : `${req.user.name} cancelled sale ${order.orderNumber} at ${branchName} (${formatNaira(order.total)})`,
+          link: '/dashboard?section=orders',
+          entityType: 'order',
+          entityId: String(order._id),
+        },
+        { excludeStaffId: req.user?.userId }
+      );
+    }
 
     res.json({ order, ...(accountingWarnings.length > 0 ? { warnings: accountingWarnings } : {}) });
   } catch (error) {

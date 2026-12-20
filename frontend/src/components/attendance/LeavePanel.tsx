@@ -3,8 +3,16 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import {
-  attendanceApi, leaveApi, staffApi,
-  type LeaveRequest, type LeaveDayStatus, WEEKDAYS,
+  attendanceApi,
+  leaveApi,
+  LEAVE_TYPE_LABELS,
+  type LeaveBalance,
+  type LeaveRequest,
+  type LeaveRequestType,
+  type LeaveHalfDay,
+  type LeaveDayStatus,
+  type LeaveTypeBalance,
+  WEEKDAYS,
 } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { can, isSuperAdmin } from '@/lib/auth/can';
@@ -15,42 +23,105 @@ function errorMessage(error: unknown, fallback: string): string {
   return data?.error || fallback;
 }
 
+/** Today's date as YYYY-MM-DD, in local time. */
+const todayKey = () => {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+};
+
 const tomorrowInput = () => {
   const date = new Date();
   date.setDate(date.getDate() + 1);
   return date.toISOString().slice(0, 10);
 };
 
+/** Parse a YYYY-MM-DD key as a local date (never UTC-shifted). */
+function parseKey(key: string): Date {
+  const [year, month, day] = key.split('-').map(Number);
+  return new Date(year, month - 1, day);
+}
+
+/** "5 Jan" / "Sun 5 Jan" for a YYYY-MM-DD key. */
+function shortDate(key: string, withWeekday = false): string {
+  return parseKey(key).toLocaleDateString('en-GB', {
+    weekday: withWeekday ? 'short' : undefined,
+    day: 'numeric',
+    month: 'short',
+  });
+}
+
 const STATUS_BADGE: Record<string, string> = {
   pending: 'badge badge-warning',
   approved: 'badge badge-success',
   rejected: 'badge badge-danger',
+  withdrawn: 'badge badge-neutral',
+  cancelled: 'badge badge-neutral',
 };
+
+/** "1 day" / "0.5 days" / "3 days". */
+function fmtDays(days: number): string {
+  return `${days} day${days === 1 ? '' : 's'}`;
+}
+
+function halfDayLabel(halfDay: LeaveHalfDay | null | undefined): string | null {
+  if (halfDay === 'morning') return 'Morning only';
+  if (halfDay === 'afternoon') return 'Afternoon only';
+  return null;
+}
+
+/**
+ * One type's balance, tolerating a balance without `types` (older
+ * backend): annual falls back to the top-level fields, other types
+ * are then unknown.
+ */
+function typeBalance(balance: LeaveBalance | undefined, type: LeaveRequestType): LeaveTypeBalance | null {
+  if (!balance) return null;
+  if (balance.types?.[type]) return balance.types[type];
+  if (type === 'annual') {
+    return {
+      allowed: balance.allowed,
+      used: balance.used,
+      planned: balance.planned,
+      remaining: balance.remaining,
+    };
+  }
+  return null;
+}
+
+type LeaveTab = 'mine' | 'requests' | 'calendar';
 
 /**
  * Leave & off days, on the Attendance screen (no separate nav entry yet —
  * the sidebar entry is integrator wiring; see the wiring note in
  * backend/src/controllers/leave.controller.js).
  *
- * - Every staff member: their leave balance, "Mark off today", apply for
- *   leave, and their own requests.
- * - Super admin / admin (`leave:manage`): pending approvals, the store
- *   leave default and per-staff overrides.
- * - Branch login: its branch's leave calendar, read-only.
+ * Three tabs, each doing one job:
+ * - "My leave": balance, what today looks like, mark off today, apply.
+ * - "Requests": my requests, and — for admins — leave waiting for approval.
+ * - "Calendar": who is off or on leave in the next 30 days, grouped by date.
+ *
+ * Leave RULES (the store default and per-staff overrides) do not live
+ * here: they are in Settings → Leave, visible only to super admin /
+ * admin with `leave:manage`.
+ *
+ * Branch login: the read-only calendar only.
  *
  * The server enforces every rule (own record only, balance, overlap,
  * approval); this panel only hides controls the caller cannot use.
  */
-export function LeavePanel() {
+export function LeavePanel({ onGoToSettings }: { onGoToSettings?: () => void }) {
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
   const isBranchLogin = user?.role === 'branch';
   const canManage = can(user, 'leave:manage') || isSuperAdmin(user);
+  const [tab, setTab] = useState<LeaveTab>(isBranchLogin ? 'calendar' : 'mine');
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['leave-balance'] });
     queryClient.invalidateQueries({ queryKey: ['leave-my-requests'] });
     queryClient.invalidateQueries({ queryKey: ['leave-pending'] });
+    queryClient.invalidateQueries({ queryKey: ['leave-approved'] });
     queryClient.invalidateQueries({ queryKey: ['leave-settings'] });
     queryClient.invalidateQueries({ queryKey: ['leave-calendar'] });
     // Leave/off changes move the attendance board and the POS picker.
@@ -59,21 +130,63 @@ export function LeavePanel() {
     queryClient.invalidateQueries({ queryKey: ['staff'] });
   };
 
+  const tabs: { id: LeaveTab; label: string }[] = isBranchLogin
+    ? [{ id: 'calendar', label: 'Calendar' }]
+    : [
+        { id: 'mine', label: 'My leave' },
+        { id: 'requests', label: 'Requests' },
+        { id: 'calendar', label: 'Calendar' },
+      ];
+
   return (
     <div className="flex flex-col gap-4">
       <SectionBar title="Leave & off days" />
-      <div className="grid gap-4 lg:grid-cols-2">
-        {!isBranchLogin && <MyLeaveCard onChanged={invalidate} />}
-        {canManage && <ManageLeaveCard onChanged={invalidate} />}
-        {(isBranchLogin || canManage) && <LeaveCalendarCard />}
+      <div className="flex flex-wrap gap-1">
+        {tabs.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setTab(item.id)}
+            aria-pressed={tab === item.id}
+            className={`rounded-full px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+              tab === item.id
+                ? 'bg-[var(--primary)] text-white'
+                : 'bg-[var(--surface-2)] text-muted'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
+      {tab === 'mine' && !isBranchLogin && (
+        <MyLeaveTab onChanged={invalidate} onGoToSettings={onGoToSettings} canManage={canManage} />
+      )}
+      {tab === 'requests' && !isBranchLogin && (
+        <RequestsTab onChanged={invalidate} canManage={canManage} />
+      )}
+      {tab === 'calendar' && <LeaveCalendarTab onChanged={invalidate} canManage={canManage} />}
     </div>
   );
 }
 
-function MyLeaveCard({ onChanged }: { onChanged: () => void }) {
+/* ------------------------------------------------------------------ */
+/* My leave: balance, today, apply                                     */
+/* ------------------------------------------------------------------ */
+
+function MyLeaveTab({
+  onChanged,
+  onGoToSettings,
+  canManage,
+}: {
+  onChanged: () => void;
+  onGoToSettings?: () => void;
+  canManage: boolean;
+}) {
   const [startDate, setStartDate] = useState(tomorrowInput());
   const [days, setDays] = useState(1);
+  const [type, setType] = useState<LeaveRequestType>('annual');
+  /** 'full' = whole day(s); otherwise a single half day (0.5 days). */
+  const [halfDay, setHalfDay] = useState<'full' | LeaveHalfDay>('full');
   const [reason, setReason] = useState('');
   const [offReason, setOffReason] = useState('');
 
@@ -85,21 +198,48 @@ function MyLeaveCard({ onChanged }: { onChanged: () => void }) {
     queryKey: ['attendance-me'],
     queryFn: () => attendanceApi.getMine(),
   });
-  const myRequestsQuery = useQuery({
-    queryKey: ['leave-my-requests'],
-    queryFn: () => leaveApi.getRequests({ limit: 50 }),
-  });
 
   const balance = balanceQuery.data;
   const leaveStatus: LeaveDayStatus | null | undefined = mineQuery.data?.leaveStatus;
   const isClockedIn = Boolean(mineQuery.data?.open);
-  const myRequests = myRequestsQuery.data?.requests ?? [];
+
+  const isHalfDay = halfDay !== 'full';
+  const requestDays = isHalfDay ? 0.5 : days;
+  const selectedBalance = typeBalance(balance, type);
+
+  // Live preview, per type: "Sick, half day (morning): Fri 9 Jan,
+  // 7.5 days left after this". Unpaid has no limit, so no count-down.
+  const preview = useMemo(() => {
+    if (!startDate || !requestDays || requestDays < 0.5) return null;
+    const start = parseKey(startDate);
+    if (Number.isNaN(start.getTime())) return null;
+    const end = new Date(start);
+    if (!isHalfDay) end.setDate(end.getDate() + requestDays - 1);
+    const endKey = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`;
+    const leftAfter =
+      selectedBalance?.remaining !== null && selectedBalance?.remaining !== undefined
+        ? selectedBalance.remaining - requestDays
+        : null;
+    return { days: requestDays, startKey: startDate, endKey, leftAfter, type, halfDay: isHalfDay ? halfDay : null };
+  }, [startDate, requestDays, isHalfDay, halfDay, selectedBalance, type]);
 
   const apply = useMutation({
-    mutationFn: () => leaveApi.applyForLeave({ startDate, days, reason }),
+    mutationFn: () =>
+      leaveApi.applyForLeave({
+        startDate,
+        days: requestDays,
+        type,
+        halfDay: isHalfDay ? halfDay : null,
+        reason,
+      }),
     onSuccess: (result) => {
+      const half = result.request.halfDay ? ` (${halfDayLabel(result.request.halfDay)?.toLowerCase()})` : '';
+      const remaining = result.balance.types?.[type]?.remaining ?? result.balance.remaining;
       toast.success(
-        `Leave requested: ${result.request.days} day${result.request.days === 1 ? '' : 's'} from ${result.request.startDate} — ${result.balance.remaining} day${result.balance.remaining === 1 ? '' : 's'} remaining`
+        `Leave requested: ${LEAVE_TYPE_LABELS[type].toLowerCase()}, ${fmtDays(result.request.days)}${half} from ${result.request.startDate}` +
+          (remaining !== null && remaining !== undefined
+            ? ` — ${remaining} day${remaining === 1 ? '' : 's'} remaining`
+            : ' — unpaid leave has no limit')
       );
       setReason('');
       onChanged();
@@ -122,9 +262,13 @@ function MyLeaveCard({ onChanged }: { onChanged: () => void }) {
   });
 
   const cancelOff = useMutation({
-    mutationFn: () => leaveApi.cancelOffDay(new Date().toISOString().slice(0, 10)),
-    onSuccess: () => {
-      toast.success("Today's off day cancelled");
+    mutationFn: () => leaveApi.cancelOffDay(todayKey()),
+    onSuccess: (result) => {
+      toast.success(
+        result.source === 'pattern'
+          ? `Off day on ${shortDate(todayKey(), true)} cancelled — you can clock in today. Your weekly off day stays as it is.`
+          : "Today's off day cancelled — you can clock in again"
+      );
       onChanged();
     },
     onError: (error) => toast.error(errorMessage(error, 'Could not cancel off day')),
@@ -132,75 +276,165 @@ function MyLeaveCard({ onChanged }: { onChanged: () => void }) {
 
   const offToday = leaveStatus?.kind === 'off';
   const onLeaveToday = leaveStatus?.kind === 'on-leave';
+  const todayLabel = shortDate(todayKey(), true);
 
   return (
     <div className="card p-4">
-      <div className="text-[13px] font-bold text-[var(--text)]">My leave</div>
+      {/* Balance hero */}
       {balanceQuery.isLoading ? (
-        <p className="mt-1 text-[12.5px] text-muted">Loading your leave balance…</p>
+        <p className="text-[12.5px] text-muted">Loading your leave balance…</p>
       ) : balance ? (
-        <p className="mt-1 text-[12.5px] text-muted">
-          <span className="font-semibold text-[var(--text)]">{balance.remaining} days left</span>{' '}
-          of {balance.allowed} allowed this year ({balance.used} taken
-          {balance.planned > 0 ? `, ${balance.planned} requested and waiting` : ''}).
-          {balance.offDays.length > 0 && (
-            <> Weekly off day{ balance.offDays.length === 1 ? '' : 's'}: {balance.offDays.map((d) => WEEKDAYS[d].label).join(', ')}.</>
-          )}
-        </p>
+        <div>
+          <p className="text-[15px] text-[var(--text)]">
+            <span className="font-extrabold">{balance.remaining} days left</span>{' '}
+            <span className="text-muted">of {balance.allowed} annual days this year</span>
+          </p>
+          <p className="mt-0.5 text-[12.5px] text-muted">
+            {balance.used} taken
+            {balance.planned > 0 ? `, ${balance.planned} requested and waiting` : ''}
+            {balance.offDays.length > 0 && (
+              <> · Weekly off day{balance.offDays.length === 1 ? '' : 's'}: {balance.offDays.map((d) => WEEKDAYS[d].label).join(', ')}</>
+            )}
+            .
+          </p>
+          {/* Per-type balance, so the type picker below is never a guess. */}
+          <p className="mt-1 text-[12.5px] text-muted">
+            {(['annual', 'sick', 'unpaid'] as const).map((t) => {
+              const b = typeBalance(balance, t);
+              const label =
+                b === null
+                  ? `${LEAVE_TYPE_LABELS[t]}: —`
+                  : b.remaining === null
+                    ? `${LEAVE_TYPE_LABELS[t]}: no limit`
+                    : `${LEAVE_TYPE_LABELS[t]}: ${b.remaining} of ${b.allowed} left`;
+              return label;
+            }).join(' · ')}
+          </p>
+        </div>
       ) : (
-        <p className="mt-1 text-[12.5px] text-muted">Leave balance unavailable.</p>
+        <p className="text-[12.5px] text-muted">Leave balance unavailable.</p>
       )}
 
-      {/* Today: off / on leave state, or the one-tap "Off today". */}
-      <div className="mt-3 rounded-lg bg-[var(--surface-2)] p-3">
+      {/* Today, in plain words */}
+      <div className="mt-4 rounded-lg bg-[var(--surface-2)] p-3">
+        <div className="text-[12px] font-bold text-[var(--text)]">Today — {todayLabel}</div>
         {onLeaveToday ? (
-          <p className="text-[12.5px] text-muted">
+          <p className="mt-1 text-[12.5px] text-muted">
             You are on approved leave until {leaveStatus?.endDate} ({leaveStatus?.reason}) — you
-            cannot clock in or sell until you are back.
+            cannot clock in or sell until you are back. To change this, cancel the leave request.
           </p>
         ) : offToday ? (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="mt-1 flex flex-wrap items-center gap-2">
             <p className="flex-1 text-[12.5px] text-muted">
               You are off today ({leaveStatus?.reason}) — you cannot clock in or sell today.
+              {leaveStatus?.source === 'pattern' &&
+                ' This is your weekly off day; cancelling it only affects today.'}
             </p>
-            {leaveStatus?.source === 'adhoc' && (
-              <button
-                className="btn btn-ghost btn-sm"
-                disabled={cancelOff.isPending}
-                onClick={() => cancelOff.mutate()}
-              >
-                Cancel off day
-              </button>
-            )}
+            <button
+              className="btn btn-ghost btn-sm"
+              disabled={cancelOff.isPending}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `Cancel your off day for today (${todayLabel})? You will be able to clock in and work today instead.` +
+                      (leaveStatus?.source === 'pattern'
+                        ? ' Only today changes — your weekly off day stays.'
+                        : '')
+                  )
+                ) {
+                  cancelOff.mutate();
+                }
+              }}
+            >
+              {cancelOff.isPending ? 'Cancelling…' : 'Cancel off day — work today instead'}
+            </button>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="mt-1 flex flex-wrap items-center gap-2">
             <p className="flex-1 text-[12.5px] text-muted">
               {isClockedIn
-                ? 'You are clocked in — an off day cannot start after you have resumed.'
-                : 'Not working today? Mark yourself off for today (one tap, reason optional). Off means no clock-in and no sales today, and Attendance shows Off, not Absent.'}
+                ? 'You are clocked in and working today.'
+                : 'You are working today. Not working? Mark yourself off for today (one tap, reason optional). Off means no clock-in and no sales today, and Attendance shows Off, not Absent.'}
             </p>
-            <input
-              className="input"
-              value={offReason}
-              onChange={(e) => setOffReason(e.target.value)}
-              placeholder="Reason (optional)"
-              aria-label="Off day reason"
-            />
-            <button
-              className="btn btn-secondary btn-sm"
-              disabled={isClockedIn || markOff.isPending}
-              onClick={() => markOff.mutate()}
-            >
-              {markOff.isPending ? 'Marking off…' : 'Mark off today'}
-            </button>
+            {!isClockedIn && (
+              <>
+                <input
+                  className="input"
+                  value={offReason}
+                  onChange={(e) => setOffReason(e.target.value)}
+                  placeholder="Reason (optional)"
+                  aria-label="Off day reason"
+                />
+                <button
+                  className="btn btn-secondary btn-sm"
+                  disabled={markOff.isPending}
+                  onClick={() => markOff.mutate()}
+                >
+                  {markOff.isPending ? 'Marking off…' : 'Mark off today'}
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>
 
-      {/* Apply for leave */}
-      <div className="mt-3 flex flex-col gap-2">
+      {/* Apply for leave, with a live preview */}
+      <div className="mt-4 flex flex-col gap-2">
         <div className="text-[12px] font-bold text-[var(--text)]">Apply for leave</div>
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Leave type">
+          {(['annual', 'sick', 'unpaid'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setType(t)}
+              aria-pressed={type === t}
+              className={`rounded-full px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+                type === t
+                  ? 'bg-[var(--primary)] text-white'
+                  : 'bg-[var(--surface-2)] text-muted'
+              }`}
+            >
+              {LEAVE_TYPE_LABELS[t]}
+            </button>
+          ))}
+          {type === 'unpaid' && (
+            <span className="self-center text-[11.5px] text-subtle">
+              No limit — approval still required
+            </span>
+          )}
+        </div>
+        {/* Half day: morning = before 12:00, afternoon = from 12:00. A
+            half-day leave blocks only that half of the day. */}
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Full or half day">
+          {(
+            [
+              ['full', 'Full day'],
+              ['morning', 'Morning only'],
+              ['afternoon', 'Afternoon only'],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setHalfDay(value)}
+              aria-pressed={halfDay === value}
+              className={`rounded-full px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+                halfDay === value
+                  ? 'bg-[var(--primary)] text-white'
+                  : 'bg-[var(--surface-2)] text-muted'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <p className="text-[11.5px] text-subtle">
+          {halfDay === 'morning'
+            ? 'Morning leave ends at 12:00 — you can clock in after 12:00.'
+            : halfDay === 'afternoon'
+              ? 'Afternoon leave starts at 12:00 — you can work the morning and clock in before 12:00.'
+              : 'A half day covers only that half: morning ends at 12:00, afternoon starts at 12:00.'}
+        </p>
         <div className="grid gap-2 sm:grid-cols-3">
           <label className="flex flex-col gap-1 text-[12px] text-muted">
             From
@@ -219,7 +453,8 @@ function MyLeaveCard({ onChanged }: { onChanged: () => void }) {
               className="input"
               min={1}
               max={365}
-              value={days}
+              value={isHalfDay ? 0.5 : days}
+              disabled={isHalfDay}
               onChange={(e) => setDays(Number(e.target.value))}
               aria-label="Number of leave days"
             />
@@ -235,10 +470,38 @@ function MyLeaveCard({ onChanged }: { onChanged: () => void }) {
             />
           </label>
         </div>
+        {preview && (
+          <p
+            className={`text-[12.5px] ${
+              preview.leftAfter !== null && preview.leftAfter < 0
+                ? 'font-semibold text-[var(--danger,#dc2626)]'
+                : 'text-muted'
+            }`}
+          >
+            {LEAVE_TYPE_LABELS[preview.type]}
+            {preview.halfDay ? `, half day (${preview.halfDay})` : ''}:{' '}
+            {shortDate(preview.startKey, true)}
+            {preview.halfDay ? '' : ` → ${shortDate(preview.endKey)}`}
+            {` — ${preview.days} day${preview.days === 1 ? '' : 's'}`}
+            {preview.leftAfter !== null &&
+              (preview.leftAfter < 0
+                ? ` — that is ${-preview.leftAfter} day${-preview.leftAfter === 1 ? '' : 's'} more than your ${selectedBalance?.remaining} days left`
+                : `, ${preview.leftAfter} day${preview.leftAfter === 1 ? '' : 's'} left after this`)}
+            {preview.leftAfter === null && type === 'unpaid' ? ', no limit on unpaid leave' : ''}
+            .
+          </p>
+        )}
         <div>
           <button
             className="btn btn-primary btn-sm"
-            disabled={!startDate || !days || days < 1 || !reason.trim() || apply.isPending}
+            disabled={
+              !startDate ||
+              !requestDays ||
+              requestDays < 0.5 ||
+              !reason.trim() ||
+              (preview?.leftAfter ?? 0) < 0 ||
+              apply.isPending
+            }
             onClick={() => apply.mutate()}
           >
             {apply.isPending ? 'Requesting…' : 'Request leave'}
@@ -246,99 +509,51 @@ function MyLeaveCard({ onChanged }: { onChanged: () => void }) {
         </div>
         <p className="text-[11.5px] text-subtle">
           Requests are checked against your remaining balance and cannot overlap another
-          request. Approved leave blocks clock-in and selling on those dates.
+          request. Approved leave blocks clock-in and selling on those dates
+          (a half day blocks only that half).
         </p>
       </div>
 
-      {/* My requests */}
-      {myRequests.length > 0 && (
-        <div className="mt-3 flex flex-col gap-1.5">
-          <div className="text-[12px] font-bold text-[var(--text)]">My requests</div>
-          {myRequests.map((request) => (
-            <div
-              key={request.id}
-              className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--surface-2)] px-3 py-2 text-[12.5px]"
-            >
-              <span className="font-semibold text-[var(--text)]">
-                {request.startDate} → {request.endDate} ({request.days}d)
-              </span>
-              <span className="text-muted">{request.reason}</span>
-              <span className={STATUS_BADGE[request.status]}>{request.status}</span>
-              {request.decisionNote && (
-                <span className="text-muted">— {request.decisionNote}</span>
-              )}
-            </div>
-          ))}
-        </div>
+      {canManage && onGoToSettings && (
+        <p className="mt-4 text-[12.5px] text-muted">
+          Leave rules are set in{' '}
+          <button type="button" className="font-semibold text-[var(--primary)] underline" onClick={onGoToSettings}>
+            Settings → Leave
+          </button>
+          .
+        </p>
       )}
     </div>
   );
 }
 
-function ManageLeaveCard({ onChanged }: { onChanged: () => void }) {
-  const [storeAnnual, setStoreAnnual] = useState(21);
-  const [storeOffDays, setStoreOffDays] = useState<number[]>([]);
-  const [overrideStaffId, setOverrideStaffId] = useState('');
-  const [overrideAnnual, setOverrideAnnual] = useState(21);
-  const [overrideOffDays, setOverrideOffDays] = useState<number[]>([]);
-  const [rejectNotes, setRejectNotes] = useState<Record<string, string>>({});
-  const [initialised, setInitialised] = useState(false);
+/* ------------------------------------------------------------------ */
+/* Requests: mine, plus approvals for admins                           */
+/* ------------------------------------------------------------------ */
 
-  const settingsQuery = useQuery({
-    queryKey: ['leave-settings'],
-    queryFn: () => leaveApi.getSettings(),
+function RequestsTab({ onChanged, canManage }: { onChanged: () => void; canManage: boolean }) {
+  const user = useAuthStore((s) => s.user);
+  const [rejectNotes, setRejectNotes] = useState<Record<string, string>>({});
+
+  const myRequestsQuery = useQuery({
+    queryKey: ['leave-my-requests'],
+    queryFn: () => leaveApi.getRequests({ limit: 50 }),
   });
   const pendingQuery = useQuery({
     queryKey: ['leave-pending'],
     queryFn: () => leaveApi.getRequests({ status: 'pending', limit: 100 }),
+    enabled: canManage,
   });
-  const staffQuery = useQuery({
-    queryKey: ['leave-staff-list'],
-    queryFn: () => staffApi.getAll({ status: 'active', limit: 500 }),
+  // Approved leave in scope, so an admin can cancel it from here.
+  const approvedQuery = useQuery({
+    queryKey: ['leave-approved'],
+    queryFn: () => leaveApi.getRequests({ status: 'approved', limit: 100 }),
+    enabled: canManage,
   });
 
-  const settings = settingsQuery.data;
+  const myRequests = myRequestsQuery.data?.requests ?? [];
   const pending: LeaveRequest[] = pendingQuery.data?.requests ?? [];
-  const staff = staffQuery.data ?? [];
-
-  // Seed the store-default form once, from the server.
-  if (settings && !initialised) {
-    setInitialised(true);
-    setStoreAnnual(settings.storeDefault.annualDaysAllowed);
-    setStoreOffDays(settings.storeDefault.offDays);
-  }
-
-  const saveStoreDefault = useMutation({
-    mutationFn: () =>
-      leaveApi.setSetting({ annualDaysAllowed: storeAnnual, offDays: storeOffDays }),
-    onSuccess: (setting) => {
-      toast.success(
-        `Store leave default saved: ${setting.annualDaysAllowed} days/year` +
-          (setting.offDays.length
-            ? `, off ${setting.offDayNames.join(', ')}`
-            : ', no weekly off days')
-      );
-      onChanged();
-    },
-    onError: (error) => toast.error(errorMessage(error, 'Could not save leave settings')),
-  });
-
-  const saveOverride = useMutation({
-    mutationFn: () =>
-      leaveApi.setSetting({
-        staffId: overrideStaffId,
-        annualDaysAllowed: overrideAnnual,
-        offDays: overrideOffDays,
-      }),
-    onSuccess: (setting) => {
-      toast.success(
-        `Leave rules saved for ${setting.staffName}: ${setting.annualDaysAllowed} days/year` +
-          (setting.offDays.length ? `, off ${setting.offDayNames.join(', ')}` : '')
-      );
-      onChanged();
-    },
-    onError: (error) => toast.error(errorMessage(error, 'Could not save leave rules')),
-  });
+  const approved: LeaveRequest[] = approvedQuery.data?.requests ?? [];
 
   const decide = useMutation({
     mutationFn: ({ request, action, note }: { request: LeaveRequest; action: 'approve' | 'reject'; note?: string }) =>
@@ -348,7 +563,7 @@ function ManageLeaveCard({ onChanged }: { onChanged: () => void }) {
     onSuccess: (request) => {
       toast.success(
         request.status === 'approved'
-          ? `Approved ${request.days} day${request.days === 1 ? '' : 's'} of leave for ${request.staffName}`
+          ? `Approved ${fmtDays(request.days)} of leave for ${request.staffName}`
           : `Rejected leave for ${request.staffName}`
       );
       onChanged();
@@ -356,211 +571,227 @@ function ManageLeaveCard({ onChanged }: { onChanged: () => void }) {
     onError: (error) => toast.error(errorMessage(error, 'Decision failed')),
   });
 
-  const toggleDay = (days: number[], day: number, set: (next: number[]) => void) =>
-    set(days.includes(day) ? days.filter((d) => d !== day) : [...days, day].sort());
+  const withdraw = useMutation({
+    mutationFn: (request: LeaveRequest) => leaveApi.withdrawRequest(request.id),
+    onSuccess: (request) => {
+      toast.success(
+        `Leave withdrawn — your ${fmtDays(request.days)} ${request.days === 1 ? 'is' : 'are'} back`
+      );
+      onChanged();
+    },
+    onError: (error) => toast.error(errorMessage(error, 'Could not withdraw leave')),
+  });
 
-  const overrides = useMemo(
-    () => settings?.overrides ?? [],
-    [settings]
+  const cancel = useMutation({
+    mutationFn: (request: LeaveRequest) => leaveApi.cancelRequest(request.id),
+    onSuccess: (request) => {
+      toast.success(
+        `Cancelled ${request.staffName}'s leave — their ${fmtDays(request.days)} ${request.days === 1 ? 'is' : 'are'} back`
+      );
+      onChanged();
+    },
+    onError: (error) => toast.error(errorMessage(error, 'Could not cancel leave')),
+  });
+
+  const today = todayKey();
+  /** Own request the caller may withdraw: pending, or approved and not started yet. */
+  const canWithdraw = (request: LeaveRequest) =>
+    request.staffId === user?.id &&
+    (request.status === 'pending' || (request.status === 'approved' && request.startDate > today));
+
+  const requestLine = (request: LeaveRequest) => (
+    <>
+      <span className="font-semibold text-[var(--text)]">
+        {shortDate(request.startDate)} → {shortDate(request.endDate)} ({request.days}d)
+      </span>
+      <span className="badge badge-neutral">{LEAVE_TYPE_LABELS[request.type ?? 'annual']}</span>
+      {request.halfDay && (
+        <span className="badge badge-neutral">{halfDayLabel(request.halfDay)}</span>
+      )}
+      <span className="text-muted">{request.reason}</span>
+    </>
   );
 
   return (
     <div className="card p-4">
-      <div className="text-[13px] font-bold text-[var(--text)]">Manage leave — admin</div>
-      <p className="mt-1 text-[12.5px] text-muted">
-        Set the store default and per-staff overrides. Approved leave blocks clock-in and
-        selling on those dates and deducts from the balance.
-      </p>
-
-      {/* Pending approvals */}
-      <div className="mt-3 flex flex-col gap-1.5">
-        <div className="text-[12px] font-bold text-[var(--text)]">
-          Waiting for approval ({pending.length})
-        </div>
-        {pendingQuery.isLoading && <p className="text-[12.5px] text-muted">Loading…</p>}
-        {pending.length === 0 && !pendingQuery.isLoading && (
-          <p className="text-[12.5px] text-muted">No leave requests waiting.</p>
-        )}
-        {pending.map((request) => (
-          <div
-            key={request.id}
-            className="flex flex-col gap-2 rounded-lg bg-[var(--surface-2)] px-3 py-2"
-          >
-            <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
-              <span className="font-semibold text-[var(--text)]">{request.staffName}</span>
-              <span>
-                {request.startDate} → {request.endDate} ({request.days}d)
-              </span>
-              <span className="text-muted">{request.reason}</span>
+      {/* Approvals first for admins: these need an action. */}
+      {canManage && (
+        <div className="flex flex-col gap-1.5">
+          <div className="text-[12px] font-bold text-[var(--text)]">
+            Waiting for approval ({pending.length})
+          </div>
+          {pendingQuery.isLoading && <p className="text-[12.5px] text-muted">Loading…</p>}
+          {pending.length === 0 && !pendingQuery.isLoading && (
+            <p className="text-[12.5px] text-muted">No leave requests waiting.</p>
+          )}
+          {pending.map((request) => (
+            <div
+              key={request.id}
+              className="flex flex-col gap-2 rounded-lg bg-[var(--surface-2)] px-3 py-2"
+            >
+              <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+                <span className="font-semibold text-[var(--text)]">{request.staffName}</span>
+                {requestLine(request)}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  className="input flex-1"
+                  value={rejectNotes[request.id] ?? ''}
+                  onChange={(e) =>
+                    setRejectNotes((prev) => ({ ...prev, [request.id]: e.target.value }))
+                  }
+                  placeholder="Note (required to reject, optional to approve)"
+                  aria-label="Decision note"
+                />
+                <button
+                  className="btn btn-primary btn-sm"
+                  disabled={decide.isPending}
+                  onClick={() => decide.mutate({ request, action: 'approve', note: rejectNotes[request.id] })}
+                >
+                  Approve
+                </button>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  disabled={!rejectNotes[request.id]?.trim() || decide.isPending}
+                  onClick={() => decide.mutate({ request, action: 'reject', note: rejectNotes[request.id] })}
+                >
+                  Reject
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                className="input flex-1"
-                value={rejectNotes[request.id] ?? ''}
-                onChange={(e) =>
-                  setRejectNotes((prev) => ({ ...prev, [request.id]: e.target.value }))
-                }
-                placeholder="Note (required to reject, optional to approve)"
-                aria-label="Decision note"
-              />
-              <button
-                className="btn btn-primary btn-sm"
-                disabled={decide.isPending}
-                onClick={() => decide.mutate({ request, action: 'approve', note: rejectNotes[request.id] })}
-              >
-                Approve
-              </button>
+          ))}
+
+          {/* Approved leave in scope: an admin can cancel it here. A
+              withdrawn/cancelled request stops blocking dates, so the
+              days go back to that member of staff. */}
+          <div className="mt-4 text-[12px] font-bold text-[var(--text)]">
+            Approved leave ({approved.length})
+          </div>
+          {approvedQuery.isLoading && <p className="text-[12.5px] text-muted">Loading…</p>}
+          {approved.length === 0 && !approvedQuery.isLoading && (
+            <p className="text-[12.5px] text-muted">No approved leave.</p>
+          )}
+          {approved.map((request) => (
+            <div
+              key={request.id}
+              className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--surface-2)] px-3 py-2 text-[12.5px]"
+            >
+              <span className="font-semibold text-[var(--text)]">{request.staffName}</span>
+              {requestLine(request)}
               <button
                 className="btn btn-ghost btn-sm"
-                disabled={!rejectNotes[request.id]?.trim() || decide.isPending}
-                onClick={() => decide.mutate({ request, action: 'reject', note: rejectNotes[request.id] })}
+                disabled={cancel.isPending}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      `Cancel ${request.staffName}'s approved leave (${shortDate(request.startDate)} → ${shortDate(request.endDate)}, ${fmtDays(request.days)})? Their ${fmtDays(request.days)} will be restored and those dates stop blocking clock-in.`
+                    )
+                  ) {
+                    cancel.mutate(request);
+                  }
+                }}
               >
-                Reject
+                {cancel.isPending ? 'Cancelling…' : 'Cancel leave'}
               </button>
             </div>
+          ))}
+        </div>
+      )}
+
+      {/* My requests */}
+      <div className={`flex flex-col gap-1.5 ${canManage ? 'mt-4' : ''}`}>
+        <div className="text-[12px] font-bold text-[var(--text)]">My requests</div>
+        {myRequestsQuery.isLoading && <p className="text-[12.5px] text-muted">Loading…</p>}
+        {myRequests.length === 0 && !myRequestsQuery.isLoading && (
+          <p className="text-[12.5px] text-muted">You have not requested any leave yet.</p>
+        )}
+        {myRequests.map((request) => (
+          <div
+            key={request.id}
+            className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--surface-2)] px-3 py-2 text-[12.5px]"
+          >
+            {requestLine(request)}
+            <span className={STATUS_BADGE[request.status]}>{request.status}</span>
+            {request.decisionNote && (
+              <span className="text-muted">— {request.decisionNote}</span>
+            )}
+            {request.decidedByName && request.status !== 'pending' && (
+              <span className="text-subtle">by {request.decidedByName}</span>
+            )}
+            {canWithdraw(request) && (
+              <button
+                className="btn btn-ghost btn-sm"
+                disabled={withdraw.isPending}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      `Withdraw this leave request (${shortDate(request.startDate)} → ${shortDate(request.endDate)}, ${fmtDays(request.days)})? This restores your ${fmtDays(request.days)} and those dates stop blocking clock-in.`
+                    )
+                  ) {
+                    withdraw.mutate(request);
+                  }
+                }}
+              >
+                {withdraw.isPending ? 'Withdrawing…' : 'Withdraw'}
+              </button>
+            )}
           </div>
         ))}
-      </div>
-
-      {/* Store default */}
-      <div className="mt-4 flex flex-col gap-2">
-        <div className="text-[12px] font-bold text-[var(--text)]">Store default</div>
-        <label className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
-          Annual leave days allowed
-          <input
-            type="number"
-            className="input w-20"
-            min={0}
-            max={365}
-            value={storeAnnual}
-            onChange={(e) => setStoreAnnual(Number(e.target.value))}
-            aria-label="Store default annual leave days"
-          />
-        </label>
-        <div className="flex flex-wrap gap-1.5">
-          {WEEKDAYS.map((day) => (
-            <button
-              key={day.value}
-              type="button"
-              onClick={() => toggleDay(storeOffDays, day.value, setStoreOffDays)}
-              aria-pressed={storeOffDays.includes(day.value)}
-              className={`rounded-full px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
-                storeOffDays.includes(day.value)
-                  ? 'bg-[var(--primary)] text-white'
-                  : 'bg-[var(--surface-2)] text-muted'
-              }`}
-            >
-              {day.label.slice(0, 3)}
-            </button>
-          ))}
-          <span className="self-center text-[11.5px] text-subtle">weekly off day(s)</span>
-        </div>
-        <div>
-          <button
-            className="btn btn-secondary btn-sm"
-            disabled={saveStoreDefault.isPending}
-            onClick={() => saveStoreDefault.mutate()}
-          >
-            {saveStoreDefault.isPending ? 'Saving…' : 'Save store default'}
-          </button>
-        </div>
-        {settings?.storeDefault.setByName && (
-          <p className="text-[11.5px] text-subtle">
-            Last set by {settings.storeDefault.setByName}
-            {settings.storeDefault.setAt
-              ? ` on ${new Date(settings.storeDefault.setAt).toLocaleDateString()}`
-              : ''}
-            .
-          </p>
-        )}
-      </div>
-
-      {/* Per-staff override */}
-      <div className="mt-4 flex flex-col gap-2">
-        <div className="text-[12px] font-bold text-[var(--text)]">Per-staff override</div>
-        <div className="grid gap-2 sm:grid-cols-3">
-          <select
-            className="input"
-            value={overrideStaffId}
-            onChange={(e) => setOverrideStaffId(e.target.value)}
-            aria-label="Staff member for leave override"
-          >
-            <option value="">Select staff…</option>
-            {staff.map((member) => (
-              <option key={member.id} value={member.id}>
-                {member.name}
-              </option>
-            ))}
-          </select>
-          <label className="flex items-center gap-2 text-[12.5px] text-muted">
-            Days
-            <input
-              type="number"
-              className="input w-20"
-              min={0}
-              max={365}
-              value={overrideAnnual}
-              onChange={(e) => setOverrideAnnual(Number(e.target.value))}
-              aria-label="Override annual leave days"
-            />
-          </label>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {WEEKDAYS.map((day) => (
-            <button
-              key={day.value}
-              type="button"
-              onClick={() => toggleDay(overrideOffDays, day.value, setOverrideOffDays)}
-              aria-pressed={overrideOffDays.includes(day.value)}
-              className={`rounded-full px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
-                overrideOffDays.includes(day.value)
-                  ? 'bg-[var(--primary)] text-white'
-                  : 'bg-[var(--surface-2)] text-muted'
-              }`}
-            >
-              {day.label.slice(0, 3)}
-            </button>
-          ))}
-          <span className="self-center text-[11.5px] text-subtle">weekly off day(s)</span>
-        </div>
-        <div>
-          <button
-            className="btn btn-secondary btn-sm"
-            disabled={!overrideStaffId || saveOverride.isPending}
-            onClick={() => saveOverride.mutate()}
-          >
-            {saveOverride.isPending ? 'Saving…' : 'Save override'}
-          </button>
-        </div>
-        {overrides.length > 0 && (
-          <div className="flex flex-col gap-1 text-[12.5px] text-muted">
-            {overrides.map((override) => (
-              <div key={override.id}>
-                <span className="font-semibold text-[var(--text)]">{override.staffName}</span> —{' '}
-                {override.annualDaysAllowed} days/year
-                {override.offDays.length > 0 && `, off ${override.offDayNames.join(', ')}`}
-                {override.setByName && ` (set by ${override.setByName})`}
-              </div>
-            ))}
-          </div>
-        )}
       </div>
     </div>
   );
 }
 
-function LeaveCalendarCard() {
-  const [from] = useState(() => new Date().toISOString().slice(0, 10));
-  const calendarQuery = useQuery({
-    queryKey: ['leave-calendar', from],
-    queryFn: () => leaveApi.getCalendar({ from, to: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10) }),
-  });
-  const entries = calendarQuery.data?.entries ?? [];
+/* ------------------------------------------------------------------ */
+/* Calendar: next 30 days, grouped by date                             */
+/* ------------------------------------------------------------------ */
+
+function LeaveCalendarTab({ onChanged, canManage }: { onChanged: () => void; canManage: boolean }) {
   const user = useAuthStore((s) => s.user);
   const isBranchLogin = user?.role === 'branch';
+  const [from] = useState(() => todayKey());
+  const calendarQuery = useQuery({
+    queryKey: ['leave-calendar', from],
+    queryFn: () =>
+      leaveApi.getCalendar({
+        from,
+        to: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
+      }),
+  });
+  const entries = useMemo(
+    () => calendarQuery.data?.entries ?? [],
+    [calendarQuery.data]
+  );
+
+  // Group by date, earliest first; each date lists who is out that day.
+  const byDate = useMemo(() => {
+    const groups = new Map<string, typeof entries>();
+    for (const entry of entries) {
+      const list = groups.get(entry.date) ?? [];
+      list.push(entry);
+      groups.set(entry.date, list);
+    }
+    return [...groups.entries()].sort(([a], [b]) => (a < b ? -1 : 1));
+  }, [entries]);
+
+  const cancelOff = useMutation({
+    mutationFn: ({ date, staffId }: { date: string; staffId: string }) =>
+      leaveApi.cancelOffDay(date, canManage && staffId !== user?.id ? staffId : undefined),
+    onSuccess: (result) => {
+      toast.success(
+        result.source === 'pattern'
+          ? `Off day on ${result.date} cancelled — this one date only, the weekly off day stays`
+          : `Off day on ${result.date} cancelled`
+      );
+      onChanged();
+    },
+    onError: (error) => toast.error(errorMessage(error, 'Could not cancel off day')),
+  });
+
+  const today = todayKey();
 
   return (
-    <div className="card p-4 lg:col-span-2">
+    <div className="card p-4">
       <div className="text-[13px] font-bold text-[var(--text)]">
         Leave calendar — next 30 days{isBranchLogin ? ' (this branch, read-only)' : ''}
       </div>
@@ -570,23 +801,70 @@ function LeaveCalendarCard() {
           Nobody is off or on leave in the next 30 days.
         </p>
       )}
-      {entries.length > 0 && (
-        <div className="mt-2 flex flex-col gap-1.5">
-          {entries.map((entry, index) => (
-            <div
-              key={`${entry.staffId}-${entry.date}-${index}`}
-              className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--surface-2)] px-3 py-2 text-[12.5px]"
-            >
-              <span className="font-semibold text-[var(--text)]">{entry.date}</span>
-              <span>{entry.staffName}</span>
-              <span
-                className={
-                  entry.kind === 'on-leave' ? 'badge badge-warning' : 'badge badge-neutral'
-                }
-              >
-                {entry.kind === 'on-leave' ? 'On leave' : 'Off'}
-              </span>
-              <span className="text-muted">{entry.reason}</span>
+      {byDate.length > 0 && (
+        <div className="mt-2 flex flex-col gap-3">
+          {byDate.map(([date, dayEntries]) => (
+            <div key={date}>
+              <div className="text-[12px] font-bold text-[var(--text)]">
+                {shortDate(date, true)}
+                {date === today ? ' (today)' : ''}
+              </div>
+              <div className="mt-1 flex flex-col gap-1.5">
+                {dayEntries.map((entry, index) => {
+                  // Only off days can be cancelled here, only for a
+                  // future date, and only your own — unless you manage
+                  // leave, in which case any entry in scope. Approved
+                  // leave is cancelled by cancelling the request, never
+                  // from the calendar.
+                  const cancellable =
+                    !isBranchLogin &&
+                    entry.kind === 'off' &&
+                    date > today &&
+                    (canManage || entry.staffId === user?.id);
+                  return (
+                    <div
+                      key={`${entry.staffId}-${entry.date}-${index}`}
+                      className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--surface-2)] px-3 py-2 text-[12.5px]"
+                    >
+                      <span>{entry.staffName}</span>
+                      <span
+                        className={
+                          entry.kind === 'on-leave' ? 'badge badge-warning' : 'badge badge-neutral'
+                        }
+                      >
+                        {entry.kind === 'on-leave' ? 'On leave' : 'Off'}
+                      </span>
+                      {entry.kind === 'on-leave' && entry.type && (
+                        <span className="badge badge-neutral">{LEAVE_TYPE_LABELS[entry.type]}</span>
+                      )}
+                      {entry.kind === 'on-leave' && entry.halfDay && (
+                        <span className="badge badge-neutral">{halfDayLabel(entry.halfDay)}</span>
+                      )}
+                      <span className="text-muted">{entry.reason}</span>
+                      {cancellable && (
+                        <button
+                          className="btn btn-ghost btn-sm"
+                          disabled={cancelOff.isPending}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `Cancel ${entry.staffName}'s off day on ${shortDate(date, true)}? They will be able to clock in and work that day.` +
+                                  (entry.source === 'pattern'
+                                    ? ' Only that one date changes — their weekly off day stays.'
+                                    : '')
+                              )
+                            ) {
+                              cancelOff.mutate({ date, staffId: entry.staffId });
+                            }
+                          }}
+                        >
+                          Cancel off day
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           ))}
         </div>

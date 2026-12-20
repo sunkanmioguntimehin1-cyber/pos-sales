@@ -39,9 +39,17 @@ export {
   type LeaveDayStatus,
 } from './attendance';
 export {
-  leaveApi, type LeaveSetting, type LeaveBalance, type LeaveRequest,
-  type LeaveRequestStatus, type OffDay, type LeaveCalendarEntry, WEEKDAYS,
+  leaveApi, type LeaveSetting, type LeaveBalance, type LeaveTypeBalance, type LeaveRequest,
+  type LeaveRequestStatus, type LeaveRequestType, type LeaveHalfDay, type OffDay,
+  type LeaveCalendarEntry, LEAVE_TYPE_LABELS, WEEKDAYS,
 } from './leave';
+export {
+  notificationsApi,
+  type AppNotification,
+  type NotificationPreferences,
+  type NotificationToggles,
+  type SalesMode,
+} from './notifications';
 export {
   activityApi, type ActivityEntry, type ActivityParams, ACTIVITY_TYPE_LABELS,
 } from './activity';
