@@ -34,6 +34,7 @@ const roleLabels: Record<string, string> = {
   admin: 'Admin',
   manager: 'Manager',
   cashier: 'Cashier',
+  branch: 'Branch Login',
 };
 
 /** HH:MM (24h) for "clocked in since …" lines. */

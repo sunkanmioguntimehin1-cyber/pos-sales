@@ -169,7 +169,7 @@ export function BranchesScreen({
             <table className="w-full border-collapse">
               <thead>
                 <tr>
-                  {['Location', 'Manager', 'Branch Login', 'Address', 'Phone', 'Status', 'Actions'].map(h => (
+                  {['Location', 'Manager', 'Branch login (not a staff member)', 'Address', 'Phone', 'Status', 'Actions'].map(h => (
                     <th key={h} className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-widest text-subtle border-b border-[var(--border)] bg-[var(--surface-2)] whitespace-nowrap">
                       {h}
                     </th>

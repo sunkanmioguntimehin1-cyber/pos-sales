@@ -169,7 +169,8 @@ export function BranchForm({
           <SectionBar title="Branch login" />
           {hasLogin ? (
             <p className="text-[11px] text-subtle -mt-2">
-              This branch signs in with the account below. Change the email, set a
+              This branch signs in with the account below — a shared login for
+              this location, not a staff member. Change the email, set a
               new password, or disable the login here.
             </p>
           ) : (
@@ -177,7 +178,7 @@ export function BranchForm({
               control={control}
               name="createLogin"
               title={mode === 'add' ? 'Create a login for this branch' : 'Add a login for this branch'}
-              hint="A shared account tied to this branch, with cashier-level access to sell and view at this location only."
+              hint="A shared account tied to this branch, with cashier-level access to sell and view at this location only. It is not a staff member."
             />
           )}
 

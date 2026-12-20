@@ -20,6 +20,7 @@ const roleLabels: Record<string, string> = {
   admin: 'Admin',
   manager: 'Manager',
   cashier: 'Cashier',
+  branch: 'Branch Login',
 };
 
 export function ViewStaffPanel({ isOpen, onClose, staff }: ViewStaffPanelProps) {
@@ -41,7 +42,7 @@ export function ViewStaffPanel({ isOpen, onClose, staff }: ViewStaffPanelProps) 
             <div>
               <h3 className="text-[15px] font-bold text-[var(--text)]">{staff.name}</h3>
               <span className={`inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-bold mt-1 ${staff.roleColor ?? roleColors[staff.role] ?? 'bg-[var(--primary-soft)] text-[var(--primary)]'}`}>
-                {staff.roleName ?? roleLabels[staff.role] ?? staff.role}
+                {staff.role === 'branch' ? 'Branch Login' : staff.roleName ?? roleLabels[staff.role] ?? staff.role}
               </span>
             </div>
             <div className="ml-auto">

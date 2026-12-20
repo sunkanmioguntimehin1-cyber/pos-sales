@@ -28,12 +28,15 @@ const roleLabels: Record<string, string> = {
   admin: 'Admin',
   manager: 'Manager',
   cashier: 'Cashier',
+  branch: 'Branch Login',
 };
 
 function roleBadge(member: Staff) {
   return {
     className: member.roleColor ?? roleColors[member.role] ?? 'bg-[var(--primary-soft)] text-[var(--primary)]',
-    label: member.roleName ?? roleLabels[member.role] ?? member.role,
+    // A branch login is a shared location account, not a person — label it
+    // as such wherever a staff row could show it.
+    label: member.role === 'branch' ? 'Branch Login' : member.roleName ?? roleLabels[member.role] ?? member.role,
   };
 }
 
@@ -66,7 +69,16 @@ export function StaffScreen() {
     page,
     limit: 25,
   });
-  const staff = paged?.items ?? EMPTY_STAFF;
+  const staff = useMemo(
+    () =>
+      // Branch logins are not staff members: the backend already excludes
+      // role `branch` from this list by default, but drop any that slip
+      // through (e.g. a stale cached page) so no Staff-page action — view,
+      // passcode, edit or delete — can ever target a branch account.
+      // Branch logins are managed from the Branches page only.
+      (paged?.items ?? EMPTY_STAFF).filter((member) => member.role !== 'branch'),
+    [paged?.items]
+  );
   const pagination = paged?.pagination ?? { page, limit: 25, total: staff.length, pages: 1 };
   const { data: allRoles = [] } = useRoles();
   const roles = allRoles.filter((role) => role.key !== 'branch');
@@ -142,6 +154,9 @@ export function StaffScreen() {
   return (
     <div className="flex flex-col gap-4">
       <SectionBar title="Staff members" />
+      <p className="text-[12px] text-muted -mt-2">
+        Staff here are people. A branch&apos;s shared login is managed under Branches — it is not a staff member.
+      </p>
       <div className="grid grid-cols-4 gap-3">
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4">
           <div className="text-[10px] text-subtle font-bold uppercase tracking-widest mb-1.5">Total Staff</div>

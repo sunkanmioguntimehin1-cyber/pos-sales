@@ -1,6 +1,14 @@
 import mongoose, { Schema } from 'mongoose';
 import { applyIdVirtual } from './plugins/applyIdVirtual.js';
 
+/**
+ * The Staff collection holds every login account — people (admin, manager,
+ * cashier, custom roles) AND each branch's shared branch login (role
+ * `branch`, one per location, created from Add/Edit Branch). The Branch
+ * collection holds locations only, never accounts. There is no separate
+ * User table: a "branch login" is a Staff document, not a Branch document
+ * and not a person, so it has no POS passcode and never clocks in.
+ */
 const staffSchema = new Schema(
   {
     email: { type: String, lowercase: true, trim: true },

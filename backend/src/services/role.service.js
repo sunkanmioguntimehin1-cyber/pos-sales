@@ -141,8 +141,8 @@ export const DEFAULT_ROLES = [
     // `products:manage`, so it cannot move or edit stock/products, and no
     // `pos:discount`, so discounts/tax waivers stay manager-level.
     key: 'branch',
-    name: 'Branch',
-    description: 'Shared login for one branch, tied to that location',
+    name: 'Branch Login',
+    description: 'Shared login for one branch location, not a person — tied to that location',
     permissions: [
       'pos',
       'products:view',
@@ -213,6 +213,17 @@ export async function ensureRoles() {
   // is distinct from the editable `administrator` role. Only rename it while it
   // still carries the old default, so a store that renamed it keeps their name.
   await Role.updateOne({ key: 'admin', name: 'Admin' }, { $set: { name: 'System Admin' } });
+
+  // The `branch` role shipped as "Branch" and is now "Branch Login" so the
+  // role reads as a location login, not a person. Same guard as above: only
+  // rename while it still carries the old default, so a store that renamed
+  // it keeps their name. The description is updated likewise, but only
+  // while it still carries the old default text.
+  await Role.updateOne({ key: 'branch', name: 'Branch' }, { $set: { name: 'Branch Login' } });
+  await Role.updateOne(
+    { key: 'branch', description: 'Shared login for one branch, tied to that location' },
+    { $set: { description: 'Shared login for one branch location, not a person — tied to that location' } }
+  );
 
   await migrateUntouchedDefaultRoles();
   await grantSupportPermissions();
