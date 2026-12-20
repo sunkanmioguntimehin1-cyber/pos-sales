@@ -166,9 +166,14 @@ export async function createNotification({
  * action). Never throws: a failed fan-out is logged and returns [].
  */
 export async function findBranchAdminRecipients(branchIds) {
+  // A branch ref may arrive as a populated document (leave requests
+  // populate branchId) or a raw id — take the id either way. Taking
+  // String() of a populated document gives its inspected text, which
+  // Mongoose then fails to cast to ObjectId and the whole fan-out
+  // dies silently (the service never throws).
   const ids = (Array.isArray(branchIds) ? branchIds : [branchIds])
     .filter(Boolean)
-    .map(String);
+    .map((id) => String(id?._id || id));
   const [manageRoles, systemRoles] = await Promise.all([
     Role.find({ permissions: 'leave:manage', isSystem: { $ne: true } })
       .select('key')

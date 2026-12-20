@@ -1,12 +1,11 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { IconBell } from '@/components/ui/Icons';
 import { notificationsApi, type NotificationPreferences, type SalesMode } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
-import { can, isSuperAdmin } from '@/lib/auth/can';
+import { canOpenSettings } from '@/lib/auth/can';
 
 /**
  * Notifications bell for the Topbar. No email/SMS here — in-app only.
@@ -15,18 +14,24 @@ import { can, isSuperAdmin } from '@/lib/auth/can';
  * - Panel: GET /api/notifications (newest first) when opened.
  * - Clicking a notification marks just that one read; "Mark all read"
  *   clears the badge. Empty state: "No notifications yet".
+ * - Settings is admin-only (same rule as Settings itself — super admin,
+ *   administrator, or a settings:manage holder). Everyone else gets the
+ *   list only, with a note that notification settings are admin-only.
  */
 export function NotificationBell() {
   const queryClient = useQueryClient();
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<'list' | 'settings'>('list');
   const panelRef = useRef<HTMLDivElement>(null);
   const user = useAuthStore((s) => s.user);
-  // Sales / clock-in / transfer notifications go to branch admins;
-  // a staff member who is not an admin only ever gets their own
-  // leave decisions, so they only see the leave switch.
-  const isAdmin = isSuperAdmin(user) || can(user, 'leave:manage');
+  // Notification settings are admin-only, by the same rule as
+  // Settings itself (super admin, administrator, or a
+  // settings:manage holder — see canOpenSettings). A manager who
+  // decides leave still gets leave notifications about their branch,
+  // but they do not decide how notifications are sent, so they get
+  // the bell list only, with a note saying so. The server re-checks
+  // on every preferences call; this only hides the entry.
+  const isAdmin = canOpenSettings(user);
 
   const countQuery = useQuery({
     queryKey: ['notifications-unread-count'],
@@ -120,19 +125,20 @@ export function NotificationBell() {
                   {markAllRead.isPending ? 'Marking…' : 'Mark all read'}
                 </button>
               )}
-              <button
-                type="button"
-                className="text-[12px] font-semibold text-[var(--primary)]"
-                onClick={() => setView(view === 'settings' ? 'list' : 'settings')}
-              >
-                {view === 'settings' ? 'Back to list' : 'Settings'}
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  className="text-[12px] font-semibold text-[var(--primary)]"
+                  onClick={() => setView(view === 'settings' ? 'list' : 'settings')}
+                >
+                  {view === 'settings' ? 'Back to list' : 'Settings'}
+                </button>
+              )}
             </div>
           </div>
 
-          {view === 'settings' && (
+          {view === 'settings' && isAdmin && (
             <NotificationSettings
-              isAdmin={isAdmin}
               preferences={preferencesQuery.data ?? null}
               isLoading={preferencesQuery.isLoading}
               onSaved={() => {
@@ -158,12 +164,16 @@ export function NotificationBell() {
                 if (!notification.read) markRead.mutate(notification.id);
                 setOpen(false);
                 // Notifications carry an in-app link (e.g.
-                // /dashboard?section=attendance) — follow it so the
-                // bell opens the thing it is about, not just marks read.
-                // The dashboard page reads ?section= on mount and opens
-                // that tab. Links are server-set to in-app paths only.
+                // /dashboard?section=leave&requestId=…) — follow it so
+                // the bell opens the thing it is about, not just marks
+                // read. Full navigation, not router.push: the dashboard
+                // reads ?section= (and ?requestId=) in a mount-only
+                // initialiser and the Shell takes its tab only on
+                // mount, so a client-side push while already on the
+                // dashboard would open nothing. Links are server-set
+                // to in-app paths only.
                 if (notification.link?.startsWith('/dashboard?section=')) {
-                  router.push(notification.link);
+                  window.location.assign(notification.link);
                 }
               }}
               className="flex w-full flex-col gap-0.5 border-b px-4 py-3 text-left last:border-b-0"
@@ -195,6 +205,12 @@ export function NotificationBell() {
               </span>
             </button>
           ))}
+          {!isAdmin && (
+            <p className="px-4 py-3 text-[11.5px] text-subtle">
+              Notification settings are admin-only. You only get notified about your own
+              leave — ask an admin if you want that changed.
+            </p>
+          )}
           </>)}
         </div>
       )}
@@ -212,18 +228,16 @@ const TOGGLE_LABELS: { key: keyof NotificationPreferences['toggles']; label: str
 
 /**
  * Per-person notification settings (see notificationPreference.model.js).
- * Admins get the sales mode, the large-sale threshold and every toggle;
- * other staff only get the leave switch — sales, clock-in and transfer
- * notifications are admin-only. Plain words, no jargon: digest means
- * one summary each hour instead of a message for every sale.
+ * Admin-only (the bell hides this view for everyone else, and the
+ * server refuses admin-facing fields from non-admins): the sales mode,
+ * the large-sale threshold and every toggle. Plain words, no jargon:
+ * digest means one summary each hour instead of a message for every sale.
  */
 function NotificationSettings({
-  isAdmin,
   preferences,
   isLoading,
   onSaved,
 }: {
-  isAdmin: boolean;
   preferences: NotificationPreferences | null;
   isLoading: boolean;
   onSaved: () => void;
@@ -250,7 +264,8 @@ function NotificationSettings({
   const save = useMutation({
     mutationFn: () =>
       notificationsApi.updatePreferences({
-        ...(isAdmin ? { salesMode, largeSaleThreshold: threshold } : {}),
+        salesMode,
+        largeSaleThreshold: threshold,
         toggles,
       }),
     onSuccess: () => {
@@ -264,70 +279,58 @@ function NotificationSettings({
     return <p className="px-4 py-4 text-[12.5px] text-muted">Loading settings…</p>;
   }
 
-  const visibleToggles = isAdmin ? TOGGLE_LABELS : TOGGLE_LABELS.filter((t) => t.key === 'leave');
-
   return (
     <div className="flex flex-col gap-3 px-4 py-3">
-      {isAdmin && (
-        <>
-          <div className="flex flex-col gap-1.5">
-            <span className="text-[12px] font-bold text-[var(--text)]">Sales notifications</span>
-            <label className="flex items-start gap-2 text-[12.5px] text-muted">
-              <input
-                type="radio"
-                name="sales-mode"
-                checked={salesMode === 'digest'}
-                onChange={() => setSalesMode('digest')}
-                className="mt-0.5"
-              />
-              <span>
-                <span className="font-semibold text-[var(--text)]">Hourly summary (recommended)</span>
-                <br />
-                One summary each hour instead of a message for every sale. Large sales and refunds
-                still come straight away.
-              </span>
-            </label>
-            <label className="flex items-start gap-2 text-[12.5px] text-muted">
-              <input
-                type="radio"
-                name="sales-mode"
-                checked={salesMode === 'immediate'}
-                onChange={() => setSalesMode('immediate')}
-                className="mt-0.5"
-              />
-              <span>
-                <span className="font-semibold text-[var(--text)]">Every sale</span>
-                <br />
-                One message for every sale, as it happens.
-              </span>
-            </label>
-            <label className="mt-1 flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
-              Large sale — always sent straight away from
-              <span className="flex items-center gap-1">
-                ₦
-                <input
-                  type="number"
-                  className="input w-28"
-                  min={0}
-                  step={1000}
-                  value={threshold}
-                  onChange={(e) => setThreshold(Number(e.target.value))}
-                  aria-label="Large sale threshold in naira"
-                />
-              </span>
-            </label>
-          </div>
-        </>
-      )}
-      {!isAdmin && (
-        <p className="text-[12.5px] text-muted">
-          Sales, clock-in and transfer notifications are for branch admins. You only get notified
-          about your own leave.
-        </p>
-      )}
+      <div className="flex flex-col gap-1.5">
+        <span className="text-[12px] font-bold text-[var(--text)]">Sales notifications</span>
+        <label className="flex items-start gap-2 text-[12.5px] text-muted">
+          <input
+            type="radio"
+            name="sales-mode"
+            checked={salesMode === 'digest'}
+            onChange={() => setSalesMode('digest')}
+            className="mt-0.5"
+          />
+          <span>
+            <span className="font-semibold text-[var(--text)]">Hourly summary (recommended)</span>
+            <br />
+            One summary each hour instead of a message for every sale. Large sales and refunds
+            still come straight away.
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-[12.5px] text-muted">
+          <input
+            type="radio"
+            name="sales-mode"
+            checked={salesMode === 'immediate'}
+            onChange={() => setSalesMode('immediate')}
+            className="mt-0.5"
+          />
+          <span>
+            <span className="font-semibold text-[var(--text)]">Every sale</span>
+            <br />
+            One message for every sale, as it happens.
+          </span>
+        </label>
+        <label className="mt-1 flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
+          Large sale — always sent straight away from
+          <span className="flex items-center gap-1">
+            ₦
+            <input
+              type="number"
+              className="input w-28"
+              min={0}
+              step={1000}
+              value={threshold}
+              onChange={(e) => setThreshold(Number(e.target.value))}
+              aria-label="Large sale threshold in naira"
+            />
+          </span>
+        </label>
+      </div>
       <div className="flex flex-col gap-2">
         <span className="text-[12px] font-bold text-[var(--text)]">What you get notified about</span>
-        {visibleToggles.map(({ key, label, hint }) => (
+        {TOGGLE_LABELS.map(({ key, label, hint }) => (
           <label key={key} className="flex items-start gap-2 text-[12.5px] text-muted">
             <input
               type="checkbox"

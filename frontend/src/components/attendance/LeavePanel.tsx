@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import {
@@ -98,8 +98,15 @@ type LeaveTab = 'mine' | 'requests' | 'calendar';
  *
  * Three tabs, each doing one job:
  * - "My leave": balance, what today looks like, mark off today, apply.
+ *   Admins also get "Who is off today" here: every staff member out
+ *   today, with a Cancel per person.
  * - "Requests": my requests, and — for admins — leave waiting for approval.
  * - "Calendar": who is off or on leave in the next 30 days, grouped by date.
+ *
+ * Wording is split by viewer: the signed-in staff member reads their
+ * own view ("You are off today…"); an admin looking at someone else
+ * reads third person with the name ("Tolu Aja is off today…",
+ * "Tolu Aja requested 5 days…").
  *
  * Leave RULES (the store default and per-staff overrides) do not live
  * here: they are in Settings → Leave, visible only to super admin /
@@ -110,12 +117,21 @@ type LeaveTab = 'mine' | 'requests' | 'calendar';
  * The server enforces every rule (own record only, balance, overlap,
  * approval); this panel only hides controls the caller cannot use.
  */
-export function LeavePanel({ onGoToSettings }: { onGoToSettings?: () => void }) {
+export function LeavePanel({
+  onGoToSettings,
+  highlightLeaveRequestId,
+}: {
+  onGoToSettings?: () => void;
+  /** From a notification link (?requestId=): open Requests and highlight that request. */
+  highlightLeaveRequestId?: string | null;
+}) {
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
   const isBranchLogin = user?.role === 'branch';
   const canManage = can(user, 'leave:manage') || isSuperAdmin(user);
-  const [tab, setTab] = useState<LeaveTab>(isBranchLogin ? 'calendar' : 'mine');
+  const [tab, setTab] = useState<LeaveTab>(
+    highlightLeaveRequestId ? 'requests' : isBranchLogin ? 'calendar' : 'mine'
+  );
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['leave-balance'] });
@@ -128,6 +144,11 @@ export function LeavePanel({ onGoToSettings }: { onGoToSettings?: () => void }) 
     queryClient.invalidateQueries({ queryKey: ['attendance-me'] });
     queryClient.invalidateQueries({ queryKey: ['attendance-today'] });
     queryClient.invalidateQueries({ queryKey: ['staff'] });
+    // A cancel/decision notifies people: refresh the bell too, so the
+    // badge and list show the new notification without waiting for the
+    // minutely refetch.
+    queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
   };
 
   const tabs: { id: LeaveTab; label: string }[] = isBranchLogin
@@ -162,7 +183,11 @@ export function LeavePanel({ onGoToSettings }: { onGoToSettings?: () => void }) 
         <MyLeaveTab onChanged={invalidate} onGoToSettings={onGoToSettings} canManage={canManage} />
       )}
       {tab === 'requests' && !isBranchLogin && (
-        <RequestsTab onChanged={invalidate} canManage={canManage} />
+        <RequestsTab
+          onChanged={invalidate}
+          canManage={canManage}
+          highlightRequestId={highlightLeaveRequestId}
+        />
       )}
       {tab === 'calendar' && <LeaveCalendarTab onChanged={invalidate} canManage={canManage} />}
     </div>
@@ -378,6 +403,12 @@ function MyLeaveTab({
         )}
       </div>
 
+      {/* Who is off today (admins only): every staff member out today,
+          with a Cancel per person — so an admin can cancel any staff
+          member's off day without hunting the calendar. Third person
+          throughout: this is someone else's day, never "you". */}
+      {canManage && <WhoIsOffToday onChanged={onChanged} />}
+
       {/* Apply for leave, with a live preview */}
       <div className="mt-4 flex flex-col gap-2">
         <div className="text-[12px] font-bold text-[var(--text)]">Apply for leave</div>
@@ -528,10 +559,129 @@ function MyLeaveTab({
 }
 
 /* ------------------------------------------------------------------ */
+/* Who is off today: the admin's today roster                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Admin / super-admin only: who is off or on leave today, with a
+ * Cancel button per person. This is the fix for "an admin cannot
+ * cancel another staff member's off day for today" — the calendar
+ * only offered future dates, and the Today box above is the viewer's
+ * own day. Wording is third person with the name ("Tolu Aja is off
+ * today (Off day)"), never the staff's own-view "You are off today".
+ * Cancelling notifies the staff member and the branch's other admins
+ * (server-side, best-effort) and invalidates the calendar, the
+ * attendance board and the POS picker, so the change is visible at
+ * once.
+ */
+function WhoIsOffToday({ onChanged }: { onChanged: () => void }) {
+  const user = useAuthStore((s) => s.user);
+  const today = todayKey();
+
+  // One-day window: the calendar endpoint returns an entry per staff
+  // member per date, so this is exactly today's roster.
+  const calendarQuery = useQuery({
+    queryKey: ['leave-calendar', today, today],
+    queryFn: () => leaveApi.getCalendar({ from: today, to: today }),
+  });
+  const entries = useMemo(
+    () => (calendarQuery.data?.entries ?? []).filter((entry) => entry.date === today),
+    [calendarQuery.data, today]
+  );
+
+  const cancelOff = useMutation({
+    mutationFn: ({ staffId }: { staffId: string }) =>
+      leaveApi.cancelOffDay(today, staffId !== user?.id ? staffId : undefined),
+    onSuccess: (result, variables) => {
+      const name =
+        entries.find((entry) => entry.staffId === variables.staffId)?.staffName ?? 'Staff member';
+      toast.success(
+        result.source === 'pattern'
+          ? `${name}'s off day today cancelled — they can clock in today. Their weekly off day stays as it is.`
+          : `${name}'s off day today cancelled — they can clock in today`
+      );
+      onChanged();
+    },
+    onError: (error) => toast.error(errorMessage(error, 'Could not cancel off day')),
+  });
+
+  return (
+    <div className="mt-4 rounded-lg bg-[var(--surface-2)] p-3">
+      <div className="text-[12px] font-bold text-[var(--text)]">
+        Who is off today — {shortDate(today, true)}
+      </div>
+      {calendarQuery.isLoading && (
+        <p className="mt-1 text-[12.5px] text-muted">Loading…</p>
+      )}
+      {!calendarQuery.isLoading && entries.length === 0 && (
+        <p className="mt-1 text-[12.5px] text-muted">Nobody is off or on leave today.</p>
+      )}
+      {entries.map((entry) => (
+        <div
+          key={`${entry.staffId}-${entry.date}`}
+          className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-[var(--card)] px-3 py-2 text-[12.5px]"
+        >
+          {entry.kind === 'on-leave' ? (
+            <p className="flex-1 text-muted">
+              <span className="font-semibold text-[var(--text)]">{entry.staffName}</span> is on
+              approved leave until {entry.endDate} ({entry.reason}) — they cannot clock in or
+              sell until they are back.
+              {entry.halfDay && ` (${halfDayLabel(entry.halfDay)} only.)`}
+            </p>
+          ) : (
+            <p className="flex-1 text-muted">
+              <span className="font-semibold text-[var(--text)]">{entry.staffName}</span> is off
+              today ({entry.reason}) — they cannot clock in or sell today.
+              {entry.source === 'pattern' && ' This is their weekly off day; cancelling it only affects today.'}
+            </p>
+          )}
+          {entry.branchName && <span className="text-subtle">{entry.branchName}</span>}
+          {entry.kind === 'off' ? (
+            <button
+              className="btn btn-ghost btn-sm"
+              disabled={cancelOff.isPending}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `Cancel ${entry.staffName}'s off day for today (${shortDate(today, true)})? They will be able to clock in and work today instead.` +
+                      (entry.source === 'pattern'
+                        ? ' Only today changes — their weekly off day stays.'
+                        : '')
+                  )
+                ) {
+                  cancelOff.mutate({ staffId: entry.staffId });
+                }
+              }}
+            >
+              {cancelOff.isPending
+                ? 'Cancelling…'
+                : `Cancel ${entry.staffName}'s off day — work today instead`}
+            </button>
+          ) : (
+            <span className="text-[11.5px] text-subtle">
+              Cancel the leave request in the Requests tab to bring them back.
+            </span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Requests: mine, plus approvals for admins                           */
 /* ------------------------------------------------------------------ */
 
-function RequestsTab({ onChanged, canManage }: { onChanged: () => void; canManage: boolean }) {
+function RequestsTab({
+  onChanged,
+  canManage,
+  highlightRequestId,
+}: {
+  onChanged: () => void;
+  canManage: boolean;
+  /** From a notification link: open on this request and highlight its row. */
+  highlightRequestId?: string | null;
+}) {
   const user = useAuthStore((s) => s.user);
   const [rejectNotes, setRejectNotes] = useState<Record<string, string>>({});
 
@@ -551,9 +701,24 @@ function RequestsTab({ onChanged, canManage }: { onChanged: () => void; canManag
     enabled: canManage,
   });
 
-  const myRequests = myRequestsQuery.data?.requests ?? [];
-  const pending: LeaveRequest[] = pendingQuery.data?.requests ?? [];
-  const approved: LeaveRequest[] = approvedQuery.data?.requests ?? [];
+  const myRequests = useMemo(() => myRequestsQuery.data?.requests ?? [], [myRequestsQuery.data]);
+  const pending: LeaveRequest[] = useMemo(
+    () => pendingQuery.data?.requests ?? [],
+    [pendingQuery.data]
+  );
+  const approved: LeaveRequest[] = useMemo(
+    () => approvedQuery.data?.requests ?? [],
+    [approvedQuery.data]
+  );
+
+  // A notification link lands here with ?requestId=: scroll the row
+  // into view and ring it, so the bell opens the request it is about
+  // instead of just the tab.
+  useEffect(() => {
+    if (!highlightRequestId) return;
+    const el = document.getElementById(`leave-request-${highlightRequestId}`);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [highlightRequestId, myRequests, pending, approved]);
 
   const decide = useMutation({
     mutationFn: ({ request, action, note }: { request: LeaveRequest; action: 'approve' | 'reject'; note?: string }) =>
@@ -599,18 +764,40 @@ function RequestsTab({ onChanged, canManage }: { onChanged: () => void; canManag
     request.staffId === user?.id &&
     (request.status === 'pending' || (request.status === 'approved' && request.startDate > today));
 
-  const requestLine = (request: LeaveRequest) => (
+  /**
+   * One request in plain words, with the subject split by viewer: an
+   * admin looking at someone else's request reads "Tolu Aja requested
+   * 5 days of annual leave, 21 Dec → 25 Dec"; the requester reads
+   * "You requested 5 days…". The same split applies everywhere a
+   * request is shown to someone other than its owner.
+   */
+  const requestLine = (request: LeaveRequest, subject: string) => (
     <>
-      <span className="font-semibold text-[var(--text)]">
-        {shortDate(request.startDate)} → {shortDate(request.endDate)} ({request.days}d)
+      <span className="text-[var(--text)]">
+        <span className="font-semibold">{subject}</span> requested {fmtDays(request.days)} of{' '}
+        {LEAVE_TYPE_LABELS[request.type ?? 'annual'].toLowerCase()} leave,{' '}
+        {shortDate(request.startDate)} → {shortDate(request.endDate)}
+        {request.halfDay ? ` (${halfDayLabel(request.halfDay)?.toLowerCase()} only)` : ''}
       </span>
-      <span className="badge badge-neutral">{LEAVE_TYPE_LABELS[request.type ?? 'annual']}</span>
-      {request.halfDay && (
-        <span className="badge badge-neutral">{halfDayLabel(request.halfDay)}</span>
-      )}
       <span className="text-muted">{request.reason}</span>
     </>
   );
+
+  /** Ring the row a notification link pointed at, so it stands out. */
+  const highlightStyle = (request: LeaveRequest) =>
+    request.id === highlightRequestId
+      ? { outline: '2px solid var(--primary)', outlineOffset: '2px' }
+      : undefined;
+
+  /**
+   * The approved list is not branch-scoped server-side for managers
+   * (only the pending list is), so a manager can see another branch's
+   * approved leave — but deciding it is a 403. Hide the buttons
+   * instead of offering a decision that fails. Super admins decide
+   * any branch.
+   */
+  const inDecisionScope = (request: LeaveRequest) =>
+    isSuperAdmin(user) || !request.branchId || request.branchId === user?.branchId;
 
   return (
     <div className="card p-4">
@@ -627,37 +814,40 @@ function RequestsTab({ onChanged, canManage }: { onChanged: () => void; canManag
           {pending.map((request) => (
             <div
               key={request.id}
+              id={`leave-request-${request.id}`}
+              style={highlightStyle(request)}
               className="flex flex-col gap-2 rounded-lg bg-[var(--surface-2)] px-3 py-2"
             >
               <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
-                <span className="font-semibold text-[var(--text)]">{request.staffName}</span>
-                {requestLine(request)}
+                {requestLine(request, request.staffName ?? 'Staff member')}
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  className="input flex-1"
-                  value={rejectNotes[request.id] ?? ''}
-                  onChange={(e) =>
-                    setRejectNotes((prev) => ({ ...prev, [request.id]: e.target.value }))
-                  }
-                  placeholder="Note (required to reject, optional to approve)"
-                  aria-label="Decision note"
-                />
-                <button
-                  className="btn btn-primary btn-sm"
-                  disabled={decide.isPending}
-                  onClick={() => decide.mutate({ request, action: 'approve', note: rejectNotes[request.id] })}
-                >
-                  Approve
-                </button>
-                <button
-                  className="btn btn-ghost btn-sm"
-                  disabled={!rejectNotes[request.id]?.trim() || decide.isPending}
-                  onClick={() => decide.mutate({ request, action: 'reject', note: rejectNotes[request.id] })}
-                >
-                  Reject
-                </button>
-              </div>
+              {inDecisionScope(request) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    className="input flex-1"
+                    value={rejectNotes[request.id] ?? ''}
+                    onChange={(e) =>
+                      setRejectNotes((prev) => ({ ...prev, [request.id]: e.target.value }))
+                    }
+                    placeholder="Note (required to reject, optional to approve)"
+                    aria-label="Decision note"
+                  />
+                  <button
+                    className="btn btn-primary btn-sm"
+                    disabled={decide.isPending}
+                    onClick={() => decide.mutate({ request, action: 'approve', note: rejectNotes[request.id] })}
+                  >
+                    Approve
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    disabled={!rejectNotes[request.id]?.trim() || decide.isPending}
+                    onClick={() => decide.mutate({ request, action: 'reject', note: rejectNotes[request.id] })}
+                  >
+                    Reject
+                  </button>
+                </div>
+              )}
             </div>
           ))}
 
@@ -674,25 +864,28 @@ function RequestsTab({ onChanged, canManage }: { onChanged: () => void; canManag
           {approved.map((request) => (
             <div
               key={request.id}
+              id={`leave-request-${request.id}`}
+              style={highlightStyle(request)}
               className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--surface-2)] px-3 py-2 text-[12.5px]"
             >
-              <span className="font-semibold text-[var(--text)]">{request.staffName}</span>
-              {requestLine(request)}
-              <button
-                className="btn btn-ghost btn-sm"
-                disabled={cancel.isPending}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      `Cancel ${request.staffName}'s approved leave (${shortDate(request.startDate)} → ${shortDate(request.endDate)}, ${fmtDays(request.days)})? Their ${fmtDays(request.days)} will be restored and those dates stop blocking clock-in.`
-                    )
-                  ) {
-                    cancel.mutate(request);
-                  }
-                }}
-              >
-                {cancel.isPending ? 'Cancelling…' : 'Cancel leave'}
-              </button>
+              {requestLine(request, request.staffName ?? 'Staff member')}
+              {inDecisionScope(request) && (
+                <button
+                  className="btn btn-ghost btn-sm"
+                  disabled={cancel.isPending}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `Cancel ${request.staffName}'s approved leave (${shortDate(request.startDate)} → ${shortDate(request.endDate)}, ${fmtDays(request.days)})? Their ${fmtDays(request.days)} will be restored and those dates stop blocking clock-in.`
+                      )
+                    ) {
+                      cancel.mutate(request);
+                    }
+                  }}
+                >
+                  {cancel.isPending ? 'Cancelling…' : 'Cancel leave'}
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -708,9 +901,11 @@ function RequestsTab({ onChanged, canManage }: { onChanged: () => void; canManag
         {myRequests.map((request) => (
           <div
             key={request.id}
+            id={`leave-request-${request.id}`}
+            style={highlightStyle(request)}
             className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--surface-2)] px-3 py-2 text-[12.5px]"
           >
-            {requestLine(request)}
+            {requestLine(request, 'You')}
             <span className={STATUS_BADGE[request.status]}>{request.status}</span>
             {request.decisionNote && (
               <span className="text-muted">— {request.decisionNote}</span>
@@ -811,16 +1006,20 @@ function LeaveCalendarTab({ onChanged, canManage }: { onChanged: () => void; can
               </div>
               <div className="mt-1 flex flex-col gap-1.5">
                 {dayEntries.map((entry, index) => {
-                  // Only off days can be cancelled here, only for a
-                  // future date, and only your own — unless you manage
-                  // leave, in which case any entry in scope. Approved
-                  // leave is cancelled by cancelling the request, never
-                  // from the calendar.
+                  // Only off days can be cancelled here, only for today
+                  // or a future date, and only your own — unless you
+                  // manage leave, in which case any entry in scope.
+                  // Today is included: an admin cancelling another
+                  // staff member's off day for today does it here (or
+                  // from "Who is off today"), not just future dates.
+                  // Approved leave is cancelled by cancelling the
+                  // request, never from the calendar.
                   const cancellable =
                     !isBranchLogin &&
                     entry.kind === 'off' &&
-                    date > today &&
+                    date >= today &&
                     (canManage || entry.staffId === user?.id);
+                  const isSomeoneElse = canManage && entry.staffId !== user?.id;
                   return (
                     <div
                       key={`${entry.staffId}-${entry.date}-${index}`}
@@ -858,7 +1057,9 @@ function LeaveCalendarTab({ onChanged, canManage }: { onChanged: () => void; can
                             }
                           }}
                         >
-                          Cancel off day
+                          {isSomeoneElse
+                            ? `Cancel ${entry.staffName}'s off day`
+                            : 'Cancel off day'}
                         </button>
                       )}
                     </div>
