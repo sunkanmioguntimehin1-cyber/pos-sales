@@ -111,7 +111,14 @@ function errorMessage(error: unknown, fallback: string): string {
   return data?.error || fallback;
 }
 
-export function AttendanceScreen({ onGoToSettings }: { onGoToSettings?: () => void } = {}) {
+export function AttendanceScreen({
+  onGoToSettings,
+  highlightLeaveRequestId,
+}: {
+  onGoToSettings?: () => void;
+  /** From a notification link (?requestId=): highlight that leave request in the Leave panel. */
+  highlightLeaveRequestId?: string | null;
+} = {}) {
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
   const isBranchLogin = user?.role === 'branch';
@@ -533,7 +540,7 @@ export function AttendanceScreen({ onGoToSettings }: { onGoToSettings?: () => vo
       </div>
 
       {/* Leave & off days */}
-      <LeavePanel onGoToSettings={onGoToSettings} />
+      <LeavePanel onGoToSettings={onGoToSettings} highlightLeaveRequestId={highlightLeaveRequestId} />
 
       {/* Today board */}
       <div className="card overflow-x-auto">

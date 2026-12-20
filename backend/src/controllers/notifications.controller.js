@@ -14,6 +14,20 @@ const isSuperAdmin = (req) => SUPER_ADMIN_ROLES.includes(req.user?.role);
 const hasPermission = (req, permission) => (req.user?.permissions || []).includes(permission);
 /** Digest runs are an admin action: super admins, or branch admins who decide leave. */
 const canRunDigest = (req) => isSuperAdmin(req) || hasPermission(req, 'leave:manage');
+/**
+ * Notification-settings admin: the same rule as Settings itself
+ * (see canOpenSettings in frontend/src/lib/auth/can.tsx) — a super
+ * admin (system roles), the `administrator` role (general admin), or
+ * anyone holding `settings:manage`. A `leave:manage` holder who is
+ * none of those (manager / mid-admin) is NOT a notification admin:
+ * they get leave notifications about their branch, but they do not
+ * decide how notifications are sent.
+ */
+const isNotificationAdmin = (req) =>
+  isSuperAdmin(req) || req.user?.role === 'administrator' || hasPermission(req, 'settings:manage');
+/** Admin-facing preference fields: sales mode, large-sale threshold, and the activity toggles. */
+const ADMIN_PREFERENCE_FIELDS = ['salesMode', 'largeSaleThreshold'];
+const ADMIN_TOGGLES = ['clockInOut', 'sales', 'refunds', 'transfers'];
 
 /**
  * In-app notifications (no email, no SMS).
@@ -135,11 +149,25 @@ function presentPreference(preference) {
  * GET /api/notifications/preferences — the signed-in user's own
  * notification preferences, merged over the defaults (see
  * notificationPreference.model.js). A user with no stored row simply
- * gets the defaults.
+ * gets the defaults. Admins (super admin, administrator, or a
+ * `settings:manage` holder) get the full set; everyone else gets only
+ * their own leave toggle — sales mode, the large-sale threshold and
+ * the activity toggles are admin-facing and are never returned to
+ * non-admins.
  */
 export async function getMyPreferences(req, res) {
   try {
-    res.json({ preferences: await getPreference(req.user.userId) });
+    const preferences = await getPreference(req.user.userId);
+    if (isNotificationAdmin(req)) {
+      res.json({ preferences });
+      return;
+    }
+    res.json({
+      preferences: {
+        staffId: preferences.staffId,
+        toggles: { leave: preferences.toggles.leave },
+      },
+    });
   } catch (error) {
     respondWithError(res, error, { context: 'Get notification preferences error', message: 'Failed to load notification settings' });
   }
@@ -149,11 +177,29 @@ export async function getMyPreferences(req, res) {
  * PUT /api/notifications/preferences — the signed-in user changes
  * their own preferences only. Validates the sales mode, the large-sale
  * threshold (naira, >= 0) and each toggle (boolean). Unknown fields
- * are ignored, never stored.
+ * are ignored, never stored. Admin-facing fields (sales mode,
+ * large-sale threshold, and the clock-in / sales / refunds / transfers
+ * toggles) are admin-only: a non-admin who sends them gets a 403 —
+ * staff may only toggle their own leave notifications.
  */
 export async function updateMyPreferences(req, res) {
   try {
     const body = req.body || {};
+    const admin = isNotificationAdmin(req);
+    if (!admin) {
+      const forbiddenField = ADMIN_PREFERENCE_FIELDS.find((field) => body[field] !== undefined);
+      const forbiddenToggle = body.toggles
+        ? ADMIN_TOGGLES.find((key) => body.toggles[key] !== undefined)
+        : undefined;
+      if (forbiddenField || forbiddenToggle) {
+        res.status(403).json({
+          error:
+            'Only admins can change sales and activity notification settings — ' +
+            'you can only change your own leave notifications',
+        });
+        return;
+      }
+    }
     const update = {};
     if (body.salesMode !== undefined) {
       if (!['immediate', 'digest'].includes(body.salesMode)) {
@@ -200,7 +246,13 @@ export async function updateMyPreferences(req, res) {
       { $set: { ...update, branchId: req.user.branchId || undefined } },
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
     );
-    res.json({ preferences: presentPreference(saved) });
+    const presented = presentPreference(saved);
+    // Non-admins only ever see their own leave toggle back, matching GET.
+    res.json({
+      preferences: isNotificationAdmin(req)
+        ? presented
+        : { staffId: presented.staffId, toggles: { leave: presented.toggles.leave } },
+    });
   } catch (error) {
     respondWithError(res, error, { context: 'Update notification preferences error', message: 'Failed to save notification settings' });
   }

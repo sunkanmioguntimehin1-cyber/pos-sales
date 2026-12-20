@@ -50,6 +50,7 @@ const notificationSchema = new Schema(
         'leave.rejected',
         'leave.withdrawn',
         'leave.cancelled',
+        'leave.off_day_cancelled',
         'attendance.clock_in',
         'attendance.clock_out',
         'sale.completed',

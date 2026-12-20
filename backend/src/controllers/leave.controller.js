@@ -124,6 +124,14 @@ function describeRequest(request) {
   return `${dayText} of ${LEAVE_TYPE_LABELS[request.type || 'annual'] || 'annual leave'}${halfText}, ${dayKey(request.startDate)} to ${dayKey(request.endDate)}`;
 }
 
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "Sun 20 Dec" for a date — the label notifications use for an off day. */
+function shortDateLabel(date) {
+  const day = startOfDay(date);
+  return `${WEEKDAY_NAMES[day.getDay()].slice(0, 3)} ${day.getDate()} ${MONTH_SHORT[day.getMonth()]}`;
+}
+
 function cleanText(value, max = 500) {
   if (value === undefined || value === null || value === '') return undefined;
   const text = String(value).trim().slice(0, max);
@@ -601,7 +609,15 @@ export async function markOffDay(req, res) {
  *   still off. The pattern itself is never changed here.
  * An approved-leave day can never be cancelled this way (cancel the
  * leave request instead), and a past off day cannot be cancelled.
- * Every cancel writes an activity log entry.
+ * Every cancel writes an activity log entry and notifies the people
+ * affected: an admin cancelling someone else's off day notifies that
+ * staff member and the branch's other admins; a staff member
+ * cancelling their own off day notifies the branch's admins.
+ * Super admin and any `leave:manage` holder (including the
+ * `administrator` general-admin role, which the boot grant gives
+ * `leave:manage` even on older databases) may cancel any staff
+ * member's off day via `?staffId=` — there is no branch scoping on
+ * off-day cancels, matching the task: any staff, any branch.
  */
 export async function cancelOffDay(req, res) {
   try {
@@ -684,6 +700,46 @@ export async function cancelOffDay(req, res) {
         source: patternApplies ? 'pattern' : 'adhoc',
       },
     });
+
+    // Everyone affected must SEE the cancel (best-effort: the
+    // notification helpers never throw, so a failed send cannot fail
+    // the cancel itself):
+    // - an admin cancelling someone else's off day notifies that staff
+    //   member ("Your off day … was cancelled by … — you can clock in
+    //   and sell today") AND the branch's other admins;
+    // - a staff member cancelling their own off day notifies the
+    //   branch's admins (excluding the actor).
+    const dateLabel = shortDateLabel(day);
+    const actorIsTarget = String(target._id) === String(req.user?.userId);
+    const patternNote = patternApplies ? ' — only this one date changes, the weekly off day stays' : '';
+    if (!actorIsTarget) {
+      await notifyOne({
+        recipientId: target._id,
+        branchId: target.branchId,
+        type: 'leave.off_day_cancelled',
+        title: 'Your off day was cancelled',
+        body: `Your off day on ${dateLabel} was cancelled by ${req.user.name} — you can clock in and sell today${patternNote}`,
+        link: '/dashboard?section=leave',
+        entityType: 'off-day',
+        entityId: offDay ? String(offDay._id) : undefined,
+      });
+    }
+    await notifyAdminsOfBranch(
+      target.branchId,
+      {
+        type: 'leave.off_day_cancelled',
+        title: actorIsTarget
+          ? `${target.name} cancelled their off day`
+          : `${target.name}'s off day was cancelled`,
+        body: actorIsTarget
+          ? `${target.name} cancelled their off day on ${dateLabel} — they can clock in and sell today${patternNote}`
+          : `${req.user.name} cancelled ${target.name}'s off day on ${dateLabel} — ${target.name} can clock in and sell today${patternNote}`,
+        link: '/dashboard?section=leave',
+        entityType: 'off-day',
+        entityId: offDay ? String(offDay._id) : undefined,
+      },
+      { excludeStaffId: req.user.userId }
+    );
     res.json({ cancelled: true, date: parsed.key, source: patternApplies ? 'pattern' : 'adhoc' });
   } catch (error) {
     respondWithError(res, error, { context: 'Cancel off day error', message: 'Failed to cancel off day' });
@@ -1323,6 +1379,23 @@ export async function withdrawLeaveRequest(req, res) {
         entityType: 'leave-request',
         entityId: String(request._id),
       });
+      // An admin withdrawing someone else's request also tells the
+      // branch's other admins — the requester is not the only one
+      // who needs to know the dates are free again.
+      await notifyAdminsOfBranch(
+        request.branchId || request.staffId.branchId,
+        {
+          type: 'leave.withdrawn',
+          title: `${request.staffId.name}'s leave request was withdrawn`,
+          body:
+            `${req.user.name} withdrew ${request.staffId.name}'s ${describeRequest(request)}` +
+            (note ? ` — ${note}` : ''),
+          link: leaveLink(request._id),
+          entityType: 'leave-request',
+          entityId: String(request._id),
+        },
+        { excludeStaffId: req.user.userId }
+      );
     }
 
     const populated = await LeaveRequest.findById(request._id)
@@ -1416,6 +1489,24 @@ export async function cancelLeaveRequest(req, res) {
       entityType: 'leave-request',
       entityId: String(request._id),
     });
+
+    // The branch's other admins need to know too — the dates are free
+    // again and the balance is restored.
+    await notifyAdminsOfBranch(
+      request.branchId || request.staffId.branchId,
+      {
+        type: 'leave.cancelled',
+        title: `${request.staffId.name}'s approved leave was cancelled`,
+        body:
+          `${req.user.name} cancelled ${request.staffId.name}'s approved ${describeRequest(request)} — ` +
+          `the whole request is cancelled and the days are back in their balance` +
+          (note ? ` — ${note}` : ''),
+        link: leaveLink(request._id),
+        entityType: 'leave-request',
+        entityId: String(request._id),
+      },
+      { excludeStaffId: req.user.userId }
+    );
 
     const populated = await LeaveRequest.findById(request._id)
       .populate('staffId', 'name')

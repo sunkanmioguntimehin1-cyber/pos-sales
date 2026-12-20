@@ -87,13 +87,16 @@ export default function DashboardPage() {
   // and survives; only the tab changes).
   // Notification links are /dashboard?section=<tab> — open that tab on
   // arrival (e.g. clicking a clock-in notification opens Attendance).
-  // Derived in the state initialiser (not an effect) so there is no
-  // cascading render; unknown sections are ignored (dashboard default).
+  // Leave links also carry ?requestId=: open the Leave panel's Requests
+  // tab with that request highlighted (see LeavePanel). Derived in the
+  // state initialiser (not an effect) so there is no cascading render;
+  // unknown sections are ignored (dashboard default).
   // The query is stripped so a refresh does not re-trigger the navigation.
-  const [shellMount, setShellMount] = useState<{ key: number; tab: string }>(() => {
+  const [shellMount, setShellMount] = useState<{ key: number; tab: string; leaveRequestId?: string | null }>(() => {
     const fallback = { key: 0, tab: 'dashboard' };
     if (typeof window === 'undefined') return fallback;
-    const section = new URLSearchParams(window.location.search).get('section');
+    const params = new URLSearchParams(window.location.search);
+    const section = params.get('section');
     if (!section) return fallback;
     const knownTabs = [
       'dashboard', 'pos', 'orders', 'products', 'categories', 'inventory',
@@ -103,7 +106,7 @@ export default function DashboardPage() {
     ];
     if (!knownTabs.includes(section)) return fallback;
     window.history.replaceState(null, '', '/dashboard');
-    return { key: 0, tab: section };
+    return { key: 0, tab: section, leaveRequestId: params.get('requestId') };
   });
   // Which Settings tab to open when navigating there from elsewhere
   // (e.g. the Leave panel's "Settings → Leave" link). Lives on the page
@@ -184,8 +187,8 @@ export default function DashboardPage() {
             />
           );
           case 'staff':      return <StaffScreen />;
-          case 'attendance': return <AttendanceScreen onGoToSettings={() => goToSettingsTab('leave')} />;
-          case 'leave':      return <AttendanceScreen onGoToSettings={() => goToSettingsTab('leave')} />;
+          case 'attendance': return <AttendanceScreen onGoToSettings={() => goToSettingsTab('leave')} highlightLeaveRequestId={shellMount.leaveRequestId} />;
+          case 'leave':      return <AttendanceScreen onGoToSettings={() => goToSettingsTab('leave')} highlightLeaveRequestId={shellMount.leaveRequestId} />;
           case 'activity':   return <ActivityScreen />;
           case 'roles':      return <RolesScreen />;
           case 'settings':   return <SettingsScreen initialTab={settingsTab} />;

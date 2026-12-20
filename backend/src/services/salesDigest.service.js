@@ -24,7 +24,10 @@ import {
  * Idempotency: the SalesDigest row (unique branch+hour) is created
  * *before* sending, so a second run, a restart, or two overlapping
  * runs can never send the same branch-hour twice. Hours with no
- * completed sales are skipped (no empty digest).
+ * completed sales are skipped (no empty digest), and hours with no
+ * digest-mode admin are not claimed at all — an admin switching to
+ * digest later still gets them, instead of the hour being silently
+ * marked sent to nobody.
  *
  * The scheduler lives in server.js (every 5 minutes, one backend
  * instance only — see the deployment notes). `runSalesDigest` is
@@ -144,6 +147,19 @@ export async function sendDigestForBranchHour(branchId, hourStart) {
     )[0];
     const refundTotal = refunds.reduce((sum, order) => sum + Number(order.total || 0), 0);
 
+    // Digest goes only to admins who chose digest mode and left
+    // sales on; immediate-mode admins already got each sale. Work
+    // out who that is BEFORE claiming the hour: claiming first
+    // would mark the hour "sent" even when nobody is on digest mode,
+    // and an admin switching to digest later would never see it.
+    const recipients = await findBranchAdminRecipients(branchId);
+    const preferences = await getPreferences(recipients.map((r) => r._id));
+    const digestRecipients = recipients.filter((recipient) => {
+      const preference = preferences.get(String(recipient._id));
+      return preference && preference.toggles.sales !== false && preference.salesMode === 'digest';
+    });
+    if (digestRecipients.length === 0) return null;
+
     // Claim the hour first: the unique index makes a re-run a no-op.
     let digest;
     try {
@@ -176,18 +192,11 @@ export async function sendDigestForBranchHour(branchId, hourStart) {
       bodyLines.push(`Refunds: ${refunds.length} refund${refunds.length === 1 ? '' : 's'}, ${formatNaira(refundTotal)}`);
     }
 
-    const recipients = await findBranchAdminRecipients(branchId);
-    const preferences = await getPreferences(recipients.map((r) => r._id));
     const seen = new Set();
-    for (const recipient of recipients) {
+    for (const recipient of digestRecipients) {
       const id = String(recipient._id);
       if (seen.has(id)) continue;
       seen.add(id);
-      const preference = preferences.get(id);
-      // Digest goes only to admins who chose digest mode and left
-      // sales on; immediate-mode admins already got each sale.
-      if (!preference || preference.toggles.sales === false) continue;
-      if (preference.salesMode !== 'digest') continue;
       await createNotification({
         recipientId: recipient._id,
         branchId,

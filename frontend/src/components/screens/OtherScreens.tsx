@@ -1419,15 +1419,39 @@ function LeaveSettings() {
               <select
                 className="input"
                 value={overrideStaffId}
-                onChange={(e) => setOverrideStaffId(e.target.value)}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setOverrideStaffId(id);
+                  // Seed the form from this staff member's existing
+                  // override when they have one — otherwise saving
+                  // would silently overwrite their rules with the
+                  // defaults (21 / 10 / no off days). A staff member
+                  // without an override starts from the store default.
+                  const existing = overrides.find((o) => o.staffId === id);
+                  if (existing) {
+                    setOverrideAnnual(existing.allowances?.annual ?? existing.annualDaysAllowed);
+                    setOverrideSick(existing.allowances?.sick ?? 10);
+                    setOverrideOffDays(existing.offDays);
+                  } else if (settings) {
+                    setOverrideAnnual(
+                      settings.storeDefault.allowances?.annual ?? settings.storeDefault.annualDaysAllowed
+                    );
+                    setOverrideSick(settings.storeDefault.allowances?.sick ?? 10);
+                    setOverrideOffDays(settings.storeDefault.offDays);
+                  }
+                }}
                 aria-label="Staff member for leave override"
               >
                 <option value="">Select staff…</option>
-                {staff.map((member) => (
-                  <option key={member.id} value={member.id}>
-                    {member.name}
-                  </option>
-                ))}
+                {/* Branch logins have no leave — the server refuses an
+                    override for them, so they are not offered here. */}
+                {staff
+                  .filter((member) => member.role !== "branch")
+                  .map((member) => (
+                    <option key={member.id} value={member.id}>
+                      {member.name}
+                    </option>
+                  ))}
               </select>
               <label className="flex items-center gap-2 text-[12.5px] text-muted">
                 Annual
