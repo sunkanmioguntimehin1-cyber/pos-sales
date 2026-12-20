@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { Modal } from '@/components/ui/Modal';
 import { IconLock } from '@/components/ui/Icons';
+import { PasswordField } from '@/components/shared/PasswordField';
 import { useResetStaffPin } from '@/lib/hooks/useStaff';
 import { Staff } from './types';
 
@@ -60,6 +61,7 @@ export function ResetStaffPinModal({ isOpen, onClose, staff }: ResetStaffPinModa
       await resetPin.mutateAsync({
         staffId: staff.id,
         pin,
+        confirmPin,
         staffName: staff.name,
         hadPin: staff.hasPin,
       });
@@ -124,9 +126,9 @@ export function ResetStaffPinModal({ isOpen, onClose, staff }: ResetStaffPinModa
 
         <div>
           <label className={labelCls} htmlFor="reset-staff-pin-new">New Passcode</label>
-          <input
+          <PasswordField
             id="reset-staff-pin-new"
-            type="password"
+            toggleLabel="passcode"
             inputMode="numeric"
             autoComplete="off"
             autoCorrect="off"
@@ -141,9 +143,9 @@ export function ResetStaffPinModal({ isOpen, onClose, staff }: ResetStaffPinModa
 
         <div>
           <label className={labelCls} htmlFor="reset-staff-pin-confirm">Confirm Passcode</label>
-          <input
+          <PasswordField
             id="reset-staff-pin-confirm"
-            type="password"
+            toggleLabel="passcode"
             inputMode="numeric"
             autoComplete="off"
             autoCorrect="off"

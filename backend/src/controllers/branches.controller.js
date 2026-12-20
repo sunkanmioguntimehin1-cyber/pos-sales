@@ -142,6 +142,10 @@ async function validateLoginRequest(req, login, existing) {
         status: 400,
       };
     }
+    // The form sends both halves; a direct API call cannot skip the check.
+    if (password !== login.confirmPassword) {
+      return { error: 'Branch login passwords do not match', status: 400 };
+    }
   }
 
   if (email !== undefined && email !== existing?.email) {

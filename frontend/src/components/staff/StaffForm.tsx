@@ -3,6 +3,7 @@ import { Controller, UseFormReturn, useWatch } from 'react-hook-form';
 import { useBranches, useRoles } from '@/lib/hooks';
 import { StaffFormData } from './types';
 import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
+import { PasswordField } from '@/components/shared/PasswordField';
 
 interface StaffFormProps {
   control: UseFormReturn<StaffFormData>['control'];
@@ -156,9 +157,9 @@ export function StaffForm({ control, errors, isEdit }: StaffFormProps) {
           }}
           render={({ field }) => (
             <>
-              <input
+              <PasswordField
                 {...field}
-                type="password"
+                autoComplete="new-password"
                 className={errors.password ? inputErrorCls : inputCls}
                 placeholder={isEdit ? "Enter new password or leave blank" : "Enter password"}
               />
@@ -168,7 +169,37 @@ export function StaffForm({ control, errors, isEdit }: StaffFormProps) {
         />
       </div>
 
+      <div>
+        <label className={labelCls}>{isEdit ? 'Confirm New Password' : 'Confirm Password *'}</label>
+        <Controller
+          name="confirmPassword"
+          control={control}
+          rules={{
+            validate: (value, formValues) => {
+              // Edit with no new password: nothing to confirm. Otherwise the
+              // two entries must match, so a typo never locks someone out.
+              if (!formValues.password) return true;
+              if (!value) return 'Confirm the password';
+              if (value !== formValues.password) return 'Passwords do not match';
+              return true;
+            },
+          }}
+          render={({ field }) => (
+            <>
+              <PasswordField
+                {...field}
+                autoComplete="new-password"
+                className={errors.confirmPassword ? inputErrorCls : inputCls}
+                placeholder="Re-enter password"
+              />
+              {errors.confirmPassword && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.confirmPassword.message}</span>}
+            </>
+          )}
+        />
+      </div>
+
       {selectedRole !== 'branch' && (
+      <>
       <div>
         <label className={labelCls}>{isEdit ? 'New PIN (leave blank to keep current)' : 'PIN Code (optional)'}</label>
         <Controller
@@ -181,9 +212,9 @@ export function StaffForm({ control, errors, isEdit }: StaffFormProps) {
           }}
           render={({ field }) => (
             <>
-              <input
+              <PasswordField
                 {...field}
-                type="password"
+                toggleLabel="passcode"
                 inputMode="numeric"
                 autoComplete="off"
                 maxLength={6}
@@ -195,6 +226,39 @@ export function StaffForm({ control, errors, isEdit }: StaffFormProps) {
           )}
         />
       </div>
+
+      <div>
+        <label className={labelCls}>{isEdit ? 'Confirm New PIN' : 'Confirm PIN'}</label>
+        <Controller
+          name="confirmPin"
+          control={control}
+          rules={{
+            validate: (value, formValues) => {
+              // No PIN entered: nothing to confirm. Otherwise the two
+              // entries must match, so a typo never locks someone out.
+              if (!formValues.pin) return true;
+              if (!value) return 'Confirm the PIN';
+              if (value !== formValues.pin) return 'Passcodes do not match';
+              return true;
+            },
+          }}
+          render={({ field }) => (
+            <>
+              <PasswordField
+                {...field}
+                toggleLabel="passcode"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={6}
+                className={errors.confirmPin ? inputErrorCls : inputCls}
+                placeholder="Re-enter PIN"
+              />
+              {errors.confirmPin && <span className="text-[11px] text-[var(--danger)] mt-1">{errors.confirmPin.message}</span>}
+            </>
+          )}
+        />
+      </div>
+      </>
       )}
 
       <div>

@@ -9,6 +9,7 @@ import {
 import { useAuthStore } from '@/store/authStore';
 import { can, isSuperAdmin } from '@/lib/auth/can';
 import { SectionBar } from '@/components/shared/SectionBar';
+import { PasswordField } from '@/components/shared/PasswordField';
 import { Modal } from '@/components/ui/Modal';
 import { IconDownload, IconEdit, IconPlus, IconRefresh } from '@/components/ui/Icons';
 
@@ -405,9 +406,9 @@ export function AttendanceScreen() {
                   </option>
                 ))}
               </select>
-              <input
+              <PasswordField
                 className="input"
-                type="password"
+                toggleLabel="passcode"
                 inputMode="numeric"
                 autoComplete="off"
                 placeholder="Passcode"

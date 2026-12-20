@@ -3,6 +3,7 @@ import { Controller, UseFormReturn, useWatch } from 'react-hook-form';
 import { IconStore } from '@/components/ui/Icons';
 import { BranchFormData } from './types';
 import { SectionBar, formLabelCls } from '@/components/shared/SectionBar';
+import { PasswordField } from '@/components/shared/PasswordField';
 
 interface BranchFormProps {
   control: UseFormReturn<BranchFormData>['control'];
@@ -233,9 +234,8 @@ export function BranchForm({
                   }}
                   render={({ field }) => (
                     <>
-                      <input
+                      <PasswordField
                         {...field}
-                        type="password"
                         autoComplete="new-password"
                         className={errors.loginPassword ? inputErrorCls : inputCls}
                         placeholder={loginIsNew ? 'At least 6 characters' : 'Leave blank to keep current password'}
@@ -265,9 +265,8 @@ export function BranchForm({
                   }}
                   render={({ field }) => (
                     <>
-                      <input
+                      <PasswordField
                         {...field}
-                        type="password"
                         autoComplete="new-password"
                         className={errors.loginConfirmPassword ? inputErrorCls : inputCls}
                         placeholder="Repeat the password"

@@ -29,7 +29,11 @@ export interface StaffFormData {
   role: string;
   phone?: string;
   password?: string;
+  /** Must match `password` when a password is set; never sent on its own. */
+  confirmPassword?: string;
   pin?: string;
+  /** Must match `pin` when a PIN is set; never sent on its own. */
+  confirmPin?: string;
   status: 'active' | 'inactive';
   /** Empty means the head office — the location new stock is received at. */
   branchId?: string;
@@ -41,7 +45,9 @@ export const emptyStaffFormData: StaffFormData = {
   role: 'cashier',
   phone: '',
   password: '',
+  confirmPassword: '',
   pin: '',
+  confirmPin: '',
   status: 'active',
   branchId: '',
 };

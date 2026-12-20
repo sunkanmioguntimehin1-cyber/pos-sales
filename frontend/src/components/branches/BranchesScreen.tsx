@@ -78,6 +78,7 @@ export function BranchesScreen({
         ? {
             email: data.loginEmail.trim(),
             password: data.loginPassword,
+            confirmPassword: data.loginConfirmPassword,
             enabled: data.loginEnabled,
           }
         : undefined,
@@ -103,6 +104,7 @@ export function BranchesScreen({
             ? {
                 email: data.loginEmail.trim(),
                 password: data.loginPassword || undefined,
+                confirmPassword: data.loginConfirmPassword || undefined,
                 enabled: data.loginEnabled,
               }
             : undefined,

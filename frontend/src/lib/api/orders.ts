@@ -149,6 +149,8 @@ export type OrderListParams = {
   status?: string;
   branchId?: string;
   customerId?: string;
+  /** Seller of record; 'me' = the signed-in staff member, 'all' = no filter. Server-enforced per caller (see reportScope.service.js). */
+  staffId?: string;
   startDate?: string;
   endDate?: string;
   /** 'cash' | 'transfer' | 'pos'; matches payments[] legs or the legacy label. */
@@ -164,6 +166,7 @@ function ordersQuery(params?: OrderListParams): string {
   if (params?.status) searchParams.set('status', params.status);
   if (params?.branchId) searchParams.set('branchId', params.branchId);
   if (params?.customerId) searchParams.set('customerId', params.customerId);
+  if (params?.staffId) searchParams.set('staffId', params.staffId);
   if (params?.startDate) searchParams.set('startDate', params.startDate);
   if (params?.endDate) searchParams.set('endDate', params.endDate);
   if (params?.paymentMethod) searchParams.set('paymentMethod', params.paymentMethod);

@@ -188,8 +188,8 @@ export function useResetStaffPin() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ staffId, pin }: { staffId: string; pin: string; staffName?: string; hadPin?: boolean }) =>
-      staffApi.resetPin(staffId, pin),
+    mutationFn: ({ staffId, pin, confirmPin }: { staffId: string; pin: string; confirmPin?: string; staffName?: string; hadPin?: boolean }) =>
+      staffApi.resetPin(staffId, pin, confirmPin),
     onSuccess: async (_data, variables) => {
       const who = variables.staffName ? ` for ${variables.staffName}` : '';
       toast.success(
@@ -217,7 +217,7 @@ export function useSetMyPin() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (data: { pin: string; currentPin?: string }) => staffApi.setMyPin(data),
+    mutationFn: (data: { pin: string; currentPin?: string; confirmPin?: string }) => staffApi.setMyPin(data),
     onSuccess: async () => {
       toast.success('Passcode updated successfully!');
       // The passcode flag lives on the auth user, so refresh it to flip the
@@ -235,7 +235,7 @@ export function useSetMyPin() {
 
 export function useChangeMyPassword() {
   return useMutation({
-    mutationFn: (data: { currentPassword: string; newPassword: string }) =>
+    mutationFn: (data: { currentPassword: string; newPassword: string; confirmPassword?: string }) =>
       staffApi.changeMyPassword(data),
     onSuccess: () => {
       toast.success('Password updated successfully!');

@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLogin } from "@/lib/hooks";
 import { useAuthStore } from "@/store/authStore";
-import { IconMail, IconLock, IconEye, IconCheck } from "@/components/ui/Icons";
+import { IconMail, IconLock, IconCheck } from "@/components/ui/Icons";
+import { PasswordField } from "@/components/shared/PasswordField";
 
 const highlights = [
   "Lightning-fast checkout with barcode scanning",
@@ -25,7 +26,6 @@ export default function LoginPage() {
   const { user } = useAuthStore();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState("");
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -169,28 +169,15 @@ export default function LoginPage() {
                   Forgot password?
                 </Link>
               </div>
-              <div className="relative">
-                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-subtle">
-                  <IconLock size={15} />
-                </span>
-                <input
-                  id="password"
-                  type={showPassword ? "text" : "password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="input h-11 pl-10 pr-10"
-                  placeholder="Enter your password"
-                  autoComplete="current-password"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-subtle transition-colors hover:text-[var(--text)]"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                >
-                  <IconEye size={15} />
-                </button>
-              </div>
+              <PasswordField
+                id="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="input h-11 pl-10"
+                placeholder="Enter your password"
+                autoComplete="current-password"
+                leftIcon={<IconLock size={15} />}
+              />
             </div>
 
             <button type="submit" disabled={loginMutation.isPending} className="btn btn-primary btn-lg mt-2 w-full">

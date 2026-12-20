@@ -40,6 +40,8 @@ export interface ForgotPasswordData {
 export interface ResetPasswordData {
   token: string;
   password: string;
+  /** Must match `password`; the server rejects a mismatch. */
+  confirmPassword?: string;
 }
 
 export const authApi = {

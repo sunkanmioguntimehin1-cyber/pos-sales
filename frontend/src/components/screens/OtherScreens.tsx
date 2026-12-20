@@ -1,13 +1,17 @@
 "use client";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { PaymentMethodSettings } from "@/components/settings/PaymentMethodSettings";
 import {
-  useOrders, useProducts, useCustomers, useStore, useUpdateStore,
+  useOrders, useProducts, useCustomers, useStaff,
+  useStore, useUpdateStore,
   useSetMyPin, useChangeMyPassword, getOrderStaffName,
 } from "@/lib/hooks";
+import { branchesApi } from "@/lib/api/branches";
 import { useCan } from "@/lib/auth/can";
 import { useAuthStore } from "@/store/authStore";
 import { SectionBar, formLabelCls } from "@/components/shared/SectionBar";
+import { PasswordField } from "@/components/shared/PasswordField";
 import { downloadCsv, datedCsvName, type CsvCell } from "@/lib/utils/csv";
 import { formatMoney } from "@/lib/utils/currency";
 
@@ -26,15 +30,112 @@ interface ReportDef {
  * Reports computed in the browser from already-fetched orders/products/
  * customers. Each card states its data range; the cash-drawer report has no
  * session data behind it, so it says so instead of pretending.
+ *
+ * Scoping (enforced server-side in reportScope.service.js — the UI only
+ * offers what the server will honour, it never decides access itself):
+ * - Super admin / manager / admin with `pos:any-branch`: any branch, any
+ *   staff, or all of either. "Staff reports" and "Branch reports" are
+ *   filter choices for them; compare branch vs branch / staff vs staff
+ *   wherever the report supports it.
+ * - Manager/admin WITHOUT `pos:any-branch`: own branch only, staff filter
+ *   limited to that branch — the permission decides, not the role name.
+ * - Branch login: branch forced to its branch; staff filter picks staff
+ *   of that branch only (or all of them). Default view: "Branch report".
+ * - Staff without `pos:any-branch` (cashier and scoped custom roles):
+ *   branch forced to their branch AND staff forced to themselves.
+ *   Default view is "My report"; the staff filter is disabled for them.
+ * Inventory Valuation and Customer Analytics are branch-level only:
+ * stock rows (product+branch+size) and customers (home branch only)
+ * carry no seller, so they cannot be split by staff — the UI says so
+ * rather than inventing staff splits. CSV downloads export the rows of
+ * the open report, which are computed from the same scoped fetches, so
+ * an export can never contain more than the report shows.
  */
+const REPORT_SELECT_CLS =
+  "h-9 px-3 bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-lg text-[13px] outline-none focus:border-[var(--primary)] transition-all appearance-none disabled:opacity-50";
+
 export function ReportsScreen() {
-  const { has } = useCan();
+  const { has, user } = useCan();
   const canViewCost = has("products:cost");
-  const { data: orders = [], isLoading: ordersLoading } = useOrders({ limit: 1000 });
-  const { data: products = [] } = useProducts({ limit: 1000 });
-  const { data: customers = [] } = useCustomers({ limit: 1000 });
+  const canSeeAllBranches = has("pos:any-branch");
+  const isBranchLogin = user?.role === "branch";
+  // Cashier or any scoped custom role: no `pos:any-branch`, not a branch
+  // login. Branch AND staff are both forced for them (see below).
+  const isScopedStaff = !canSeeAllBranches && !isBranchLogin;
+  const ownBranchId = user?.branchId ?? null;
+
+  // Filter state. 'all' = every branch / every staff; 'me' = the
+  // signed-in staff member. For scoped callers these are only wishes:
+  // the effective values below (and the server) force them.
+  const [branchF, setBranchF] = useState<string>("all");
+  const [staffF, setStaffF] = useState<string>("all");
+
+  // Branch list for the filter, gated on branches:view so a custom role
+  // holding only reports:view does not eat a 403 toast for the dropdown.
+  const { data: branches = [] } = useQuery({
+    queryKey: ["branches"],
+    queryFn: () => branchesApi.getAll(),
+    staleTime: 60 * 1000,
+    enabled: has("branches:view"),
+  });
+  const ownBranchName = branches.find((b) => b.id === ownBranchId)?.name;
+
+  // Effective scope actually sent to the API. Scoped staff: own branch +
+  // self, whatever the (disabled) controls say. Branch login: own branch
+  // + chosen staff of that branch. Any-branch: chosen branch/staff or all.
+  const effectiveBranchId = canSeeAllBranches
+    ? branchF === "all"
+      ? undefined
+      : branchF
+    : ownBranchId ?? undefined;
+  const effectiveStaffId = isScopedStaff
+    ? "me"
+    : staffF === "all"
+      ? undefined
+      : staffF;
+
+  // Staff picker options: staff of the branch being reported on. The
+  // server scopes this list to the caller's branch anyway (a branch
+  // login can never enumerate another branch's staff), so the options
+  // shown are always a subset of what the server allows. Scoped staff
+  // never pick — their filter is forced to themselves — so skip the fetch.
+  const { data: pickerStaff = [] } = useStaff({
+    branchId: effectiveBranchId,
+    limit: 1000,
+    enabled: !isScopedStaff,
+  });
+
+  const { data: orders = [], isLoading: ordersLoading } = useOrders({
+    limit: 1000,
+    branchId: effectiveBranchId,
+    staffId: effectiveStaffId,
+  });
+  const { data: products = [] } = useProducts({ limit: 1000, branchId: effectiveBranchId });
+  const { data: customers = [] } = useCustomers({ limit: 1000, branchId: effectiveBranchId });
   const [openReport, setOpenReport] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+
+  // The staff list belongs to the selected branch: switching branch drops
+  // a staff choice from the old branch instead of sending a branch+staff
+  // pair the server rejects (that seller does not work at this branch).
+  const handleBranchChange = (value: string) => {
+    setBranchF(value);
+    setStaffF("all");
+  };
+
+  const branchLabel = canSeeAllBranches
+    ? branchF === "all"
+      ? "All branches"
+      : branches.find((b) => b.id === branchF)?.name ?? "Selected branch"
+    : ownBranchName ?? "Your branch";
+  const staffLabel = isScopedStaff
+    ? `My sales (${user?.name ?? "me"})`
+    : staffF === "all"
+      ? "All staff"
+      : staffF === "me"
+        ? `My sales (${user?.name ?? "me"})`
+        : pickerStaff.find((s) => s.id === staffF)?.name ?? "Selected staff";
+  const scopeLabel = `Showing: ${branchLabel} · ${staffLabel}`;
 
   // The open report expands in place under its card's row. If that puts it
   // mostly below the fold, scroll it into view so the click visibly does
@@ -52,11 +153,11 @@ export function ReportsScreen() {
 
   const completed = useMemo(() => orders.filter((o) => o.status === "completed"), [orders]);
   const rangeLabel = useMemo(() => {
-    if (!orders.length) return "No orders fetched yet";
+    if (!orders.length) return `${scopeLabel} — no orders fetched yet`;
     const dates = orders.map((o) => new Date(o.createdAt).getTime()).filter((n) => !Number.isNaN(n));
     const fmt = (n: number) => new Date(n).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-    return `Based on the most recent ${orders.length} orders (${fmt(Math.min(...dates))} – ${fmt(Math.max(...dates))})`;
-  }, [orders]);
+    return `${scopeLabel} — based on the most recent ${orders.length} orders (${fmt(Math.min(...dates))} – ${fmt(Math.max(...dates))})`;
+  }, [orders, scopeLabel]);
 
   const reports: ReportDef[] = useMemo(() => {
     // Daily sales, trailing 14 days.
@@ -110,9 +211,10 @@ export function ReportsScreen() {
       .map(([name, v]) => [name, v.count, v.revenue.toFixed(2), (v.count ? v.revenue / v.count : 0).toFixed(2)]);
 
     // Sized products are split into one row per size (quantities are the
-    // company-wide per-size totals on this unscoped fetch), so the
-    // valuation still sums to the product total while showing where the
-    // value sits. Unsized products keep a single row.
+    // per-size totals for the branch in scope), so the valuation still
+    // sums to the product total while showing where the value sits.
+    // Unsized products keep a single row. Stock carries no seller, so
+    // this report is branch-level only and never splits by staff.
     const inventoryRows = products
       .flatMap((p) =>
         p.sizeStocks?.length
@@ -215,6 +317,103 @@ export function ReportsScreen() {
         {ordersLoading ? "Loading orders…" : rangeLabel}. Product and customer figures use the
         current catalogue and customer list (up to 1,000 rows each). Select a report card to
         open it; select it again to close it.
+      </p>
+      {/* Branch + staff scope. The server enforces the same scope, so a
+          disabled control here is never the only thing standing between a
+          scoped caller and another branch's or colleague's sales. */}
+      <div className="flex flex-wrap items-end gap-3">
+        <div>
+          <label className={formLabelCls} htmlFor="report-branch">Branch</label>
+          <select
+            id="report-branch"
+            value={canSeeAllBranches ? branchF : ownBranchId ?? "own"}
+            onChange={(e) => handleBranchChange(e.target.value)}
+            disabled={!canSeeAllBranches}
+            title={
+              canSeeAllBranches
+                ? "Super admin / manager: pick a branch, or all branches"
+                : `Locked to your branch${ownBranchName ? ` (${ownBranchName})` : ""} — reports never show another branch`
+            }
+            className={REPORT_SELECT_CLS}
+          >
+            {canSeeAllBranches ? (
+              <>
+                <option value="all">All branches</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>{b.name}</option>
+                ))}
+              </>
+            ) : (
+              <option value={ownBranchId ?? "own"}>
+                {ownBranchName ?? "Your branch"}
+              </option>
+            )}
+          </select>
+        </div>
+        <div>
+          <label className={formLabelCls} htmlFor="report-staff">Staff</label>
+          <select
+            id="report-staff"
+            value={isScopedStaff ? "me" : staffF}
+            onChange={(e) => setStaffF(e.target.value)}
+            disabled={isScopedStaff}
+            title={
+              isScopedStaff
+                ? "Your report shows only your own sales — you cannot select another member of staff"
+                : isBranchLogin
+                  ? "Staff of your branch, or all of them"
+                  : "Super admin / manager: pick a member of staff, yourself, or all staff"
+            }
+            className={REPORT_SELECT_CLS}
+          >
+            {isScopedStaff ? (
+              <option value="me">My report — {user?.name ?? "me"}</option>
+            ) : (
+              <>
+                <option value="all">All staff</option>
+                <option value="me">My report — {user?.name ?? "me"}</option>
+                {pickerStaff.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </>
+            )}
+          </select>
+        </div>
+        {/* Shortcuts: "My report" for anyone who sells, "Branch report"
+            for a branch login (its whole branch, all staff). Scoped staff
+            already see only themselves, so no shortcut is needed for them. */}
+        {!isScopedStaff && !isBranchLogin && (
+          <button type="button" onClick={() => setStaffF("me")} className="btn btn-secondary btn-sm">
+            My report
+          </button>
+        )}
+        {isBranchLogin && (
+          <button
+            type="button"
+            onClick={() => setStaffF("all")}
+            className="btn btn-secondary btn-sm"
+            title="Your whole branch — every member of staff who sold there"
+          >
+            Branch report
+          </button>
+        )}
+        {canSeeAllBranches && (
+          <button
+            type="button"
+            onClick={() => { setBranchF("all"); setStaffF("all"); }}
+            className="btn btn-secondary btn-sm"
+            title="Every branch and every member of staff"
+          >
+            All branches / All staff
+          </button>
+        )}
+      </div>
+      <p className="text-[11px] text-subtle">
+        {isScopedStaff
+          ? "Your report is locked to your branch and your own sales."
+          : isBranchLogin
+            ? "Your report is locked to your branch. Pick a member of staff to see only their sales, or all staff for the whole branch."
+            : "Inventory Valuation and Customer Analytics are branch-level only — stock and customers carry a branch but no seller, so they cannot be split by staff."}
       </p>
       {/* grid-flow-dense lets the full-width open panel sit directly under the
           clicked card's row while the remaining cards fill that row. */}
@@ -380,7 +579,7 @@ function SecuritySettings() {
       return;
     }
     try {
-      await changeMyPassword.mutateAsync({ currentPassword, newPassword });
+      await changeMyPassword.mutateAsync({ currentPassword, newPassword, confirmPassword });
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
@@ -404,7 +603,7 @@ function SecuritySettings() {
       return;
     }
     try {
-      await setMyPin.mutateAsync({ pin: newPin, currentPin: hasPin ? currentPin : undefined });
+      await setMyPin.mutateAsync({ pin: newPin, currentPin: hasPin ? currentPin : undefined, confirmPin });
       setCurrentPin("");
       setNewPin("");
       setConfirmPin("");
@@ -428,8 +627,7 @@ function SecuritySettings() {
           <label className={labelCls} style={labelStyle}>
             Current Password
           </label>
-          <input
-            type="password"
+          <PasswordField
             autoComplete="current-password"
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
@@ -441,8 +639,7 @@ function SecuritySettings() {
           <label className={labelCls} style={labelStyle}>
             New Password
           </label>
-          <input
-            type="password"
+          <PasswordField
             autoComplete="new-password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
@@ -455,8 +652,7 @@ function SecuritySettings() {
           <label className={labelCls} style={labelStyle}>
             Confirm New Password
           </label>
-          <input
-            type="password"
+          <PasswordField
             autoComplete="new-password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
@@ -501,8 +697,8 @@ function SecuritySettings() {
             <label className={labelCls} style={labelStyle}>
               Current Passcode
             </label>
-            <input
-              type="password"
+            <PasswordField
+              toggleLabel="passcode"
               inputMode="numeric"
               autoComplete="off"
               value={currentPin}
@@ -516,8 +712,8 @@ function SecuritySettings() {
           <label className={labelCls} style={labelStyle}>
             {hasPin ? "New Passcode" : "Create Passcode"}
           </label>
-          <input
-            type="password"
+          <PasswordField
+            toggleLabel="passcode"
             inputMode="numeric"
             autoComplete="off"
             value={newPin}
@@ -531,8 +727,8 @@ function SecuritySettings() {
           <label className={labelCls} style={labelStyle}>
             Confirm Passcode
           </label>
-          <input
-            type="password"
+          <PasswordField
+            toggleLabel="passcode"
             inputMode="numeric"
             autoComplete="off"
             value={confirmPin}

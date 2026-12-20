@@ -18,6 +18,8 @@ export interface BranchLoginInput {
   email: string;
   /** Required when creating a login; omit/empty on edit to keep the current one. */
   password?: string;
+  /** Must match `password` when a password is sent; the server rejects a mismatch. */
+  confirmPassword?: string;
   enabled?: boolean;
 }
 
