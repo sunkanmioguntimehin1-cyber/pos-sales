@@ -12,6 +12,7 @@ import {
   staleReasonFor,
   startOfLocalDay,
 } from '../services/clockGate.service.js';
+import { checkDayUnavailable, getDayStatus, getDayStatusesByStaff } from '../services/leave.service.js';
 import { respondWithError } from '../utils/respondWithError.js';
 import { parsePagination, paginationMeta } from '../utils/pagination.js';
 import {
@@ -370,6 +371,15 @@ export async function clockIn(req, res) {
       return;
     }
 
+    // Leave / off day: approved leave and off days block clocking in
+    // (and, via the sale gate, selling) on those dates. Checked before
+    // the open-record check so the answer names the real reason.
+    const unavailable = await checkDayUnavailable(target._id, new Date(), target.name);
+    if (unavailable.unavailable) {
+      res.status(403).json({ error: unavailable.error, code: unavailable.code });
+      return;
+    }
+
     const open = await Attendance.findOne({ staffId: target._id, clockOutAt: null })
       .sort({ clockInAt: -1 });
     if (open) {
@@ -555,7 +565,7 @@ export async function getMyAttendance(req, res) {
       return;
     }
     const { start, end } = dayBounds();
-    const [open, today] = await Promise.all([
+    const [open, today, leaveStatus] = await Promise.all([
       populateRecord(
         Attendance.findOne({ staffId: req.user.userId, clockOutAt: null }).sort({ clockInAt: -1 })
       ),
@@ -563,11 +573,15 @@ export async function getMyAttendance(req, res) {
         Attendance.find({ staffId: req.user.userId, clockInAt: { $gte: start, $lt: end } })
           .sort({ clockInAt: -1 })
       ),
+      getDayStatus(req.user.userId, new Date()),
     ]);
     res.json({
       isBranchLogin: false,
       open: open ? presentRecord(open) : null,
       today: today.map((record) => presentRecord(record)),
+      // Today's leave/off state for the My clock card: off or on leave
+      // means no clock-in is offered (the server blocks it anyway).
+      leaveStatus,
       // The self-service state machine in one field: clocked-in (incl.
       // stale) => only Clock Out; not-clocked-in => only Clock In.
       clock: presentClockStatus(open || null),
@@ -631,6 +645,13 @@ export async function getAttendanceToday(req, res) {
       .sort({ name: 1 })
       .lean();
 
+    // Leave / off-day state for the board date, in one query: approved
+    // leave and off days are roster statuses of their own, not absences.
+    const leaveByStaff = await getDayStatusesByStaff(
+      rosterStaff.map((member) => member._id),
+      start
+    );
+
     const latestByStaff = new Map();
     const openByStaff = new Map();
     for (const record of presented) {
@@ -648,17 +669,28 @@ export async function getAttendanceToday(req, res) {
       const memberBranchId = member.branchId
         ? String(member.branchId._id || member.branchId)
         : null;
+      // Leave / off beats "not in yet": someone on approved leave or
+      // off today is not absent — they are On leave / Off, and they do
+      // not count in the not-in total. A record still wins (they did
+      // clock in, e.g. leave starting tomorrow).
+      const leaveStatus = leaveByStaff.get(String(member._id)) || null;
+      const status = !record
+        ? leaveStatus
+          ? leaveStatus.kind === 'on-leave'
+            ? 'on-leave'
+            : 'off'
+          : 'not-in'
+        : record.isOpen
+          ? record.status
+          : 'present';
       return {
         staffId: String(member._id),
         staffName: member.name,
         staffRole: member.role,
         branchId: memberBranchId,
         branchName: member.branchId?.name,
-        status: !record
-          ? 'not-in'
-          : record.isOpen
-            ? record.status
-            : 'present',
+        status,
+        leaveStatus,
         record,
         // Current clock state vs their assigned branch (an open record
         // elsewhere / stale shows as such, not as "in").
@@ -682,7 +714,11 @@ export async function getAttendanceToday(req, res) {
         inNow: presented.filter((r) => r.isOpen && r.status === 'still-clocked-in').length,
         present: presented.filter((r) => !r.isOpen).length,
         missingClockOut: presented.filter((r) => r.status === 'missing-clock-out').length,
+        // Leave/off days are excluded from the absence count: they have
+        // their own totals, so "not in yet" means "expected and absent".
         notIn: roster.filter((entry) => entry.status === 'not-in').length,
+        off: roster.filter((entry) => entry.status === 'off').length,
+        onLeave: roster.filter((entry) => entry.status === 'on-leave').length,
       },
       scope: scope.kind,
     });

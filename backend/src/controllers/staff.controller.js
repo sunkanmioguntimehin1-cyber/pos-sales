@@ -8,6 +8,7 @@ import { respondWithError } from '../utils/respondWithError.js';
 import { parsePagination, paginationMeta } from '../utils/pagination.js';
 import { logActivity } from '../services/activity.service.js';
 import { getClockStatusesByStaff } from '../services/clockGate.service.js';
+import { getDayStatusesByStaff } from '../services/leave.service.js';
 import { hasAnyBranchAccess, ownBranchId } from '../services/reportScope.service.js';
 import {
   pinLockStatus,
@@ -98,7 +99,7 @@ const BRANCH_LOGIN_ERROR =
  * `rolesMap` also attaches the display name and badge colour for the role key
  * stored on the record, so the whole staff list is labelled in one pass.
  */
-function toPublicStaff(s, rolesMap, { includeContact = true, clock } = {}) {
+function toPublicStaff(s, rolesMap, { includeContact = true, clock, leaveStatus } = {}) {
   const branch = s.branchId && typeof s.branchId === 'object' && s.branchId.name
     ? s.branchId
     : null;
@@ -129,6 +130,11 @@ function toPublicStaff(s, rolesMap, { includeContact = true, clock } = {}) {
     // matching clock action. Undefined on write responses, which do not
     // read attendance.
     ...(clock ? { clock } : {}),
+    // Today's leave/off state (leave.service.js shape): approved leave
+    // or an off day. The POS picker treats it as not selectable even
+    // when the clock state would otherwise allow a sale, and the server
+    // sale gate blocks it too. Undefined on write responses.
+    ...(leaveStatus ? { leaveStatus } : {}),
     createdAt: s.createdAt,
   };
 }
@@ -248,11 +254,20 @@ export async function getStaff(req, res) {
       { branchId: branchId && branchId !== 'all' ? branchId : undefined }
     );
 
+    // Today's leave/off state per person, in one query — the POS picker
+    // shows Off / On leave and disables those rows, and the attendance
+    // till does the same for clock-in.
+    const leaveByStaff = await getDayStatusesByStaff(
+      staff.map((member) => member._id),
+      new Date()
+    );
+
     res.json({
       staff: staff.map((member) =>
         toPublicStaff(member, rolesMap, {
           includeContact,
           clock: clockByStaff.get(String(member._id)),
+          leaveStatus: leaveByStaff.get(String(member._id)) || undefined,
         })
       ),
       pagination: paginationMeta(pagination, total),
@@ -280,8 +295,12 @@ export async function getStaffMember(req, res) {
     const clockByStaff = await getClockStatusesByStaff([staff._id], {
       branchId: staff.branchId?._id || staff.branchId || undefined,
     });
+    const leaveByStaff = await getDayStatusesByStaff([staff._id], new Date());
     res.json({
-      staff: toPublicStaff(staff, rolesMap, { clock: clockByStaff.get(String(staff._id)) }),
+      staff: toPublicStaff(staff, rolesMap, {
+        clock: clockByStaff.get(String(staff._id)),
+        leaveStatus: leaveByStaff.get(String(staff._id)) || undefined,
+      }),
     });
   } catch (error) {
     respondWithError(res, error, { context: 'Get staff member error', message: 'Failed to get staff' });

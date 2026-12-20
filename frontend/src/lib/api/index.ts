@@ -36,7 +36,12 @@ export {
 export {
   attendanceApi, type AttendanceRecord, type AttendanceStatus, type AttendanceToday,
   type AttendanceRosterEntry, type ClockData, type AttendanceHistoryParams,
+  type LeaveDayStatus,
 } from './attendance';
+export {
+  leaveApi, type LeaveSetting, type LeaveBalance, type LeaveRequest,
+  type LeaveRequestStatus, type OffDay, type LeaveCalendarEntry, WEEKDAYS,
+} from './leave';
 export {
   activityApi, type ActivityEntry, type ActivityParams, ACTIVITY_TYPE_LABELS,
 } from './activity';

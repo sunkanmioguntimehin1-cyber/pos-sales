@@ -10,5 +10,8 @@ export { Customer } from './customer.model.js';
 export { Order } from './order.model.js';
 export { SupportTicket } from './supportTicket.model.js';
 export { Attendance } from './attendance.model.js';
+export { LeaveSetting } from './leaveSetting.model.js';
+export { LeaveRequest } from './leaveRequest.model.js';
+export { OffDay } from './offDay.model.js';
 export { ActivityLog } from './activityLog.model.js';
 export { RoleDeleteRequest } from './roleDeleteRequest.model.js';
