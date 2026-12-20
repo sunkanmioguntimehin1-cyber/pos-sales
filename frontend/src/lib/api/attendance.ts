@@ -1,8 +1,10 @@
 import api from './axios';
 import type { PaginationMeta } from './pagination';
 import type { StaffClockStatus } from './staff';
+import type { LeaveDayStatus } from './leave';
 
 export type { StaffClockStatus };
+export type { LeaveDayStatus };
 
 export type AttendanceStatus = 'present' | 'still-clocked-in' | 'missing-clock-out';
 
@@ -51,7 +53,10 @@ export interface AttendanceRosterEntry {
   staffRole: string;
   branchId: string | null;
   branchName?: string;
-  status: AttendanceStatus | 'not-in';
+  /** 'off' = weekly/ad-hoc off day, 'on-leave' = approved leave — neither counts as absent. */
+  status: AttendanceStatus | 'not-in' | 'off' | 'on-leave';
+  /** Today's leave/off state for this member, or null when available. */
+  leaveStatus?: LeaveDayStatus | null;
   record: AttendanceRecord | null;
   /** Current clock state vs the member's assigned branch. */
   clock: StaffClockStatus;
@@ -61,7 +66,7 @@ export interface AttendanceToday {
   date: string;
   records: AttendanceRecord[];
   roster: AttendanceRosterEntry[];
-  summary: { inNow: number; present: number; missingClockOut: number; notIn: number };
+  summary: { inNow: number; present: number; missingClockOut: number; notIn: number; off: number; onLeave: number };
   scope: 'all' | 'branch' | 'own';
 }
 
@@ -111,6 +116,8 @@ export const attendanceApi = {
         isBranchLogin: boolean;
         open: AttendanceRecord | null;
         today: AttendanceRecord[];
+        /** Today's leave/off state for the My clock card (null = available). */
+        leaveStatus?: LeaveDayStatus | null;
         clock: StaffClockStatus;
       }>('/api/attendance/me')
       .then((res) => res.data),

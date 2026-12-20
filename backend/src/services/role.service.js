@@ -24,6 +24,7 @@ const MID_ADMIN_PERMISSIONS = [
   'staff:view',
   'reports:view',
   'attendance:view', 'attendance:manage',
+  'leave:manage', 'leave:apply',
   // Raise/track support tickets for their branch; triage (all branches)
   // is admin/super-admin (`support:manage`) only.
   'support:create', 'support:view-own',
@@ -91,7 +92,9 @@ export const DEFAULT_ROLES = [
       'branches:view', 'branches:manage',
       'staff:view',
       'reports:view',
+      'accounting:view', 'expenses:manage',
       'attendance:view', 'attendance:manage',
+      'leave:manage', 'leave:apply',
       'support:create', 'support:view-own',
     ],
     locationBound: false,
@@ -121,10 +124,16 @@ export const DEFAULT_ROLES = [
       'branches:view',
       // Own clock in/out and own attendance history (scoped server-side).
       'attendance:view',
+      // Apply for own leave and mark own off days.
+      'leave:apply',
       // Reports, scoped server-side to their own sales only (see
       // reportScope.service.js): a cashier's default view is "My report"
       // and they cannot select another member of staff or branch.
       'reports:view',
+      // Own sales only in Accounting (server-scoped to self): a cashier's
+      // P&L is their own sales less their own recorded expenses — they
+      // hold no expenses:manage, so they record none.
+      'accounting:view',
       // Report issues / customer product requests, and track the branch's
       // tickets (branch-scoped server-side).
       'support:create', 'support:view-own',
@@ -165,6 +174,10 @@ export const DEFAULT_ROLES = [
       // reportScope.service.js): branch forced to its branch, staff
       // filter limited to staff of that branch.
       'reports:view',
+      // Its branch's books only (server-scoped to its branch): P&L, tax,
+      // cash & bank and journal for the branch. No expenses:manage — a
+      // branch login records no expenses.
+      'accounting:view',
       // Raise issues / customer product requests for this branch and track
       // them (only this branch's tickets are visible server-side).
       'support:create', 'support:view-own',
@@ -238,6 +251,8 @@ export async function ensureRoles() {
   await grantBranchScopingPermissions();
   await grantAttendancePermissions();
   await grantReportsPermissions();
+  await grantAccountingPermissions();
+  await grantLeavePermissions();
 
   return created;
 }
@@ -334,6 +349,56 @@ async function grantReportsPermissions() {
     branch: ['reports:view'],
   };
   for (const [key, permissions] of Object.entries(grants)) {
+    await Role.updateOne({ key }, { $addToSet: { permissions: { $each: permissions } } });
+  }
+}
+
+/**
+ * Accounting is likewise a baseline capability — a manager records
+ * expenses and reads the books, a branch login reads its branch's books,
+ * a cashier reads only their own sales — so the built-in roles are topped
+ * up additively on boot, exactly like Support/Attendance above. This
+ * grants the permissions on a database seeded before Accounting existed,
+ * including a default role an admin has otherwise customised. Custom roles
+ * are never modified; `accounting:manage` (chart renames/deletes,
+ * backfill, journal reversals) stays with admin / super admin only —
+ * it is in ALL_PERMISSIONS, so the system roles and `administrator`
+ * hold it and it is never granted here.
+ */
+/**
+ * Leave & off days is a baseline capability — every staff member must be
+ * able to apply for their own leave and mark their own off days, and
+ * admin/manager must be able to set allowances and approve/reject — so
+ * the built-in roles are topped up additively on boot (`$addToSet`,
+ * nothing else touched). This grants the permissions on a database seeded
+ * before Leave existed, including a default role an admin has otherwise
+ * customised. Custom roles are never modified; `leave:manage` stays with
+ * admin / super admin / manager only — it is in ALL_PERMISSIONS, so the
+ * system roles and `administrator` hold it and it is never granted here
+ * beyond the built-in manager/mid-admin defaults.
+ */
+async function grantLeavePermissions() {
+  const grants = {
+    cashier: ['leave:apply'],
+    manager: ['leave:manage', 'leave:apply'],
+    'mid-admin': ['leave:manage', 'leave:apply'],
+    administrator: ['leave:manage', 'leave:apply'],
+  };
+  for (const [key, permissions] of Object.entries(grants)) {
+    await Role.updateOne({ key }, { $addToSet: { permissions: { $each: permissions } } });
+  }
+}
+
+async function grantAccountingPermissions() {
+  const grants = {
+    cashier: ['accounting:view'],
+    branch: ['accounting:view'],
+    manager: ['accounting:view', 'expenses:manage'],
+    'mid-admin': [],
+    administrator: ['accounting:view', 'accounting:manage', 'expenses:manage'],
+  };
+  for (const [key, permissions] of Object.entries(grants)) {
+    if (permissions.length === 0) continue;
     await Role.updateOne({ key }, { $addToSet: { permissions: { $each: permissions } } });
   }
 }

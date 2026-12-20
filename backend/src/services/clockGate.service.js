@@ -1,5 +1,6 @@
 import { Attendance } from '../models/attendance.model.js';
 import { Branch } from '../models/branch.model.js';
+import { checkDayUnavailable } from './leave.service.js';
 
 /**
  * The clock state machine behind selling (and refunding).
@@ -223,6 +224,16 @@ export async function checkClockGate({
   const records = await getOpenRecordsByStaff([staffId], { branchId, now });
   const record = records.get(String(staffId)) || null;
   const clock = presentClockStatus(record, { branchId, now });
+
+  // Leave / off day beats the clock state: approved leave and off days
+  // block clocking in AND selling on those dates, even for someone who
+  // somehow still holds an open record. The clock-in handler enforces
+  // the same rule (see attendance.controller.js), so the gate and the
+  // picker can never disagree.
+  const unavailable = await checkDayUnavailable(staffId, now, name);
+  if (unavailable.unavailable) {
+    return { ok: false, status: 403, code: unavailable.code, error: unavailable.error, clock };
+  }
 
   if (clock.isValidForSale) {
     return { ok: true, record, clock };

@@ -18,6 +18,7 @@ import { isEmailConfigured, sendReceiptEmail } from '../utils/mailer.js';
 import { logActivity } from '../services/activity.service.js';
 import { checkClockGate } from '../services/clockGate.service.js';
 import { resolveReportScope } from '../services/reportScope.service.js';
+import { postSaleJournalForOrder, postReversalJournalForOrder } from '../services/accounting.service.js';
 
 function generateOrderNumber() {
   const date = new Date();
@@ -997,6 +998,23 @@ export async function createOrder(req, res) {
       );
     }
 
+    // Accounting: post the sale journal (Debit Cash/Bank/POS, Credit Sales
+    // Income + Tax Payable, Debit COGS / Credit Inventory). Best-effort
+    // like the movement log — a journal failure must never lose a sale;
+    // the backfill endpoint re-posts any sale journal that is missing.
+    try {
+      await postSaleJournalForOrder(order);
+    } catch (error) {
+      console.error(
+        `❌ Accounting journal failed for order ${order.orderNumber} (${order._id}):`,
+        error.message
+      );
+      warnings.push(
+        'Sale saved, but the accounting journal could not be posted. ' +
+        'Run the Accounting backfill to post it.'
+      );
+    }
+
     // Activity log: the seller of record, order ref and total. An
     // idempotent replay returns earlier and never reaches here, so a
     // retried sale is not logged twice.
@@ -1352,6 +1370,29 @@ export async function updateOrderStatus(req, res) {
       }
     }
 
+    // Accounting: a refund/cancel reverses the sale journal (every line
+    // swaps debit/credit, so P&L, tax owed and cash unwind exactly); a
+    // pending order completing posts its sale journal for the first time.
+    // Best-effort like the movement log — the status change stands and
+    // the backfill re-posts any missing journal.
+    const accountingWarnings = [];
+    try {
+      if (RESTOCKING_STATUSES.has(status)) {
+        await postReversalJournalForOrder(order, { type: status, actorId: req.user?.userId });
+      } else if (status === 'completed' && previousStatus === 'pending') {
+        await postSaleJournalForOrder(order);
+      }
+    } catch (error) {
+      console.error(
+        `❌ Accounting journal failed for order ${order.orderNumber} (${order._id}):`,
+        error.message
+      );
+      accountingWarnings.push(
+        'Order status saved, but the accounting journal could not be posted. ' +
+        'Run the Accounting backfill to post it.'
+      );
+    }
+
     await logActivity({
       req,
       branchId: order.branchId?._id || order.branchId,
@@ -1369,7 +1410,7 @@ export async function updateOrderStatus(req, res) {
       metadata: { total: order.total, previousStatus, status },
     });
 
-    res.json({ order });
+    res.json({ order, ...(accountingWarnings.length > 0 ? { warnings: accountingWarnings } : {}) });
   } catch (error) {
     respondWithError(res, error, { context: 'Update order status error', message: 'Failed to update order status' });
   }

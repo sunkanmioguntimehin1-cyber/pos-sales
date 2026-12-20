@@ -5,7 +5,7 @@ import { useAuthStore } from '@/store/authStore';
 import {
   IconDashboard, IconOrders, IconProducts, IconCategories, IconInventory,
   IconCustomers, IconReports, IconSettings, IconPOS, IconStore, IconUser,
-  IconShield, IconChevronRight, IconX, IconUpload, IconSupport, IconClock, IconActivity,
+  IconShield, IconChevronRight, IconX, IconUpload, IconSupport, IconClock, IconActivity, IconBank,
 } from '@/components/ui/Icons';
 import { can, canAny } from '@/lib/auth/can';
 import { useSupportCounts } from '@/lib/hooks/useSupport';
@@ -49,6 +49,7 @@ const nav: NavItem[] = [
   { id: 'customers',  label: 'Customers',    Icon: IconCustomers, permission: 'customers:view' },
   { id: 'support',    label: 'Support',      Icon: IconSupport, permissions: ['support:view-own', 'support:manage'] },
   { id: 'reports',    label: 'Reports',      Icon: IconReports, permission: 'reports:view' },
+  { id: 'accounting', label: 'Accounting',   Icon: IconBank, permission: 'accounting:view' },
   { section: 'Configuration' },
   { id: 'branches',   label: 'Branches',     Icon: IconStore, permission: 'branches:view' },
   { id: 'staff',      label: 'Staff',        Icon: IconUser, permission: 'staff:view' },
@@ -57,6 +58,10 @@ const nav: NavItem[] = [
   // only — `activity:view` seeds only on the system roles and the API
   // re-checks the role.
   { id: 'attendance', label: 'Attendance',   Icon: IconClock, permission: 'attendance:view' },
+  // Leave & off days live on the Attendance screen (Leave panel); this
+  // is a shortcut to it for anyone who can apply for leave or manage it.
+  // Branch logins reach the read-only calendar via Attendance instead.
+  { id: 'leave',      label: 'Leave & Off Days', railLabel: 'Leave', Icon: IconClock, permissions: ['leave:apply', 'leave:manage'] },
   { id: 'activity',   label: 'Staff Activity', railLabel: 'Activity', Icon: IconActivity, permission: 'activity:view' },
   { id: 'roles',      label: 'Roles & Permissions', railLabel: 'Roles', Icon: IconShield, permission: 'staff:view' },
   { id: 'settings',   label: 'Settings',     Icon: IconSettings },
