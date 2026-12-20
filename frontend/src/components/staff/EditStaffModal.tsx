@@ -33,7 +33,9 @@ export function EditStaffModal({ isOpen, onClose, onEdit, staff }: EditStaffModa
       role: staff.role,
       phone: staff.phone,
       password: '',
+      confirmPassword: '',
       pin: '',
+      confirmPin: '',
       status: staff.status,
       // A staff record with no branch (not yet backfilled) must show the head
       // office rather than an empty select, which would read as "not chosen".

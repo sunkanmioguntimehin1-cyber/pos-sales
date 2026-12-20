@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Modal } from '@/components/ui/Modal';
 import { IconUser, IconLock } from '@/components/ui/Icons';
+import { PasswordField } from '@/components/shared/PasswordField';
 import { Staff } from '@/components/staff/types';
 import { useVerifyPin } from '@/lib/hooks/useStaff';
 import { useCan } from '@/lib/auth/can';
@@ -335,10 +336,10 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
               non-credential name/id tells browsers and password managers this
               is a transient staff PIN, not a saved account password to fill in.
             */}
-            <input
+            <PasswordField
               id="staff-pin-entry"
               name="staff-pin-entry"
-              type="password"
+              toggleLabel="passcode"
               inputMode="numeric"
               autoComplete="one-time-code"
               autoCorrect="off"

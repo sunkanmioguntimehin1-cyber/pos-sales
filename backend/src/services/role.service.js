@@ -121,6 +121,10 @@ export const DEFAULT_ROLES = [
       'branches:view',
       // Own clock in/out and own attendance history (scoped server-side).
       'attendance:view',
+      // Reports, scoped server-side to their own sales only (see
+      // reportScope.service.js): a cashier's default view is "My report"
+      // and they cannot select another member of staff or branch.
+      'reports:view',
       // Report issues / customer product requests, and track the branch's
       // tickets (branch-scoped server-side).
       'support:create', 'support:view-own',
@@ -157,6 +161,10 @@ export const DEFAULT_ROLES = [
       // in/out at the till (staff select + their passcode). The branch
       // login itself never clocks in.
       'attendance:view',
+      // Reports for its branch only, scoped server-side (see
+      // reportScope.service.js): branch forced to its branch, staff
+      // filter limited to staff of that branch.
+      'reports:view',
       // Raise issues / customer product requests for this branch and track
       // them (only this branch's tickets are visible server-side).
       'support:create', 'support:view-own',
@@ -229,6 +237,7 @@ export async function ensureRoles() {
   await grantSupportPermissions();
   await grantBranchScopingPermissions();
   await grantAttendancePermissions();
+  await grantReportsPermissions();
 
   return created;
 }
@@ -301,6 +310,28 @@ async function grantAttendancePermissions() {
     manager: ['attendance:view', 'attendance:manage'],
     'mid-admin': ['attendance:view', 'attendance:manage'],
     administrator: ['attendance:view', 'attendance:manage'],
+  };
+  for (const [key, permissions] of Object.entries(grants)) {
+    await Role.updateOne({ key }, { $addToSet: { permissions: { $each: permissions } } });
+  }
+}
+
+/**
+ * Reports are a baseline capability — a cashier needs their own sales
+ * report and a branch login its branch report — so the built-in roles
+ * are topped up additively on boot, exactly like Support/Attendance
+ * above. This grants `reports:view` on a database seeded before Reports
+ * were opened to those roles, including a default role an admin has
+ * otherwise customised. Custom roles are never modified; to deny a group
+ * report access, move them onto a custom role without this permission.
+ * The permission only opens the Reports screen: every report's data is
+ * still scoped server-side (see reportScope.service.js), so a cashier
+ * sees only their own sales and a branch login only its branch.
+ */
+async function grantReportsPermissions() {
+  const grants = {
+    cashier: ['reports:view'],
+    branch: ['reports:view'],
   };
   for (const [key, permissions] of Object.entries(grants)) {
     await Role.updateOne({ key }, { $addToSet: { permissions: { $each: permissions } } });

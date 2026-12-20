@@ -109,7 +109,9 @@ export function StaffScreen() {
       // Both are hashed server-side; an admin creating an account needs to
       // actually set them, otherwise the member can never sign in.
       password: data.password || undefined,
+      confirmPassword: data.confirmPassword || undefined,
       pin: data.pin || undefined,
+      confirmPin: data.confirmPin || undefined,
       role: data.role,
       status: data.status,
       // An empty select means "not chosen", which the backend reads as the
@@ -136,8 +138,8 @@ export function StaffScreen() {
         email: data.email,
         phone: data.phone,
         // Empty strings are dropped: sending '' would hash an empty password.
-        ...(data.password ? { password: data.password } : {}),
-        ...(data.pin ? { pin: data.pin } : {}),
+        ...(data.password ? { password: data.password, confirmPassword: data.confirmPassword } : {}),
+        ...(data.pin ? { pin: data.pin, confirmPin: data.confirmPin } : {}),
         role: data.role,
         status: data.status,
         // Always sent, even when empty: this is how someone is moved back to

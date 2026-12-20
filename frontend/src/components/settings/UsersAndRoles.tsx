@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { IconPlus, IconEdit, IconTrash, IconCheck, IconX } from '@/components/ui/Icons';
+import { PasswordField } from '@/components/shared/PasswordField';
 import { Staff, StaffFormData } from '@/components/staff/types';
 
 interface UsersAndRolesProps {
@@ -22,6 +23,10 @@ const roleLabels: Record<string, string> = {
 export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
   const [isAdding, setIsAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  // Confirm entry for the PIN below; kept outside formData because it is
+  // never saved — it only has to match `pin` while one is being set.
+  const [confirmPin, setConfirmPin] = useState('');
+  const [formError, setFormError] = useState('');
   const [formData, setFormData] = useState<StaffFormData>({
     name: '',
     email: '',
@@ -40,12 +45,25 @@ export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
       pin: '',
       status: 'active',
     });
+    setConfirmPin('');
+    setFormError('');
     setIsAdding(false);
     setEditingId(null);
   };
 
+  /** A PIN being set must be typed twice and match; blank keeps the old one. */
+  const pinMatches = () => {
+    if (!formData.pin) return true;
+    if (formData.pin !== confirmPin) {
+      setFormError('Passcodes do not match');
+      return false;
+    }
+    return true;
+  };
+
   const handleAdd = () => {
     if (!formData.name || !formData.email) return;
+    if (!pinMatches()) return;
     
     const newStaff: Staff = {
       id: String(Date.now()),
@@ -71,12 +89,16 @@ export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
       phone: s.phone,
       status: s.status,
     });
+    // PIN is never carried into the edit form; confirm goes with it.
+    setConfirmPin('');
+    setFormError('');
     setEditingId(id);
     setIsAdding(false);
   };
 
   const handleUpdate = () => {
     if (!editingId || !formData.name || !formData.email) return;
+    if (!pinMatches()) return;
     
     onUpdate(staff.map(s => {
       if (s.id === editingId) {
@@ -175,13 +197,24 @@ export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
             </div>
             <div>
               <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">PIN {editingId !== null && '(leave blank to keep)'}</label>
-              <input
-                type="password"
+              <PasswordField
+                toggleLabel="passcode"
                 maxLength={6}
                 value={formData.pin}
                 onChange={e => setFormData({ ...formData, pin: e.target.value })}
                 className="w-full h-9 px-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-[var(--primary)]"
                 placeholder="****"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-widest text-subtle mb-1.5">Confirm PIN</label>
+              <PasswordField
+                toggleLabel="passcode"
+                maxLength={6}
+                value={confirmPin}
+                onChange={e => setConfirmPin(e.target.value)}
+                className="w-full h-9 px-3 bg-[var(--card)] border border-[var(--border-strong)] rounded-lg text-[var(--text)] text-[13px] outline-none focus:border-[var(--primary)]"
+                placeholder="Re-enter PIN"
               />
             </div>
             <div>
@@ -196,6 +229,9 @@ export function UsersAndRoles({ staff, onUpdate }: UsersAndRolesProps) {
               </select>
             </div>
           </div>
+          {formError && (
+            <div className="text-[12px] text-[var(--danger)] font-medium mb-4">{formError}</div>
+          )}
           <div className="flex justify-end gap-2">
             <button
               onClick={resetForm}

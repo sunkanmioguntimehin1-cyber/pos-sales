@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import toast from "react-hot-toast";
 import { useResetPassword, useVerifyResetToken } from "@/lib/hooks";
-import { IconLock, IconEye } from "@/components/ui/Icons";
+import { IconLock } from "@/components/ui/Icons";
+import { PasswordField } from "@/components/shared/PasswordField";
 
 function ResetPasswordForm() {
   const router = useRouter();
@@ -17,8 +18,6 @@ function ResetPasswordForm() {
 
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [formError, setFormError] = useState("");
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -43,7 +42,7 @@ function ResetPasswordForm() {
     }
 
     try {
-      await resetPassword.mutateAsync({ token, password });
+      await resetPassword.mutateAsync({ token, password, confirmPassword });
       toast.success("Password reset successfully. You can now sign in.");
       router.replace("/login");
     } catch {
@@ -121,57 +120,31 @@ function ResetPasswordForm() {
 
             <div>
               <label htmlFor="password" className="form-label">New password</label>
-              <div className="relative">
-                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-subtle">
-                  <IconLock size={15} />
-                </span>
-                <input
-                  id="password"
-                  type={showPassword ? "text" : "password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="input h-11 pl-10 pr-10"
-                  placeholder="Enter a new password"
-                  autoComplete="new-password"
-                  autoFocus
-                  minLength={6}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-subtle transition-colors hover:text-[var(--text)]"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                >
-                  <IconEye size={15} />
-                </button>
-              </div>
+              <PasswordField
+                id="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="input h-11 pl-10"
+                placeholder="Enter a new password"
+                autoComplete="new-password"
+                autoFocus
+                minLength={6}
+                leftIcon={<IconLock size={15} />}
+              />
             </div>
 
             <div>
               <label htmlFor="confirmPassword" className="form-label">Confirm new password</label>
-              <div className="relative">
-                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-subtle">
-                  <IconLock size={15} />
-                </span>
-                <input
-                  id="confirmPassword"
-                  type={showConfirmPassword ? "text" : "password"}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="input h-11 pl-10 pr-10"
-                  placeholder="Re-enter your new password"
-                  autoComplete="new-password"
-                  minLength={6}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowConfirmPassword((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-subtle transition-colors hover:text-[var(--text)]"
-                  aria-label={showConfirmPassword ? "Hide password" : "Show password"}
-                >
-                  <IconEye size={15} />
-                </button>
-              </div>
+              <PasswordField
+                id="confirmPassword"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="input h-11 pl-10"
+                placeholder="Re-enter your new password"
+                autoComplete="new-password"
+                minLength={6}
+                leftIcon={<IconLock size={15} />}
+              />
             </div>
 
             <button type="submit" disabled={resetPassword.isPending} className="btn btn-primary btn-lg mt-2 w-full">

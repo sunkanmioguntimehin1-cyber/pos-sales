@@ -17,6 +17,7 @@ import { presentPaymentMethods } from './store.controller.js';
 import { isEmailConfigured, sendReceiptEmail } from '../utils/mailer.js';
 import { logActivity } from '../services/activity.service.js';
 import { checkClockGate } from '../services/clockGate.service.js';
+import { resolveReportScope } from '../services/reportScope.service.js';
 
 function generateOrderNumber() {
   const date = new Date();
@@ -166,7 +167,7 @@ const emptySummary = () => ({
 async function summariseOrders(filter) {
   const match = { ...filter, status: 'completed' };
   // Aggregation does not cast query strings the way find() does.
-  for (const key of ['branchId', 'customerId']) {
+  for (const key of ['branchId', 'customerId', 'staffId']) {
     if (typeof match[key] === 'string' && mongoose.isValidObjectId(match[key])) {
       match[key] = new mongoose.Types.ObjectId(match[key]);
     }
@@ -256,7 +257,7 @@ async function summariseOrders(filter) {
 
 export async function getOrders(req, res) {
   try {
-    const { status, branchId, customerId, startDate, endDate, paymentMethod, search } = req.query;
+    const { status, branchId, customerId, staffId, startDate, endDate, paymentMethod, search } = req.query;
     const wantSummary = req.query.summary === '1' || req.query.summary === 'true';
 
     const pagination = parsePagination(req.query);
@@ -308,6 +309,22 @@ export async function getOrders(req, res) {
     // Powers the Purchase History panel on a customer record.
     if (customerId && customerId !== 'all') {
       filter.customerId = customerId;
+    }
+
+    // Staff dimension (Reports + Sales): the seller of record. Scope is
+    // enforced by resolveReportScope — a scoped staff member is forced to
+    // themselves whatever they ask for, a branch login to staff of its
+    // branch, and an any-branch caller may name any seller (or all). The
+    // same filter feeds the summary, so revenue/transactions match the
+    // listed sales. Unknown staff ids 404; a branch+staff pair that
+    // disagrees 400s (see reportScope.service.js for the rulebook).
+    const reportScope = await resolveReportScope(req, { branchId, staffId });
+    if (reportScope.error) {
+      res.status(reportScope.status).json({ error: reportScope.error });
+      return;
+    }
+    if (reportScope.scope.staffId) {
+      filter.staffId = reportScope.scope.staffId;
     }
 
     if (startDate || endDate) {
@@ -373,6 +390,11 @@ export async function getOrders(req, res) {
     res.json({
       orders,
       pagination: paginationMeta(pagination, total),
+      // The scope actually applied (branch/staff, forced or chosen), so
+      // the UI can label the report with what it really shows — a scoped
+      // caller whose filter was overridden sees the enforced scope here,
+      // not the filter they asked for.
+      scope: reportScope.scope,
       ...(wantSummary ? { summary } : {}),
     });
   } catch (error) {

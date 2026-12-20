@@ -8,6 +8,7 @@ import { respondWithError } from '../utils/respondWithError.js';
 import { parsePagination, paginationMeta } from '../utils/pagination.js';
 import { logActivity } from '../services/activity.service.js';
 import { getClockStatusesByStaff } from '../services/clockGate.service.js';
+import { hasAnyBranchAccess, ownBranchId } from '../services/reportScope.service.js';
 import {
   pinLockStatus,
   recordPinFailure,
@@ -197,6 +198,18 @@ export async function getStaff(req, res) {
       filter.branchId = branchId;
     }
 
+    // Branch scoping for the staff list itself (Reports staff picker,
+    // POS attribution picker, Dashboard headcount): a caller without
+    // `pos:any-branch` — cashier, branch login, scoped custom role —
+    // only ever sees staff of their own branch. Without this, a branch
+    // login asking for the Reports staff picker could enumerate every
+    // other branch's staff by name. Scope wins over the query: asking
+    // for another branch still returns only the caller's own branch.
+    // Any-branch callers (manager/admin/super admin) are unaffected.
+    if (!hasAnyBranchAccess(req)) {
+      filter.branchId = await ownBranchId(req);
+    }
+
     if (search) {
       const nameOrEmail = [
         { name: { $regex: search, $options: 'i' } },
@@ -277,7 +290,7 @@ export async function getStaffMember(req, res) {
 
 export async function createStaff(req, res) {
   try {
-    const { name, email, phone, password, pin, role, status, branchId } = req.body;
+    const { name, email, phone, password, confirmPassword, pin, confirmPin, role, status, branchId } = req.body;
 
     if (!name || !role) {
       res.status(400).json({ error: 'Name and role are required' });
@@ -293,6 +306,23 @@ export async function createStaff(req, res) {
 
     if (pin && !isValidPin(pin)) {
       res.status(400).json({ error: PIN_FORMAT_ERROR });
+      return;
+    }
+
+    // A password/PIN is only accepted when typed twice and matching — the
+    // form sends both halves, and a direct API call cannot skip the check.
+    if (password) {
+      if (typeof password !== 'string' || password.length < 6) {
+        res.status(400).json({ error: 'Password must be at least 6 characters' });
+        return;
+      }
+      if (password !== confirmPassword) {
+        res.status(400).json({ error: 'Passwords do not match' });
+        return;
+      }
+    }
+    if (pin && pin !== confirmPin) {
+      res.status(400).json({ error: 'Passcodes do not match' });
       return;
     }
 
@@ -360,10 +390,27 @@ export async function createStaff(req, res) {
 export async function updateStaff(req, res) {
   try {
     const { staffId } = req.params;
-    const { name, email, phone, password, pin, role, status, branchId } = req.body;
+    const { name, email, phone, password, confirmPassword, pin, confirmPin, role, status, branchId } = req.body;
 
     if (pin && !isValidPin(pin)) {
       res.status(400).json({ error: PIN_FORMAT_ERROR });
+      return;
+    }
+
+    // Same confirm rule as creation, but only for a credential actually
+    // being changed — a blank edit leaves the current one alone.
+    if (password) {
+      if (typeof password !== 'string' || password.length < 6) {
+        res.status(400).json({ error: 'Password must be at least 6 characters' });
+        return;
+      }
+      if (password !== confirmPassword) {
+        res.status(400).json({ error: 'Passwords do not match' });
+        return;
+      }
+    }
+    if (pin && pin !== confirmPin) {
+      res.status(400).json({ error: 'Passcodes do not match' });
       return;
     }
 
@@ -508,10 +555,15 @@ export async function updateStaff(req, res) {
 export async function resetStaffPin(req, res) {
   try {
     const { staffId } = req.params;
-    const { pin } = req.body;
+    const { pin, confirmPin } = req.body;
 
     if (!isValidPin(pin)) {
       res.status(400).json({ error: PIN_FORMAT_ERROR });
+      return;
+    }
+
+    if (pin !== confirmPin) {
+      res.status(400).json({ error: 'Passcodes do not match' });
       return;
     }
 
@@ -710,10 +762,15 @@ export async function verifyPin(req, res) {
  */
 export async function setMyPin(req, res) {
   try {
-    const { pin, currentPin } = req.body;
+    const { pin, currentPin, confirmPin } = req.body;
 
     if (!isValidPin(pin)) {
       res.status(400).json({ error: PIN_FORMAT_ERROR });
+      return;
+    }
+
+    if (pin !== confirmPin) {
+      res.status(400).json({ error: 'Passcodes do not match' });
       return;
     }
 
@@ -778,10 +835,15 @@ export async function setMyPin(req, res) {
  */
 export async function changeMyPassword(req, res) {
   try {
-    const { currentPassword, newPassword } = req.body;
+    const { currentPassword, newPassword, confirmPassword } = req.body;
 
     if (typeof newPassword !== 'string' || newPassword.length < 6) {
       res.status(400).json({ error: 'New password must be at least 6 characters' });
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      res.status(400).json({ error: 'Passwords do not match' });
       return;
     }
 

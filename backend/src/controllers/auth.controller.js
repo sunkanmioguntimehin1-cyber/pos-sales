@@ -266,6 +266,7 @@ export async function resetPassword(req, res) {
   try {
     const token = typeof req.body?.token === 'string' ? req.body.token : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const confirmPassword = typeof req.body?.confirmPassword === 'string' ? req.body.confirmPassword : '';
 
     if (!token || !password) {
       res.status(400).json({ error: 'Token and new password are required' });
@@ -275,6 +276,11 @@ export async function resetPassword(req, res) {
     // Same minimum as staff creation / admin password change (6 characters).
     if (password.length < 6) {
       res.status(400).json({ error: 'Password must be at least 6 characters' });
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      res.status(400).json({ error: 'Passwords do not match' });
       return;
     }
 
