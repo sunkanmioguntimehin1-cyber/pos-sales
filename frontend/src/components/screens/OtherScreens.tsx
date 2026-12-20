@@ -1,12 +1,14 @@
 "use client";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import toast from "react-hot-toast";
 import { PaymentMethodSettings } from "@/components/settings/PaymentMethodSettings";
 import {
   useOrders, useProducts, useCustomers, useStaff,
   useStore, useUpdateStore,
   useSetMyPin, useChangeMyPassword, getOrderStaffName,
 } from "@/lib/hooks";
+import { leaveApi, WEEKDAYS } from "@/lib/api";
 import { branchesApi } from "@/lib/api/branches";
 import { useCan } from "@/lib/auth/can";
 import { useAuthStore } from "@/store/authStore";
@@ -768,12 +770,16 @@ function SecuritySettings() {
   );
 }
 
-export function SettingsScreen() {
-  const [activeTab, setActiveTab] = useState("store");
+export function SettingsScreen({ initialTab }: { initialTab?: string } = {}) {
+  const [activeTab, setActiveTab] = useState(initialTab ?? "store");
   const { data: store, isLoading: storeLoading } = useStore();
   const updateStore = useUpdateStore();
-  const { has } = useCan();
+  const { has, isSuperAdmin } = useCan();
   const canManageSettings = has("settings:manage");
+  // Leave rules live here, not in the Leave panel — and only for super
+  // admin / admin holding `leave:manage`. Everyone else never sees the
+  // tab at all; the server enforces the same rule on the API.
+  const canManageLeave = has("leave:manage") || isSuperAdmin;
   // Uncontrolled-with-seed: `null` means "still showing the server value".
   // The old useEffect-to-setState pair caused an extra render on every load.
   const [storeNameOverride, setStoreNameOverride] = useState<string | null>(null);
@@ -827,6 +833,7 @@ export function SettingsScreen() {
     { id: "store", label: "Store Info" },
     { id: "tax", label: "Tax Settings" },
     { id: "discount", label: "Discount" },
+    ...(canManageLeave ? [{ id: "leave", label: "Leave" }] : []),
     { id: "payment", label: "Payment Methods" },
     { id: "receipts", label: "Receipts" },
     { id: "integrations", label: "Integrations" },
@@ -1115,6 +1122,8 @@ export function SettingsScreen() {
           </>
         )}
 
+        {activeTab === "leave" && canManageLeave && <LeaveSettings />}
+
         {activeTab === "payment" && <PaymentMethodSettings />}
 
         {activeTab === "receipts" && (
@@ -1216,5 +1225,281 @@ export function SettingsScreen() {
         {activeTab === "security" && <SecuritySettings />}
       </div>
     </div>
+  );
+}
+function leaveErrorMessage(error: unknown, fallback: string): string {
+  const data = (error as { response?: { data?: { error?: string } } })?.response?.data;
+  return data?.error || fallback;
+}
+
+/**
+ * Leave rules (Settings → Leave). The store default and per-staff
+ * overrides for annual and sick leave days and weekly off days. Unpaid
+ * leave has no limit — approval still required. Super admin /
+ * admin with `leave:manage` only — the tab itself is hidden for
+ * everyone else, and the server enforces the permission on GET/PUT
+ * /api/leave/settings.
+ *
+ * Approvals are NOT here: they stay in the Leave panel's Requests tab.
+ * What is set here takes effect immediately: the next balance, clock-in
+ * gate and calendar read all use the effective rules.
+ */
+function LeaveSettings() {
+  const queryClient = useQueryClient();
+  const [storeAnnual, setStoreAnnual] = useState(21);
+  const [storeSick, setStoreSick] = useState(10);
+  const [storeOffDays, setStoreOffDays] = useState<number[]>([]);
+  const [overrideStaffId, setOverrideStaffId] = useState("");
+  const [overrideAnnual, setOverrideAnnual] = useState(21);
+  const [overrideSick, setOverrideSick] = useState(10);
+  const [overrideOffDays, setOverrideOffDays] = useState<number[]>([]);
+  const [initialised, setInitialised] = useState(false);
+
+  const settingsQuery = useQuery({
+    queryKey: ["leave-settings"],
+    queryFn: () => leaveApi.getSettings(),
+  });
+  const { data: staff = [] } = useStaff({ status: "active", limit: 500 });
+
+  const settings = settingsQuery.data;
+
+  // Seed the store-default form once, from the server.
+  if (settings && !initialised) {
+    setInitialised(true);
+    setStoreAnnual(settings.storeDefault.allowances?.annual ?? settings.storeDefault.annualDaysAllowed);
+    setStoreSick(settings.storeDefault.allowances?.sick ?? 10);
+    setStoreOffDays(settings.storeDefault.offDays);
+  }
+
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ["leave-settings"] });
+    queryClient.invalidateQueries({ queryKey: ["leave-balance"] });
+    queryClient.invalidateQueries({ queryKey: ["leave-calendar"] });
+    queryClient.invalidateQueries({ queryKey: ["attendance-today"] });
+    queryClient.invalidateQueries({ queryKey: ["staff"] });
+  };
+
+  const saveStoreDefault = useMutation({
+    mutationFn: () =>
+      leaveApi.setSetting({
+        annualDaysAllowed: storeAnnual,
+        allowances: { annual: storeAnnual, sick: storeSick },
+        offDays: storeOffDays,
+      }),
+    onSuccess: (setting) => {
+      const annual = setting.allowances?.annual ?? setting.annualDaysAllowed;
+      const sick = setting.allowances?.sick;
+      toast.success(
+        `Store leave default saved: ${annual} annual, ${sick ?? "—"} sick days/year` +
+          (setting.offDays.length
+            ? `, off ${setting.offDayNames.join(", ")}`
+            : ", no weekly off days")
+      );
+      invalidate();
+    },
+    onError: (error) => toast.error(leaveErrorMessage(error, "Could not save leave settings")),
+  });
+
+  const saveOverride = useMutation({
+    mutationFn: () =>
+      leaveApi.setSetting({
+        staffId: overrideStaffId,
+        annualDaysAllowed: overrideAnnual,
+        allowances: { annual: overrideAnnual, sick: overrideSick },
+        offDays: overrideOffDays,
+      }),
+    onSuccess: (setting) => {
+      const annual = setting.allowances?.annual ?? setting.annualDaysAllowed;
+      const sick = setting.allowances?.sick;
+      toast.success(
+        `Leave rules saved for ${setting.staffName}: ${annual} annual, ${sick ?? "—"} sick days/year` +
+          (setting.offDays.length ? `, off ${setting.offDayNames.join(", ")}` : "")
+      );
+      invalidate();
+    },
+    onError: (error) => toast.error(leaveErrorMessage(error, "Could not save leave rules")),
+  });
+
+  const toggleDay = (days: number[], day: number, set: (next: number[]) => void) =>
+    set(days.includes(day) ? days.filter((d) => d !== day) : [...days, day].sort());
+
+  const overrides = useMemo(() => settings?.overrides ?? [], [settings]);
+
+  return (
+    <>
+      <div
+        className="font-extrabold text-base mb-0.5"
+        style={{ color: "var(--text)" }}
+      >
+        Leave
+      </div>
+      <div className="text-xs mb-5" style={{ color: "var(--text-muted)" }}>
+        How many leave days staff get each year, per type, and which weekdays are their
+        regular off days. Staff without their own rules follow the store default.
+        Unpaid leave has no limit — approval still required. Cancelling one off day
+        never changes these rules — it only affects that date.
+      </div>
+
+      {settingsQuery.isLoading ? (
+        <div className="text-sm" style={{ color: "var(--text-muted)" }}>
+          Loading…
+        </div>
+      ) : (
+        <>
+          <SectionBar title="Store default" className="mb-4" />
+          <div className="flex flex-col gap-2 mb-6">
+            <label className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
+              Annual leave days allowed
+              <input
+                type="number"
+                className="input w-20"
+                min={0}
+                max={365}
+                value={storeAnnual}
+                onChange={(e) => setStoreAnnual(Number(e.target.value))}
+                aria-label="Store default annual leave days"
+              />
+            </label>
+            <label className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
+              Sick leave days allowed
+              <input
+                type="number"
+                className="input w-20"
+                min={0}
+                max={365}
+                value={storeSick}
+                onChange={(e) => setStoreSick(Number(e.target.value))}
+                aria-label="Store default sick leave days"
+              />
+            </label>
+            <p className="text-[12.5px] text-muted">
+              Unpaid leave: No limit — approval still required.
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {WEEKDAYS.map((day) => (
+                <button
+                  key={day.value}
+                  type="button"
+                  onClick={() => toggleDay(storeOffDays, day.value, setStoreOffDays)}
+                  aria-pressed={storeOffDays.includes(day.value)}
+                  className={`rounded-full px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
+                    storeOffDays.includes(day.value)
+                      ? "bg-[var(--primary)] text-white"
+                      : "bg-[var(--surface-2)] text-muted"
+                  }`}
+                >
+                  {day.label.slice(0, 3)}
+                </button>
+              ))}
+              <span className="self-center text-[11.5px] text-subtle">weekly off day(s)</span>
+            </div>
+            <div>
+              <button
+                className="btn btn-secondary btn-sm"
+                disabled={saveStoreDefault.isPending}
+                onClick={() => saveStoreDefault.mutate()}
+              >
+                {saveStoreDefault.isPending ? "Saving…" : "Save store default"}
+              </button>
+            </div>
+            {settings?.storeDefault.setByName && (
+              <p className="text-[11.5px] text-subtle">
+                Last set by {settings.storeDefault.setByName}
+                {settings.storeDefault.setAt
+                  ? ` on ${new Date(settings.storeDefault.setAt).toLocaleDateString()}`
+                  : ""}
+                .
+              </p>
+            )}
+          </div>
+
+          <SectionBar title="Per-staff override" className="mb-4" />
+          <div className="flex flex-col gap-2">
+            <div className="grid gap-2 sm:grid-cols-3">
+              <select
+                className="input"
+                value={overrideStaffId}
+                onChange={(e) => setOverrideStaffId(e.target.value)}
+                aria-label="Staff member for leave override"
+              >
+                <option value="">Select staff…</option>
+                {staff.map((member) => (
+                  <option key={member.id} value={member.id}>
+                    {member.name}
+                  </option>
+                ))}
+              </select>
+              <label className="flex items-center gap-2 text-[12.5px] text-muted">
+                Annual
+                <input
+                  type="number"
+                  className="input w-20"
+                  min={0}
+                  max={365}
+                  value={overrideAnnual}
+                  onChange={(e) => setOverrideAnnual(Number(e.target.value))}
+                  aria-label="Override annual leave days"
+                />
+              </label>
+              <label className="flex items-center gap-2 text-[12.5px] text-muted">
+                Sick
+                <input
+                  type="number"
+                  className="input w-20"
+                  min={0}
+                  max={365}
+                  value={overrideSick}
+                  onChange={(e) => setOverrideSick(Number(e.target.value))}
+                  aria-label="Override sick leave days"
+                />
+              </label>
+            </div>
+            <p className="text-[12.5px] text-muted">
+              Unpaid leave: No limit — approval still required.
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {WEEKDAYS.map((day) => (
+                <button
+                  key={day.value}
+                  type="button"
+                  onClick={() => toggleDay(overrideOffDays, day.value, setOverrideOffDays)}
+                  aria-pressed={overrideOffDays.includes(day.value)}
+                  className={`rounded-full px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
+                    overrideOffDays.includes(day.value)
+                      ? "bg-[var(--primary)] text-white"
+                      : "bg-[var(--surface-2)] text-muted"
+                  }`}
+                >
+                  {day.label.slice(0, 3)}
+                </button>
+              ))}
+              <span className="self-center text-[11.5px] text-subtle">weekly off day(s)</span>
+            </div>
+            <div>
+              <button
+                className="btn btn-secondary btn-sm"
+                disabled={!overrideStaffId || saveOverride.isPending}
+                onClick={() => saveOverride.mutate()}
+              >
+                {saveOverride.isPending ? "Saving…" : "Save override"}
+              </button>
+            </div>
+            {overrides.length > 0 && (
+              <div className="flex flex-col gap-1 text-[12.5px] text-muted">
+                {overrides.map((override) => (
+                  <div key={override.id}>
+                    <span className="font-semibold text-[var(--text)]">{override.staffName}</span> —{" "}
+                    {override.allowances?.annual ?? override.annualDaysAllowed} annual
+                    {override.allowances?.sick !== undefined && `, ${override.allowances.sick} sick`} days/year
+                    {override.offDays.length > 0 && `, off ${override.offDayNames.join(", ")}`}
+                    {override.setByName && ` (set by ${override.setByName})`}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </>
   );
 }

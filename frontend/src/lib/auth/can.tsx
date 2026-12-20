@@ -28,6 +28,23 @@ export function canAny(user: { permissions?: PermissionKey[] } | null | undefine
   return permissions.some((permission) => can(user, permission));
 }
 
+/**
+ * Settings-visibility rule (single source of truth — Sidebar and the
+ * dashboard guard both use this): Settings opens ONLY for
+ * - a super admin: the immutable system roles `super-admin` / `admin`
+ *   (see isSuperAdmin), OR
+ * - the `administrator` role (the "Admin" default role), OR
+ * - anyone holding the `settings:manage` permission.
+ * Everyone else sees no Settings entry and gets an "Only admins can open
+ * Settings" message if they reach the tab directly. The server re-checks
+ * on every settings API call; this only hides the entry.
+ */
+export function canOpenSettings(
+  user: { role?: string; permissions?: PermissionKey[] } | null | undefined
+): boolean {
+  return isSuperAdmin(user) || user?.role === 'administrator' || can(user, 'settings:manage');
+}
+
 /** Hook form of `can`, so a component re-renders when the signed-in user changes. */
 export function useCan() {
   const user = useAuthStore((state) => state.user);

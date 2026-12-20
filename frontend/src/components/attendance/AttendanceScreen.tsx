@@ -111,7 +111,7 @@ function errorMessage(error: unknown, fallback: string): string {
   return data?.error || fallback;
 }
 
-export function AttendanceScreen() {
+export function AttendanceScreen({ onGoToSettings }: { onGoToSettings?: () => void } = {}) {
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
   const isBranchLogin = user?.role === 'branch';
@@ -533,7 +533,7 @@ export function AttendanceScreen() {
       </div>
 
       {/* Leave & off days */}
-      <LeavePanel />
+      <LeavePanel onGoToSettings={onGoToSettings} />
 
       {/* Today board */}
       <div className="card overflow-x-auto">

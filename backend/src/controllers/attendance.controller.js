@@ -13,6 +13,19 @@ import {
   startOfLocalDay,
 } from '../services/clockGate.service.js';
 import { checkDayUnavailable, getDayStatus, getDayStatusesByStaff } from '../services/leave.service.js';
+import { notifyBranchAdmins } from '../services/notification.service.js';
+
+/** "08:02" from a Date, for notification text. */
+const clockTime = (date) =>
+  new Date(date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+
+/** "9h 29m" from a duration in minutes, for clock-out notifications. */
+const workedLabel = (minutes) => {
+  const total = Math.max(0, Math.round(minutes || 0));
+  const hours = Math.floor(total / 60);
+  const mins = total % 60;
+  return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
+};
 import { respondWithError } from '../utils/respondWithError.js';
 import { parsePagination, paginationMeta } from '../utils/pagination.js';
 import {
@@ -373,8 +386,11 @@ export async function clockIn(req, res) {
 
     // Leave / off day: approved leave and off days block clocking in
     // (and, via the sale gate, selling) on those dates. Checked before
-    // the open-record check so the answer names the real reason.
-    const unavailable = await checkDayUnavailable(target._id, new Date(), target.name);
+    // the open-record check so the answer names the real reason. `now`
+    // is passed as both the date and the current time so a half-day
+    // leave blocks only its half.
+    const now = new Date();
+    const unavailable = await checkDayUnavailable(target._id, now, target.name, now);
     if (unavailable.unavailable) {
       res.status(403).json({ error: unavailable.error, code: unavailable.code });
       return;
@@ -428,6 +444,23 @@ export async function clockIn(req, res) {
           : {}),
       },
     });
+
+    // Notify the branch admins / super admins that this staff member
+    // clocked in. Best-effort (notifyBranchAdmins never throws) and
+    // after the record is saved, so a notification failure can never
+    // lose a clock-in. The actor never notifies themselves.
+    await notifyBranchAdmins(
+      branch.branchId,
+      {
+        type: 'attendance.clock_in',
+        title: `${target.name} clocked in`,
+        body: `${target.name} clocked in at ${branch.branchName} — ${clockTime(record.clockInAt)}`,
+        link: '/dashboard?section=attendance',
+        entityType: 'attendance',
+        entityId: String(record._id),
+      },
+      { excludeStaffId: target._id }
+    );
 
     const presented = await presentById(record._id);
     res.status(201).json({
@@ -545,6 +578,23 @@ export async function clockOut(req, res) {
           : {}),
       },
     });
+
+    // Notify the branch admins / super admins, with the hours worked.
+    // Best-effort and after the record is saved — same guarantee as
+    // clock-in above. Manual corrections do not notify: only a staff
+    // member's own clock in/out is an event worth telling admins about.
+    await notifyBranchAdmins(
+      open.branchId,
+      {
+        type: 'attendance.clock_out',
+        title: `${target.name} clocked out`,
+        body: `${target.name} clocked out at ${presented.branchName || 'their branch'} — ${clockTime(open.clockOutAt)} (${workedLabel(open.durationMinutes)} worked)`,
+        link: '/dashboard?section=attendance',
+        entityType: 'attendance',
+        entityId: String(open._id),
+      },
+      { excludeStaffId: target._id }
+    );
 
     res.json({ record: presented, clock: presentClockStatus(null, { branchId }) });
   } catch (error) {

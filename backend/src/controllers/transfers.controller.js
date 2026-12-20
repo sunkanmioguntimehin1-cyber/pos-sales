@@ -11,6 +11,7 @@ import {
 } from '../services/stock.service.js';
 import { recordMovementsReliably, transferRef } from '../services/stockLog.service.js';
 import { logActivity } from '../services/activity.service.js';
+import { notifyOne, notifyBranchAdmins } from '../services/notification.service.js';
 
 const TRANSFER_STATUSES = ['pending', 'completed', 'cancelled', 'failed'];
 const REQUEST_STATUSES = ['pending', 'approved', 'rejected', 'cancelled'];
@@ -43,6 +44,21 @@ function normalizeSizeInput(value) {
 
 /** Display label, e.g. "Ring (Size 7)"; unsized lines stay plain. */
 const sizedLabel = (name, size) => (size ? `${name} (Size ${size})` : name);
+
+/**
+ * Short one-line summary of transfer lines for notification text —
+ * the first line in full, the rest counted, never one notification
+ * per item: "2× Gold Ring (Size 7)" or "2× Gold Ring (Size 7) + 3 more lines".
+ */
+const transferLinesSummary = (items) => {
+  const parts = (items || []).map((line) => {
+    const name = line.productId?.name || 'stock';
+    return `${line.quantity}× ${sizedLabel(name, line.size)}`;
+  });
+  if (parts.length === 0) return 'stock';
+  if (parts.length === 1) return parts[0];
+  return `${parts[0]} + ${parts.length - 1} more line${parts.length - 1 === 1 ? '' : 's'}`;
+};
 
 /**
  * Collapses duplicate lines for the same product+size into one.
@@ -347,6 +363,23 @@ export async function createTransfer(req, res) {
           totalQuantity: lines.reduce((sum, line) => sum + line.quantity, 0),
         },
       });
+
+      // Notify the admins / super admins of both branches — stock left
+      // one shelf and landed on another, so both sides are told. One
+      // notification per transfer, never per line. Best-effort and
+      // after the transfer is saved; the actor never notifies themselves.
+      await notifyBranchAdmins(
+        [fromBranchId, toBranchId],
+        {
+          type: 'transfer.created',
+          title: `Stock transferred: ${transfer.fromBranchId?.name || 'a branch'} → ${transfer.toBranchId?.name || 'another branch'}`,
+          body: `${req.user.name} transferred ${transferLinesSummary(transfer.items)} from ${transfer.fromBranchId?.name || 'a branch'} to ${transfer.toBranchId?.name || 'another branch'}`,
+          link: '/dashboard?section=transfers',
+          entityType: 'stockTransfer',
+          entityId: String(transfer._id),
+        },
+        { excludeStaffId: req.user?.userId }
+      );
     }
 
     res.status(result.status).json(result.body);
@@ -779,6 +812,22 @@ export async function createTransferRequest(req, res) {
       metadata: { fromBranchId, fromBranchName: fromBranch.name, productName: product.name, quantity, size: size || undefined },
     });
 
+    // Notify the source branch's admins / super admins — they are the
+    // ones who decide this request. Best-effort; the requester never
+    // notifies themselves.
+    await notifyBranchAdmins(
+      fromBranchId,
+      {
+        type: 'transfer.requested',
+        title: `Transfer requested: ${sizedLabel(product.name, size)} → ${toBranch.name}`,
+        body: `${req.user.name} requested a transfer of ${quantity}× ${sizedLabel(product.name, size)} from ${fromBranch.name} to ${toBranch.name}`,
+        link: '/dashboard?section=transfers',
+        entityType: 'transferRequest',
+        entityId: String(request._id),
+      },
+      { excludeStaffId: req.user?.userId }
+    );
+
     res.status(201).json({
       request: await populateRequest(request),
       ...(available < quantity
@@ -960,6 +1009,38 @@ export async function approveTransferRequest(req, res) {
       },
     });
 
+    // The stock has moved: tell the requester, and the source branch's
+    // other admins. Best-effort; the approver never notifies themselves.
+    // `result.body.transfer` is populated, so branch names come from it.
+    const moved = result.body.transfer;
+    const movedFrom = moved.fromBranchId?.name || 'the source branch';
+    const movedTo = moved.toBranchId?.name || 'the destination branch';
+    const approvedSummary = `${request.quantity}× ${sizedLabel(request.productName || 'stock', request.size)} from ${movedFrom} to ${movedTo}`;
+    if (request.requestedBy) {
+      await notifyOne({
+        recipientId: request.requestedBy,
+        branchId: request.toBranchId,
+        type: 'transfer.approved',
+        title: 'Your transfer request was approved',
+        body: `Your request for ${approvedSummary} was approved by ${req.user.name} — the stock has moved`,
+        link: '/dashboard?section=transfers',
+        entityType: 'transferRequest',
+        entityId: String(request._id),
+      });
+    }
+    await notifyBranchAdmins(
+      request.fromBranchId,
+      {
+        type: 'transfer.approved',
+        title: `Transfer approved: ${sizedLabel(request.productName || 'stock', request.size)} → ${movedTo}`,
+        body: `${req.user.name} approved a transfer of ${approvedSummary}`,
+        link: '/dashboard?section=transfers',
+        entityType: 'transferRequest',
+        entityId: String(request._id),
+      },
+      { excludeStaffId: req.user?.userId }
+    );
+
     res.json({ request: await populateRequest(request), transfer: result.body.transfer });
   } catch (error) {
     respondWithError(res, error, { context: 'Approve transfer request error', message: 'Failed to approve transfer request' });
@@ -1018,6 +1099,25 @@ export async function rejectTransferRequest(req, res) {
         reason,
       },
     });
+
+    // Tell the requester, with the reason — same pattern as a rejected
+    // leave request. Best-effort; the decider never notifies themselves.
+    if (request.requestedBy && String(request.requestedBy) !== String(req.user?.userId)) {
+      const [fromBranch, toBranch] = await Promise.all([
+        Branch.findById(request.fromBranchId).select('name').lean(),
+        Branch.findById(request.toBranchId).select('name').lean(),
+      ]);
+      await notifyOne({
+        recipientId: request.requestedBy,
+        branchId: request.toBranchId,
+        type: 'transfer.rejected',
+        title: 'Your transfer request was rejected',
+        body: `Your request for ${request.quantity}× ${sizedLabel(request.productName || 'stock', request.size)} from ${fromBranch?.name || 'the source branch'} to ${toBranch?.name || 'your branch'} was rejected by ${req.user.name} — ${reason}`,
+        link: '/dashboard?section=transfers',
+        entityType: 'transferRequest',
+        entityId: String(request._id),
+      });
+    }
 
     res.json({ request: await populateRequest(request) });
   } catch (error) {

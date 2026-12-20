@@ -19,7 +19,7 @@ import { RolesScreen } from '@/components/roles/RolesScreen';
 import { ReportsScreen, SettingsScreen, AccountingScreen } from '@/components/screens/OtherScreens';
 import { useAuthStore } from '@/store/authStore';
 import { useActiveBranchStore } from '@/store/activeBranchStore';
-import { can, canAny } from '@/lib/auth/can';
+import { can, canAny, canOpenSettings } from '@/lib/auth/can';
 import type { PermissionKey } from '@/lib/api/roles';
 import { IconShield } from '@/components/ui/Icons';
 
@@ -85,7 +85,34 @@ export default function DashboardPage() {
   // The Shell owns the active tab internally and exposes no setter, so
   // "Open register" remounts it on the POS tab (collapse state is external
   // and survives; only the tab changes).
-  const [shellMount, setShellMount] = useState<{ key: number; tab: string }>({ key: 0, tab: 'dashboard' });
+  // Notification links are /dashboard?section=<tab> — open that tab on
+  // arrival (e.g. clicking a clock-in notification opens Attendance).
+  // Derived in the state initialiser (not an effect) so there is no
+  // cascading render; unknown sections are ignored (dashboard default).
+  // The query is stripped so a refresh does not re-trigger the navigation.
+  const [shellMount, setShellMount] = useState<{ key: number; tab: string }>(() => {
+    const fallback = { key: 0, tab: 'dashboard' };
+    if (typeof window === 'undefined') return fallback;
+    const section = new URLSearchParams(window.location.search).get('section');
+    if (!section) return fallback;
+    const knownTabs = [
+      'dashboard', 'pos', 'orders', 'products', 'categories', 'inventory',
+      'transfers', 'customers', 'support', 'reports', 'accounting',
+      'branches', 'staff', 'attendance', 'leave', 'activity', 'roles',
+      'settings',
+    ];
+    if (!knownTabs.includes(section)) return fallback;
+    window.history.replaceState(null, '', '/dashboard');
+    return { key: 0, tab: section };
+  });
+  // Which Settings tab to open when navigating there from elsewhere
+  // (e.g. the Leave panel's "Settings → Leave" link). Lives on the page
+  // so it survives the Shell remount that changes tabs.
+  const [settingsTab, setSettingsTab] = useState<string | undefined>(undefined);
+  const goToSettingsTab = (tab: string) => {
+    setSettingsTab(tab);
+    setShellMount((m) => ({ key: m.key + 1, tab: 'settings' }));
+  };
 
   useEffect(() => {
     if (!token) {
@@ -105,6 +132,29 @@ export default function DashboardPage() {
         const anyPermission = TAB_PERMISSION_ANY[active];
         if (anyPermission && !canAny(user, anyPermission)) {
           return <AccessDenied tab={active} />;
+        }
+        // Settings is admin-only: super admin (system roles), the
+        // `administrator` role, or a holder of `settings:manage`
+        // (see canOpenSettings). Non-admins never see the sidebar entry;
+        // this blocks the tab even if tab state is set to it directly.
+        // Staff change their own password from the Topbar user menu
+        // instead ("Change password"), not from Settings → Security.
+        if (active === 'settings' && !canOpenSettings(user)) {
+          return (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--card)] px-6 py-16 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--input-bg)] text-subtle">
+                <IconShield size={22} />
+              </div>
+              <div>
+                <div className="text-[15px] font-bold text-[var(--text)]">Only admins can open Settings</div>
+                <p className="mx-auto mt-1 max-w-sm text-[13px] text-muted">
+                  Settings is only for super admins, administrators, and roles with the
+                  settings permission. To change your own password, use Change password
+                  in the account menu at the top right.
+                </p>
+              </div>
+            </div>
+          );
         }
         // Inventory is hidden for branch logins (they see stock units via
         // Products and their branch dashboard); block the tab even if tab
@@ -134,11 +184,11 @@ export default function DashboardPage() {
             />
           );
           case 'staff':      return <StaffScreen />;
-          case 'attendance': return <AttendanceScreen />;
-          case 'leave':      return <AttendanceScreen />;
+          case 'attendance': return <AttendanceScreen onGoToSettings={() => goToSettingsTab('leave')} />;
+          case 'leave':      return <AttendanceScreen onGoToSettings={() => goToSettingsTab('leave')} />;
           case 'activity':   return <ActivityScreen />;
           case 'roles':      return <RolesScreen />;
-          case 'settings':   return <SettingsScreen />;
+          case 'settings':   return <SettingsScreen initialTab={settingsTab} />;
           default:           return <DashboardScreen onOpenRegister={() => setShellMount((m) => ({ key: m.key + 1, tab: 'pos' }))} />;
         }
       }}
