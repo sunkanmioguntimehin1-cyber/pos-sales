@@ -316,6 +316,16 @@ export async function updateStore(req, res) {
           store.settings.discount.rate = rate;
         }
       }
+      // Security settings. Only the manager passcode-reset toggle lives
+      // here for now; a missing `security` object on a document seeded
+      // before it existed is created by the assignment below.
+      if (isPlainObject(settings.security)) {
+        if (typeof settings.security.managersMayResetPasscodes === 'boolean') {
+          if (!store.settings.security) store.settings.security = {};
+          store.settings.security.managersMayResetPasscodes =
+            settings.security.managersMayResetPasscodes;
+        }
+      }
       // Payment methods merge field by field like the rest of settings, so
       // a partial payload (e.g. only the cash toggle) leaves the configured
       // banks/terminals — and any not-yet-migrated legacy flags — untouched.

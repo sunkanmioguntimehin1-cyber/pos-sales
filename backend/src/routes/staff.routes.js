@@ -19,10 +19,12 @@ router.put('/me/password', changeMyPassword);
 router.get('/:staffId', requirePermission('staff:view'), getStaffMember);
 router.put('/:staffId', requirePermission('staff:manage'), updateStaff);
 // Admin set/reset of a POS passcode (forgotten, or never set). No current
-// passcode needed — `staff:manage` plus the controller's role ceiling (you
-// cannot reset someone who outranks you; resetting yourself is allowed) are
-// the authority. Declared after `/me/pin` so "me" is never read as an id.
-router.put('/:staffId/pin', requirePermission('staff:manage'), resetStaffPin);
+// passcode needed. No permission guard here on purpose: the controller is
+// the authority — `staff:manage` holders reset under the role ceiling, and
+// managers reset only when the store toggle "Managers may reset staff
+// passcodes" is ON, only for staff in their own branch, never for admins.
+// Declared after `/me/pin` so "me" is never read as an id.
+router.put('/:staffId/pin', resetStaffPin);
 router.delete('/:staffId', requirePermission('staff:manage'), deleteStaff);
 
 export default router;

@@ -41,6 +41,19 @@ const staffSchema = new Schema(
     // is stored (never the raw token); cleared after use or expiry.
     resetPasswordToken: { type: String },
     resetPasswordExpires: { type: Date },
+
+    /**
+     * Token version: bumped on every login-password change (see
+     * auth.controller / staff.controller / branches.controller). JWTs carry
+     * the version they were issued at and authMiddleware rejects a token
+     * whose version no longer matches, so changing a password cancels all
+     * existing logins immediately instead of leaving them valid for the
+     * token's remaining 7 days. Passcode (POS PIN) changes do NOT bump it —
+     * a PIN is not a JWT login, so resetting one must not sign anyone out.
+     * Defaults to 0, which is also what a pre-existing token (issued before
+     * this field existed, carrying no version claim) compares as.
+     */
+    tokenVersion: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

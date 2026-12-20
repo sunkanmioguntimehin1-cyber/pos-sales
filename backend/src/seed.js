@@ -1,6 +1,7 @@
 import { writeSync } from 'fs';
 import bcrypt from 'bcryptjs';
 import { Staff } from './models/staff.model.js';
+import { Store } from './models/store.model.js';
 
 /**
  * Development-only bootstrap defaults. The password is in the public source
@@ -107,6 +108,28 @@ export async function seedAdmin() {
     });
 
     console.log(`Seeded admin user: ${email}`);
+  } catch (error) {
+    console.error('Seed error:', error);
+  }
+}
+
+/**
+ * Creates the Store document on a fresh database, with the schema
+ * defaults only (tax 8.25%, "selling prices include tax" on). Without
+ * it, the first sale on a fresh database reads no Store at all and
+ * records ₦0 tax — `createOrder` treats a missing document as
+ * "prices exclude tax" and the POS tax toggle defaults off. Idempotent:
+ * an existing Store is never touched, so saved settings (including a
+ * deliberate "prices exclude tax") are never overwritten. The Settings
+ * screen's create-on-read is the backstop for databases that predate
+ * this seed; boot seeding means the first sale is already correct.
+ */
+export async function seedStore() {
+  try {
+    const existing = await Store.countDocuments();
+    if (existing > 0) return;
+    await Store.create({});
+    console.log('Seeded store with default settings (tax 8.25%, selling prices include tax)');
   } catch (error) {
     console.error('Seed error:', error);
   }

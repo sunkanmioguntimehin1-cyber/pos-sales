@@ -1,5 +1,6 @@
 import { Role } from '../models/role.model.js';
 import { ALL_PERMISSIONS } from '../constants/permissions.js';
+import { logActivity } from './activity.service.js';
 
 /**
  * Everything the store runs on, minus the ability to define roles and minus
@@ -210,6 +211,10 @@ export async function ensureRoles() {
         isSystem: true,
         color: defaults.color,
       };
+      // Read first: the update below re-applies ALL_PERMISSIONS, so the
+      // pre-update set is what tells us which permissions were actually
+      // new for this system role (seeded before they existed).
+      const before = await Role.findOne({ key: defaults.key }).select('permissions _id').lean();
       const result = await Role.updateOne(
         { key: defaults.key },
         {
@@ -219,6 +224,25 @@ export async function ensureRoles() {
         { upsert: true }
       );
       created += result.upsertedCount ?? 0;
+      // A system role seeded before a permission existed gains it here;
+      // log what was actually new so the activity log shows the grant.
+      if (!result.upsertedCount) {
+        const missing = ALL_PERMISSIONS.filter(
+          (permission) => !(before?.permissions ?? []).includes(permission)
+        );
+        if (missing.length > 0) {
+          await logActivity({
+            actorName: 'System (boot)',
+            actorRole: 'system',
+            type: 'role.permissions_granted',
+            summary: `Boot top-up: granted ${missing.join(', ')} to system role "${defaults.key}"`,
+            entityType: 'role',
+            entityId: before?._id,
+            entityRef: defaults.key,
+            metadata: { roleKey: defaults.key, permissions: missing, source: 'system-role' },
+          });
+        }
+      }
       continue;
     }
 
@@ -258,6 +282,36 @@ export async function ensureRoles() {
 }
 
 /**
+ * Applies one additive top-up (`$addToSet`, nothing else touched) and logs
+ * what it actually granted to the staff activity log, so an admin can see
+ * which permissions a built-in role gained at boot and when. Only roles
+ * that were missing at least one of the permissions get an entry — a role
+ * that already held them all is already up to date and there is nothing to
+ * report. The actor is the boot process itself (`System (boot)`), not a
+ * person; logActivity never throws, so a failed write cannot stop boot.
+ */
+async function applyAdditiveGrants(grants, source) {
+  for (const [key, permissions] of Object.entries(grants)) {
+    if (permissions.length === 0) continue;
+    const existing = await Role.findOne({ key }).select('permissions _id').lean();
+    if (!existing) continue;
+    const missing = permissions.filter((permission) => !existing.permissions.includes(permission));
+    if (missing.length === 0) continue;
+    await Role.updateOne({ key }, { $addToSet: { permissions: { $each: missing } } });
+    await logActivity({
+      actorName: 'System (boot)',
+      actorRole: 'system',
+      type: 'role.permissions_granted',
+      summary: `Boot top-up: granted ${missing.join(', ')} to role "${key}"`,
+      entityType: 'role',
+      entityId: existing._id,
+      entityRef: key,
+      metadata: { roleKey: key, permissions: missing, source },
+    });
+  }
+}
+
+/**
  * Support is a baseline capability — every staff/branch login must be able
  * to report an issue or a customer product request, and admin must be able
  * to triage — so the built-in roles are topped up additively on boot
@@ -276,9 +330,7 @@ async function grantSupportPermissions() {
     'mid-admin': ['support:create', 'support:view-own'],
     administrator: ['support:create', 'support:view-own', 'support:manage'],
   };
-  for (const [key, permissions] of Object.entries(grants)) {
-    await Role.updateOne({ key }, { $addToSet: { permissions: { $each: permissions } } });
-  }
+  await applyAdditiveGrants(grants, 'support');
 }
 
 /**
@@ -300,9 +352,7 @@ async function grantBranchScopingPermissions() {
     'mid-admin': ['transfers:request'],
     administrator: ['transfers:request'],
   };
-  for (const [key, permissions] of Object.entries(grants)) {
-    await Role.updateOne({ key }, { $addToSet: { permissions: { $each: permissions } } });
-  }
+  await applyAdditiveGrants(grants, 'branch-scoping');
 }
 
 /**
@@ -326,9 +376,7 @@ async function grantAttendancePermissions() {
     'mid-admin': ['attendance:view', 'attendance:manage'],
     administrator: ['attendance:view', 'attendance:manage'],
   };
-  for (const [key, permissions] of Object.entries(grants)) {
-    await Role.updateOne({ key }, { $addToSet: { permissions: { $each: permissions } } });
-  }
+  await applyAdditiveGrants(grants, 'attendance');
 }
 
 /**
@@ -348,9 +396,7 @@ async function grantReportsPermissions() {
     cashier: ['reports:view'],
     branch: ['reports:view'],
   };
-  for (const [key, permissions] of Object.entries(grants)) {
-    await Role.updateOne({ key }, { $addToSet: { permissions: { $each: permissions } } });
-  }
+  await applyAdditiveGrants(grants, 'reports');
 }
 
 /**
@@ -384,9 +430,7 @@ async function grantLeavePermissions() {
     'mid-admin': ['leave:manage', 'leave:apply'],
     administrator: ['leave:manage', 'leave:apply'],
   };
-  for (const [key, permissions] of Object.entries(grants)) {
-    await Role.updateOne({ key }, { $addToSet: { permissions: { $each: permissions } } });
-  }
+  await applyAdditiveGrants(grants, 'leave');
 }
 
 async function grantAccountingPermissions() {
@@ -397,10 +441,7 @@ async function grantAccountingPermissions() {
     'mid-admin': [],
     administrator: ['accounting:view', 'accounting:manage', 'expenses:manage'],
   };
-  for (const [key, permissions] of Object.entries(grants)) {
-    if (permissions.length === 0) continue;
-    await Role.updateOne({ key }, { $addToSet: { permissions: { $each: permissions } } });
-  }
+  await applyAdditiveGrants(grants, 'accounting');
 }
 
 function samePermissionSet(a, b) {

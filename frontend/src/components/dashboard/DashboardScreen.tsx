@@ -11,6 +11,8 @@ import {
 } from '@/components/ui/Icons';
 import { SectionCard, StatCard, EmptyState } from '@/components/ui/Card';
 import { AreaChart, BarList } from '@/components/ui/Chart';
+import { TaxIncludedBanner } from '@/components/settings/TaxIncludedBanner';
+import { canOpenSettings, useCan } from '@/lib/auth/can';
 import { useOrders, useProducts, useStaff, useCustomers, getOrderCustomerName, getOrderStaffName, getOrderBranchName } from '@/lib/hooks';
 import { SectionBar } from '@/components/shared/SectionBar';
 import { downloadCsv, datedCsvName } from '@/lib/utils/csv';
@@ -30,7 +32,30 @@ function dayKey(date: Date) {
   return date.toISOString().slice(0, 10);
 }
 
-export function DashboardScreen({ onOpenRegister }: { onOpenRegister?: () => void }) {
+export function DashboardScreen({ onOpenRegister, onGoToSettingsTab }: { onOpenRegister?: () => void; onGoToSettingsTab?: (tab: string) => void }) {
+  const { has, user } = useCan();
+  // The tax banner is for admins only: it points at a Settings toggle a
+  // cashier/manager cannot touch, so they never see it.
+  const showTaxBanner = canOpenSettings(user);
+  // Scope: every KPI below is computed from the four scoped fetches
+  // (orders pinned to the caller's branch and — for staff without
+  // `pos:any-branch` — their own sales; products' stock units to the
+  // caller's branch; staff/customer lists to the caller's branch), so a
+  // branch login sees only its branch and a cashier only their own sales.
+  // The copy names whose figures these are instead of implying
+  // "across your branches" to everyone.
+  const canSeeAllBranches = has('pos:any-branch');
+  const isBranchLogin = user?.role === 'branch';
+  const scopeLabel = canSeeAllBranches
+    ? 'All branches'
+    : isBranchLogin
+      ? 'Your branch'
+      : 'Your sales';
+  const ordersScopeLabel = canSeeAllBranches
+    ? 'Latest activity across your branches'
+    : isBranchLogin
+      ? 'Latest activity at your branch'
+      : 'Your latest sales';
   // Explicit limits: the list endpoints default to 100 rows, so the dashboard
   // asks for the most recent 100 orders by name (labelled below) and enough
   // products/staff/customers that the KPI counts are not silently truncated.
@@ -126,6 +151,12 @@ export function DashboardScreen({ onOpenRegister }: { onOpenRegister?: () => voi
 
   return (
     <div className="flex flex-col gap-5">
+      {/* Tax warning for admins, when the saved setting has "selling prices
+          include tax" OFF. Links to Settings → Tax; dismissal is per user
+          (localStorage, in the banner). */}
+      {showTaxBanner && (
+        <TaxIncludedBanner onReviewTaxSettings={() => onGoToSettingsTab?.('tax')} />
+      )}
       {/* Hero */}
       <section
         className="relative overflow-hidden rounded-2xl p-6 sm:p-7"
@@ -148,7 +179,7 @@ export function DashboardScreen({ onOpenRegister }: { onOpenRegister?: () => voi
             </div>
             <p className="mt-2 text-[13px] text-white/75">
               {completed.length} completed orders · {currency(averageOrder)} average basket
-              {' '}· based on the most recent 100 orders
+              {' '}· {scopeLabel} · based on the most recent 100 orders
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -199,7 +230,7 @@ export function DashboardScreen({ onOpenRegister }: { onOpenRegister?: () => voi
         <StatCard
           label="Customers"
           value={customers.length}
-          hint={`${activeStaff} staff on duty`}
+          hint={canSeeAllBranches ? `${activeStaff} active staff across all branches` : `${activeStaff} active staff at your branch`}
           tone="primary"
           icon={<IconCustomers size={19} />}
           loading={customersLoading}
@@ -236,7 +267,7 @@ export function DashboardScreen({ onOpenRegister }: { onOpenRegister?: () => voi
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <SectionCard
           title="Recent orders"
-          description="Latest activity across your branches"
+          description={ordersScopeLabel}
           className="xl:col-span-2"
         >
           {recentOrders.length ? (

@@ -60,6 +60,11 @@ export async function login(req, res) {
       email: staffMember.email || '',
       name: staffMember.name,
       role: staffMember.role,
+      // Token version at issue time: authMiddleware rejects this token the
+      // moment a password change bumps the stored version, so a changed
+      // password cancels existing logins instead of leaving them valid
+      // for the token's remaining 7 days.
+      tokenVersion: staffMember.tokenVersion ?? 0,
       // Snapshot for display/debugging only: authMiddleware re-reads status,
       // role, branch and permissions from the database on every request, so
       // deactivation or a permission change applies immediately, not when
@@ -292,6 +297,8 @@ export async function resetPassword(req, res) {
     // and unsets the token. Of two concurrent resets with one link, exactly
     // one matches and succeeds; the other finds no token and is rejected.
     // Single-use is therefore enforced by the database, not by timing.
+    // The token version is bumped in the same write, so every JWT issued
+    // before this reset stops working (see authMiddleware).
     const updated = await Staff.findOneAndUpdate(
       {
         resetPasswordToken: hashedToken,
@@ -300,6 +307,7 @@ export async function resetPassword(req, res) {
       },
       {
         $set: { passwordHash },
+        $inc: { tokenVersion: 1 },
         $unset: { resetPasswordToken: '', resetPasswordExpires: '' },
       },
       { new: true }

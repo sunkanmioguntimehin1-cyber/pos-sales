@@ -27,6 +27,10 @@ function toPublicRole(role, memberCount) {
     isSystem: role.isSystem,
     color: role.color,
     createdAt: role.createdAt,
+    // When the role was last edited: the "New permissions" warning on the
+    // Roles screen compares against ALL_PERMISSIONS, and this date tells
+    // the admin how stale the role's set may be.
+    updatedAt: role.updatedAt,
     memberCount,
   };
 }

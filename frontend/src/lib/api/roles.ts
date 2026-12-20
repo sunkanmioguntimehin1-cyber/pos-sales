@@ -102,6 +102,8 @@ export interface Role {
   /** Number of staff currently holding this role, from the list endpoint. */
   memberCount: number;
   createdAt: string;
+  /** Last edit (any save) — the Roles screen shows it beside new-permission warnings. */
+  updatedAt?: string;
 }
 
 /** A role carry-over on a staff member (badge colour + display name) attached at read time. */

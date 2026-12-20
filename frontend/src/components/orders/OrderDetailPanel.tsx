@@ -52,13 +52,25 @@ interface OrderDetailPanelProps {
   isOpen: boolean;
   onClose: () => void;
   order: Order | null;
+  /** The single-order fetch is still running — show a loading state, not a blank panel. */
+  isLoading?: boolean;
+  /**
+   * The single-order fetch failed. `denied` is a 403: the sale exists but
+   * is outside the caller's branch/staff scope, so the panel explains
+   * that instead of showing a blank panel or a bare error.
+   */
+  loadError?: { denied: boolean; message: string } | null;
 }
 
-export function OrderDetailPanel({ isOpen, onClose, order }: OrderDetailPanelProps) {
+export function OrderDetailPanel({ isOpen, onClose, order, isLoading = false, loadError = null }: OrderDetailPanelProps) {
   const { data: store } = useStore();
-  if (!order) return null;
+  if (!isOpen) return null;
+  if (!order && !isLoading && !loadError) return null;
 
   const handlePrint = () => {
+    // The print button only renders when an order is loaded; this is a
+    // type guard, not a branch the UI can reach.
+    if (!order) return;
     const opened = printReceipt({
       storeName: store?.name,
       orderNumber: order.orderNumber,
@@ -84,26 +96,51 @@ export function OrderDetailPanel({ isOpen, onClose, order }: OrderDetailPanelPro
     if (!opened) toast.error('Pop-up blocked — allow pop-ups to print the receipt');
   };
 
-  const paid = order.status === 'completed' ? order.total : 0;
-  const balanceDue = order.status === 'pending' ? order.total : 0;
+  const paid = order && order.status === 'completed' ? order.total : 0;
+  const balanceDue = order && order.status === 'pending' ? order.total : 0;
 
   return (
     <SidePanel
       isOpen={isOpen}
       onClose={onClose}
-      title={`Sale #${order.orderNumber}`}
+      title={order ? `Sale #${order.orderNumber}` : 'Sale details'}
       width="560px"
       footer={
         <>
           <button onClick={onClose} className="btn btn-secondary">
             Close
           </button>
-          <button onClick={handlePrint} className="btn btn-primary flex items-center gap-2">
-            <IconPrinter size={14} /> Print Receipt
-          </button>
+          {order && (
+            <button onClick={handlePrint} className="btn btn-primary flex items-center gap-2">
+              <IconPrinter size={14} /> Print Receipt
+            </button>
+          )}
         </>
       }
     >
+      {isLoading ? (
+        <p className="py-8 text-center text-[13px] text-muted">Loading sale…</p>
+      ) : loadError ? (
+        <div className="flex flex-col items-center gap-3 py-8 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--warning-soft)] text-[20px] font-bold text-[var(--warning)]">
+            !
+          </div>
+          {loadError.denied ? (
+            <>
+              <p className="text-[14px] font-semibold">This sale is not available for your branch or role</p>
+              <p className="max-w-[380px] text-[13px] text-muted">
+                {loadError.message} Sales outside your branch — or recorded by another member of
+                staff, when your role only sees your own sales — cannot be opened here.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="text-[14px] font-semibold">Could not load this sale</p>
+              <p className="max-w-[380px] text-[13px] text-muted">{loadError.message}</p>
+            </>
+          )}
+        </div>
+      ) : order ? (
       <div className="flex flex-col gap-4">
         <SectionBar title="Sale summary" />
         {/* Header fields */}
@@ -234,6 +271,7 @@ export function OrderDetailPanel({ isOpen, onClose, order }: OrderDetailPanelPro
           </div>
         </Collapsible>
       </div>
+      ) : null}
     </SidePanel>
   );
 }

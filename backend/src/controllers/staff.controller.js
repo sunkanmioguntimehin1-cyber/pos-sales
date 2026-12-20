@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import { Staff } from '../models/staff.model.js';
 import { Branch } from '../models/branch.model.js';
 import { Role } from '../models/role.model.js';
+import { Store } from '../models/store.model.js';
 import { getHeadOfficeId } from '../services/stock.service.js';
 import { getRoleByKey, getRolesMap } from '../services/role.service.js';
 import { respondWithError } from '../utils/respondWithError.js';
@@ -39,6 +40,18 @@ function isSubset(child, parent) {
 async function permissionsOfRole(roleKey) {
   const role = await getRoleByKey(roleKey);
   return role?.permissions ?? [];
+}
+
+/**
+ * The store setting behind the manager passcode-reset path
+ * (Settings → Security, admin only, default OFF). Read live on every
+ * reset so flipping the toggle takes effect on the next request, not the
+ * next login. A missing Store document or a document seeded before this
+ * setting existed reads as OFF.
+ */
+async function managersMayResetPasscodes() {
+  const store = await Store.findOne().select('settings.security').lean();
+  return store?.settings?.security?.managersMayResetPasscodes === true;
 }
 
 /**
@@ -514,7 +527,12 @@ export async function updateStaff(req, res) {
     if (phone !== undefined) staff.phone = phone;
     if (resolvedRole) staff.role = resolvedRole.key;
     if (status) staff.status = status;
-    if (password) staff.passwordHash = await bcrypt.hash(password, 10);
+    if (password) {
+      staff.passwordHash = await bcrypt.hash(password, 10);
+      // An admin-set password is a password change like any other: every
+      // JWT issued before it stops working (see authMiddleware).
+      staff.tokenVersion = (staff.tokenVersion ?? 0) + 1;
+    }
     if (pin) staff.pinHash = await bcrypt.hash(pin, 10);
     if (resolvedBranch) staff.branchId = resolvedBranch;
 
@@ -556,7 +574,7 @@ export async function updateStaff(req, res) {
  * knowing the current one.
  *
  * The current passcode is deliberately NOT required: recovering a forgotten
- * one is the whole point, and the route's `staff:manage` check plus the role
+ * one is the whole point, and the route's permission check plus the role
  * ceiling below are the authority. The ceiling is the same one updateStaff
  * and deleteStaff apply — you cannot reset someone whose role grants a
  * permission you do not hold, so a manager cannot take over a super admin's
@@ -564,12 +582,22 @@ export async function updateStaff(req, res) {
  * permissions are a subset of the permissions you hold), and a super admin
  * holding every permission passes for everyone.
  *
+ * Manager path (no `staff:manage` needed): when the store setting
+ * "Managers may reset staff passcodes" is ON (Settings → Security, admin
+ * only, default OFF), a manager may reset passcodes for staff in their OWN
+ * branch only — never for an admin/super admin, never cross-branch, and
+ * never for anyone whose role can manage staff or roles. The route carries
+ * no permission guard for this reason: this controller is the authority for
+ * both paths, and the toggle is read from the Store on every call.
+ *
  * Replacing `pinHash` is the invalidation: verifyPin compares against this
  * single hash, so the old passcode stops working the moment this saves.
- * There are no passcode sessions/tokens to revoke. A reset also clears any
- * passcode-guessing lockout (utils/pinLockout.js) — it is the recovery path
- * for a locked passcode. The response carries the public staff record
- * (`hasPin: true`) and never the PIN or its hash.
+ * There are no passcode sessions/tokens to revoke, and a passcode reset
+ * does NOT bump `tokenVersion` — a PIN is not a JWT login, so resetting
+ * one must not sign anyone out. A reset also clears any passcode-guessing
+ * lockout (utils/pinLockout.js) — it is the recovery path for a locked
+ * passcode. The response carries the public staff record (`hasPin: true`)
+ * and never the PIN or its hash.
  */
 export async function resetStaffPin(req, res) {
   try {
@@ -586,6 +614,25 @@ export async function resetStaffPin(req, res) {
       return;
     }
 
+    // Which authority is this caller resetting under? `staff:manage`
+    // (admin path) or the manager toggle (manager path, checked below).
+    // Anyone else is refused here, before any staff record is read.
+    const hasStaffManage = callerPermissions(req).includes('staff:manage');
+    const isManagerPath = !hasStaffManage && req.user?.role === 'manager';
+    if (!hasStaffManage && !isManagerPath) {
+      res.status(403).json({
+        error: 'Insufficient permissions — requires staff:manage (you have ' +
+          `${(callerPermissions(req).join(', ') || 'none')})`,
+      });
+      return;
+    }
+    if (isManagerPath && !(await managersMayResetPasscodes())) {
+      res.status(403).json({
+        error: 'Managers cannot reset passcodes — an admin must switch on "Managers may reset staff passcodes" in Settings → Security first',
+      });
+      return;
+    }
+
     const staff = await Staff.findById(staffId);
     if (!staff) {
       res.status(404).json({ error: 'Staff not found' });
@@ -597,12 +644,33 @@ export async function resetStaffPin(req, res) {
       return;
     }
 
-    const targetPermissions = await permissionsOfRole(staff.role);
-    if (!isSubset(targetPermissions, callerPermissions(req))) {
-      res.status(403).json({
-        error: 'You cannot reset the passcode of a staff member whose role outranks yours',
-      });
-      return;
+    if (hasStaffManage) {
+      const targetPermissions = await permissionsOfRole(staff.role);
+      if (!isSubset(targetPermissions, callerPermissions(req))) {
+        res.status(403).json({
+          error: 'You cannot reset the passcode of a staff member whose role outranks yours',
+        });
+        return;
+      }
+    } else {
+      // Manager path: own branch only, and never for anyone whose role
+      // could manage staff/roles or is an admin account. A manager with
+      // no branch assigned resets nobody (fail closed, never "everywhere").
+      const targetPermissions = await permissionsOfRole(staff.role);
+      const targetIsAdmin =
+        ['super-admin', 'admin', 'administrator'].includes(staff.role) ||
+        targetPermissions.includes('roles:manage') ||
+        targetPermissions.includes('staff:manage');
+      const ownBranch =
+        req.user?.branchId &&
+        staff.branchId &&
+        String(staff.branchId) === String(req.user.branchId);
+      if (targetIsAdmin || !ownBranch) {
+        res.status(403).json({
+          error: 'Managers can only reset passcodes for staff in their own branch, never for admins',
+        });
+        return;
+      }
     }
 
     staff.pinHash = await bcrypt.hash(pin, 10);
@@ -889,6 +957,11 @@ export async function changeMyPassword(req, res) {
     }
 
     staff.passwordHash = await bcrypt.hash(newPassword, 10);
+    // Changing the login password cancels every other session at once:
+    // tokens issued before this change carry the old version and
+    // authMiddleware rejects them. The caller's own token is revoked too —
+    // the frontend signs in again with the new password.
+    staff.tokenVersion = (staff.tokenVersion ?? 0) + 1;
     await staff.save();
 
     res.json({ success: true });

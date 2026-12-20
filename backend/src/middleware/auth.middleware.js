@@ -21,6 +21,15 @@ import { getRoleByKey } from '../services/role.service.js';
  * themselves run, and it buys prompt revocation with no cache to invalidate.
  * If this ever serves many shops, cache the role lookup briefly — but never
  * the staff status check, which is the revocation that matters.
+ *
+ * Token version: the JWT carries the `tokenVersion` it was issued at, and
+ * every login-password change bumps the stored version (see the password
+ * paths in auth/staff/branches controllers). A token whose version no longer
+ * matches is rejected here, so a changed password signs out every other
+ * session at once. Tokens issued before versioning existed carry no claim
+ * and compare as version 0, which is the stored default for accounts whose
+ * password has never been changed since — they keep working until the next
+ * password change, exactly as intended.
  */
 export async function authMiddleware(req, res, next) {
   const authHeader = req.headers.authorization;
@@ -40,7 +49,7 @@ export async function authMiddleware(req, res, next) {
 
   try {
     const staffMember = await Staff.findById(claims.userId)
-      .select('email name role status branchId')
+      .select('email name role status branchId tokenVersion')
       .lean();
 
     if (!staffMember) {
@@ -50,6 +59,14 @@ export async function authMiddleware(req, res, next) {
 
     if (staffMember.status !== 'active') {
       res.status(401).json({ error: 'Account is inactive — contact your manager' });
+      return;
+    }
+
+    // A password change since this token was issued bumps the stored
+    // version; the token is from before the change and must not work.
+    // Tokens issued before versioning carry no claim and compare as 0.
+    if ((claims.tokenVersion ?? 0) !== (staffMember.tokenVersion ?? 0)) {
+      res.status(401).json({ error: 'Your password changed — please sign in again' });
       return;
     }
 

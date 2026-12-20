@@ -254,6 +254,16 @@ export interface StoreDiscountConfig {
   rate: number;
 }
 
+/**
+ * Security settings (Settings → Security, admin only).
+ * `managersMayResetPasscodes`: when true, a manager may reset the POS
+ * passcode of staff in their own branch only (never admins, never
+ * cross-branch — enforced server-side). Default false.
+ */
+export interface StoreSecurityConfig {
+  managersMayResetPasscodes: boolean;
+}
+
 export interface Store {
   id: string;
   name: string;
@@ -265,6 +275,7 @@ export interface Store {
     theme: 'dark' | 'light' | 'gold';
     tax?: StoreTaxConfig;
     discount?: StoreDiscountConfig;
+    security?: StoreSecurityConfig;
     paymentMethods: PaymentMethodConfig;
   };
   createdAt: string;
