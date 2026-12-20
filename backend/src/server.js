@@ -3,7 +3,7 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import { connectDB, disconnectDB } from './config/db.js';
 import authRoutes from './routes/auth.routes.js';
-import { seedAdmin } from './seed.js';
+import { seedAdmin, seedStore } from './seed.js';
 import { ensureRoles } from './services/role.service.js';
 import { ensureHeadOffice, backfillHeadOfficeStock, backfillStaffBranch, backfillBranchTargets } from './services/stock.service.js';
 import { backfillTransferLogs } from './services/stockLog.service.js';
@@ -104,6 +104,12 @@ async function startServer() {
   }
 
   await seedAdmin();
+
+  // Fresh database: create the Store with its schema defaults (tax
+  // 8.25%, prices include tax) so the first sale is taxed correctly and
+  // Settings shows the seeded values instead of empty fields. Existing
+  // stores are untouched — see seedStore.
+  await seedStore();
 
   // Before serving any request: the head office is the location new stock is
   // booked into, so nothing that writes a product can run without it. The

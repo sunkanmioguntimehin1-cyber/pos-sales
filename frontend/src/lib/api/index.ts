@@ -16,7 +16,7 @@ export {
   type PopulatedCustomerRef, type PopulatedNameRef,
   getOrderCustomerName, getOrderStaffName, getOrderBranchName,
 } from './orders';
-export { customersApi, type Customer, type CreateCustomerData, type CustomerListParams } from './customers';
+export { customersApi, type Customer, type CreateCustomerData, type CustomerListParams, type CustomerSpendByStaffRow, type CustomerSpendByStaffParams } from './customers';
 export { branchesApi, type Branch, type CreateBranchData } from './branches';
 export {
   transfersApi, type StockTransfer, type CreateTransferData, type TransferItem,

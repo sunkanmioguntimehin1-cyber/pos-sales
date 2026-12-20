@@ -60,6 +60,19 @@ const storeSchema = new Schema(
         includedInPrice: { type: Boolean, default: true },
       },
       /**
+       * Security settings (Settings → Security, admin only).
+       *
+       * `managersMayResetPasscodes`: when ON, a manager may reset the POS
+       * passcode of staff in their OWN branch only (never admins, never
+       * cross-branch — enforced in staff.controller.js). Default OFF, so
+       * today's behaviour (admin-only, `staff:manage`) stands unless an
+       * admin deliberately switches it on. The Manager role's permissions
+       * are unchanged either way.
+       */
+      security: {
+        managersMayResetPasscodes: { type: Boolean, default: false },
+      },
+      /**
        * The store-wide discount the till may apply to a sale. Set by the admin
        * in Settings → Discount; the cashier can only switch it on or off at
        * checkout, never change the rate. `rate` is a percentage of the

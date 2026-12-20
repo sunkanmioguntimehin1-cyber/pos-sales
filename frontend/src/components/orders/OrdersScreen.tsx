@@ -7,7 +7,7 @@ import {
 import { Modal } from '@/components/ui/Modal';
 import { SkeletonTable } from '@/components/ui/Skeleton';
 import {
-  useOrdersPaged, useUpdateOrderStatus, useStaff, Order,
+  useOrdersPaged, useOrder, useUpdateOrderStatus, useStaff, Order,
   getOrderCustomerName, getOrderStaffName, getOrderBranchName,
 } from '@/lib/hooks';
 import { SectionBar } from '@/components/shared/SectionBar';
@@ -174,7 +174,24 @@ export function OrdersScreen() {
     limit: 1000,
     enabled: canFilterStaff,
   });
-  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  // The detail panel re-fetches the single order by id (rather than
+  // reusing the list row): that is the read the server scopes by branch
+  // AND staff, so a sale outside the caller's scope answers 403 and the
+  // panel can say so — the scoped list would never offer the row at all.
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const detail = useOrder(selectedOrderId ?? '');
+  const detailError = detail.error as { response?: { status?: number; data?: { error?: string } } } | null;
+  const detailDenied = detailError?.response?.status === 403;
+  const detailLoadError = detail.isError
+    ? {
+        denied: detailDenied,
+        message:
+          detailError?.response?.data?.error ??
+          (detailDenied
+            ? 'This sale is not available for your branch or role.'
+            : 'Could not load this sale. Please try again.'),
+      }
+    : null;
   const [page, setPage] = useState(1);
 
   // Search runs server-side (order #, customer, product) so it covers
@@ -419,7 +436,7 @@ export function OrdersScreen() {
                     <td className="px-3.5 py-3 border-b border-[var(--border)]">
                       <div className="flex items-center gap-1">
                         <button
-                          onClick={() => setSelectedOrder(o)}
+                          onClick={() => setSelectedOrderId(o.id)}
                           className="w-7 h-7 flex items-center justify-center rounded-md bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] transition-all"
                           title="View sale details"
                           aria-label={`View sale ${o.orderNumber}`}
@@ -527,9 +544,11 @@ export function OrdersScreen() {
       </Modal>
 
       <OrderDetailPanel
-        isOpen={selectedOrder !== null}
-        onClose={() => setSelectedOrder(null)}
-        order={selectedOrder}
+        isOpen={selectedOrderId !== null}
+        onClose={() => setSelectedOrderId(null)}
+        order={detail.data ?? null}
+        isLoading={detail.isLoading || detail.isFetching}
+        loadError={detailLoadError}
       />
     </div>
   );

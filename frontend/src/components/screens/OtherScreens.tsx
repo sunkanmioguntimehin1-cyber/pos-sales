@@ -1,10 +1,11 @@
 "use client";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import { PaymentMethodSettings } from "@/components/settings/PaymentMethodSettings";
+import { TaxIncludedBanner } from "@/components/settings/TaxIncludedBanner";
 import {
-  useOrders, useProducts, useCustomers, useStaff,
+  useOrders, useProducts, useCustomers, useCustomerSpendByStaff, useStaff,
   useStore, useUpdateStore,
   useSetMyPin, useChangeMyPassword, getOrderStaffName,
 } from "@/lib/hooks";
@@ -29,6 +30,8 @@ interface ReportDef {
   headers: string[];
   rows: CsvCell[][];
   unavailable?: string;
+  /** Extra content rendered under the table when the report is open. */
+  extra?: ReactNode;
 }
 
 /**
@@ -49,10 +52,12 @@ interface ReportDef {
  * - Staff without `pos:any-branch` (cashier and scoped custom roles):
  *   branch forced to their branch AND staff forced to themselves.
  *   Default view is "My report"; the staff filter is disabled for them.
- * Inventory Valuation and Customer Analytics are branch-level only:
- * stock rows (product+branch+size) and customers (home branch only)
- * carry no seller, so they cannot be split by staff — the UI says so
- * rather than inventing staff splits. CSV downloads export the rows of
+ * Inventory Valuation is branch-level only: stock rows
+ * (product+branch+size) carry no seller, so it cannot be split by
+ * staff — the UI says so rather than inventing a staff split.
+ * Customer Analytics DOES split by staff (orders carry a seller), via
+ * GET /api/customers/analytics/spend-by-staff, rendered under the
+ * top-customers table. CSV downloads export the rows of
  * the open report, which are computed from the same scoped fetches, so
  * an export can never contain more than the report shows.
  */
@@ -118,6 +123,48 @@ export function ReportsScreen() {
   const { data: products = [] } = useProducts({ limit: 1000, branchId: effectiveBranchId });
   const { data: customers = [] } = useCustomers({ limit: 1000, branchId: effectiveBranchId });
   const [openReport, setOpenReport] = useState<string | null>(null);
+  // Customer Analytics staff split: same effective branch/staff filters
+  // as the orders fetch, so the breakdown follows the report's scope and
+  // staff filter. Only fetched while the Customer Analytics report is open.
+  const { data: spendByStaff, isLoading: spendByStaffLoading } = useCustomerSpendByStaff({
+    branchId: effectiveBranchId,
+    staffId: effectiveStaffId,
+    enabled: openReport === "customers",
+  });
+  // Per-seller breakdown under the Customer Analytics table: each
+  // customer's spend split by the staff member who sold to them. The
+  // per-seller figures sum to the customer's lifetime spend in scope.
+  const spendBreakdown = useMemo(() => {
+    const rows = (spendByStaff?.rows ?? []).filter((r) => r.byStaff.length > 0);
+    if (spendByStaffLoading) {
+      return <p className="px-4 pb-4 text-[12px] text-muted">Loading spend by staff…</p>;
+    }
+    if (rows.length === 0) return null;
+    return (
+      <div className="px-4 pb-4">
+        <div className="text-[12px] font-bold text-[var(--text)]">Spend by staff</div>
+        <p className="text-[11px] text-subtle">
+          Each customer&apos;s spend split by who sold to them — the figures add up to the
+          lifetime spend above.
+        </p>
+        <div className="mt-2 flex flex-col gap-1.5">
+          {rows.map((row) => (
+            <div key={row.customerId} className="rounded-lg bg-[var(--surface-2)] px-3 py-2 text-[12.5px]">
+              <span className="font-semibold text-[var(--text)]">{row.customerName}</span>
+              <span className="text-muted"> — {formatMoney(row.totalSpent)} in total</span>
+              <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5">
+                {row.byStaff.map((s) => (
+                  <span key={s.staffId ?? "unknown"} className="text-muted">
+                    {s.staffName}: {s.sales} sale{s.sales === 1 ? "" : "s"}, {formatMoney(s.revenue)}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }, [spendByStaff, spendByStaffLoading]);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
   // The staff list belongs to the selected branch: switching branch drops
@@ -288,8 +335,8 @@ export function ReportsScreen() {
         id: "inventory",
         name: "Inventory Valuation",
         desc: canViewCost
-          ? "Stock value at retail and at cost, highest first; sized products split by size"
-          : "Stock value at retail price, highest first; sized products split by size",
+          ? "Stock value at retail and at cost, highest first; sized products split by size. Branch level — stock has no seller."
+          : "Stock value at retail price, highest first; sized products split by size. Branch level — stock has no seller.",
         icon: "🏪",
         headers: ["Product", "SKU", "Size", "On hand", "Price (NGN)", "Retail value (NGN)", ...(canViewCost ? ["Cost value (NGN)"] : [])],
         rows: inventoryRows,
@@ -307,13 +354,14 @@ export function ReportsScreen() {
       {
         id: "customers",
         name: "Customer Analytics",
-        desc: "Top customers by lifetime spend, with visits and last visit",
+        desc: "Top customers by lifetime spend, with visits and last visit — plus each customer's spend split by staff below",
         icon: "📈",
         headers: ["Customer", "Tier", "Visits", "Lifetime spend (NGN)", "Last visit"],
         rows: customerRows,
+        extra: spendBreakdown,
       },
     ];
-  }, [completed, products, customers, canViewCost]);
+  }, [completed, products, customers, canViewCost, spendBreakdown]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -418,7 +466,7 @@ export function ReportsScreen() {
           ? "Your report is locked to your branch and your own sales."
           : isBranchLogin
             ? "Your report is locked to your branch. Pick a member of staff to see only their sales, or all staff for the whole branch."
-            : "Inventory Valuation and Customer Analytics are branch-level only — stock and customers carry a branch but no seller, so they cannot be split by staff."}
+            : "Inventory Valuation is branch-level only — stock has no seller, so it cannot be split by staff. Customer Analytics splits by staff below its table."}
       </p>
       {/* grid-flow-dense lets the full-width open panel sit directly under the
           clicked card's row while the remaining cards fill that row. */}
@@ -519,6 +567,7 @@ export function ReportsScreen() {
                           </table>
                         </div>
                       )}
+                      {r.extra}
                     </>
                   )}
                 </div>
@@ -535,6 +584,16 @@ function SecuritySettings() {
   const user = useAuthStore((state) => state.user);
   const setMyPin = useSetMyPin();
   const changeMyPassword = useChangeMyPassword();
+  // Manager passcode resets (admin only): the store toggle behind it.
+  // `settings:manage` is what the Admin role holds; managers do not, so
+  // they never see this section — only an admin can switch it on.
+  const { data: store } = useStore();
+  const updateStore = useUpdateStore();
+  const { has } = useCan();
+  const canManageSettings = has("settings:manage");
+  const [managersMayResetOverride, setManagersMayResetOverride] = useState<boolean | null>(null);
+  const managersMayResetPasscodes =
+    managersMayResetOverride ?? store?.settings?.security?.managersMayResetPasscodes ?? false;
   const [currentPin, setCurrentPin] = useState("");
   const [newPin, setNewPin] = useState("");
   const [confirmPin, setConfirmPin] = useState("");
@@ -766,6 +825,51 @@ function SecuritySettings() {
       </div>
       </>
       )}
+      {/* Manager passcode resets — admin only. Off by default: only staff
+          managers (staff:manage) can reset passcodes. Switching it on lets
+          a manager reset passcodes for staff in their OWN branch only, never
+          for admins and never cross-branch (enforced server-side). The
+          Manager role's permissions do not change either way. */}
+      {canManageSettings && (
+        <>
+          <SectionBar title="Manager Passcode Resets" className="mt-6 mb-4" />
+          <label className="flex items-start gap-3 cursor-pointer max-w-xl">
+            <input
+              type="checkbox"
+              checked={managersMayResetPasscodes}
+              onChange={(e) => setManagersMayResetOverride(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-[var(--primary)]"
+            />
+            <span>
+              <span className="block text-[13px] font-semibold" style={{ color: "var(--text)" }}>
+                Managers may reset staff passcodes
+              </span>
+              <span className="block text-[12px] leading-relaxed" style={{ color: "var(--text-muted)" }}>
+                When on, a manager can reset the POS passcode of staff in their own branch
+                only — never for admins or super admins, and never for staff in another
+                branch. When off, only staff managers can reset passcodes.
+              </span>
+            </span>
+          </label>
+          <div className="pt-4 mt-5 border-t flex justify-end" style={{ borderColor: "var(--border)" }}>
+            <button
+              onClick={() =>
+                updateStore.mutate({
+                  settings: {
+                    ...store?.settings,
+                    security: { managersMayResetPasscodes },
+                  },
+                })
+              }
+              disabled={updateStore.isPending}
+              className={saveBtnCls}
+              style={saveBtnStyle(updateStore.isPending)}
+            >
+              {updateStore.isPending ? "Saving..." : "Save Changes"}
+            </button>
+          </div>
+        </>
+      )}
     </>
   );
 }
@@ -842,7 +946,12 @@ export function SettingsScreen({ initialTab }: { initialTab?: string } = {}) {
   ];
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[220px_1fr]">
+    <div className="flex flex-col gap-4">
+      {/* One-time warning when the saved tax setting has "selling prices
+          include tax" OFF — never flips the setting, just points at the
+          toggle. Dismissal is per user (localStorage, in the banner). */}
+      <TaxIncludedBanner onReviewTaxSettings={() => setActiveTab("tax")} />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[220px_1fr]">
       {/* Sidebar nav */}
       <div
         className="rounded-xl p-2 h-fit border"
@@ -1224,6 +1333,7 @@ export function SettingsScreen({ initialTab }: { initialTab?: string } = {}) {
 
         {activeTab === "security" && <SecuritySettings />}
       </div>
+      </div>
     </div>
   );
 }
@@ -1419,39 +1529,15 @@ function LeaveSettings() {
               <select
                 className="input"
                 value={overrideStaffId}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setOverrideStaffId(id);
-                  // Seed the form from this staff member's existing
-                  // override when they have one — otherwise saving
-                  // would silently overwrite their rules with the
-                  // defaults (21 / 10 / no off days). A staff member
-                  // without an override starts from the store default.
-                  const existing = overrides.find((o) => o.staffId === id);
-                  if (existing) {
-                    setOverrideAnnual(existing.allowances?.annual ?? existing.annualDaysAllowed);
-                    setOverrideSick(existing.allowances?.sick ?? 10);
-                    setOverrideOffDays(existing.offDays);
-                  } else if (settings) {
-                    setOverrideAnnual(
-                      settings.storeDefault.allowances?.annual ?? settings.storeDefault.annualDaysAllowed
-                    );
-                    setOverrideSick(settings.storeDefault.allowances?.sick ?? 10);
-                    setOverrideOffDays(settings.storeDefault.offDays);
-                  }
-                }}
+                onChange={(e) => setOverrideStaffId(e.target.value)}
                 aria-label="Staff member for leave override"
               >
                 <option value="">Select staff…</option>
-                {/* Branch logins have no leave — the server refuses an
-                    override for them, so they are not offered here. */}
-                {staff
-                  .filter((member) => member.role !== "branch")
-                  .map((member) => (
-                    <option key={member.id} value={member.id}>
-                      {member.name}
-                    </option>
-                  ))}
+                {staff.map((member) => (
+                  <option key={member.id} value={member.id}>
+                    {member.name}
+                  </option>
+                ))}
               </select>
               <label className="flex items-center gap-2 text-[12.5px] text-muted">
                 Annual

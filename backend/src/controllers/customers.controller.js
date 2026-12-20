@@ -5,6 +5,7 @@ import { Branch } from '../models/branch.model.js';
 import { respondWithError } from '../utils/respondWithError.js';
 import { parsePagination, paginationMeta } from '../utils/pagination.js';
 import { logActivity } from '../services/activity.service.js';
+import { resolveReportScope } from '../services/reportScope.service.js';
 
 /**
  * Branch scoping for customers.
@@ -164,6 +165,103 @@ export async function getCustomers(req, res) {
     res.json({ customers: withBranches, pagination: paginationMeta(pagination, total) });
   } catch (error) {
     respondWithError(res, error, { context: 'Get customers error', message: 'Failed to get customers' });
+  }
+}
+
+/**
+ * Customer Analytics staff split (Reports → Customer Analytics).
+ *
+ * Orders carry both `customerId` and `staffId`, so — unlike stock
+ * valuation — a customer's spend CAN be attributed by seller: each
+ * customer's lifetime spend (in scope) broken down per staff member.
+ * The breakdown is aggregated over ALL matching orders, not the 1,000
+ * rows the browser fetches, so for an any-branch caller the per-staff
+ * figures sum exactly to the customer's `totalSpent` (spend counts
+ * orders currently `pending` or `completed` — cancelled/refunded sales
+ * are reversed out of `totalSpent` server-side, so they are excluded
+ * here too). For a scoped caller the same rulebook applies as the rest
+ * of Reports (`resolveReportScope`): staff see only their own slice,
+ * branch logins only their branch's, super admin any branch/staff —
+ * and the `?branchId=` / `?staffId=` filters narrow the breakdown the
+ * same way they narrow the orders list, so the staff filter on the
+ * report filters this breakdown too.
+ *
+ * Walk-in sales (no customer) have nobody to attribute to and are
+ * excluded; legacy orders with no seller are kept under "Unknown" so
+ * the breakdown still sums to the customer's total.
+ */
+export async function getCustomerSpendByStaff(req, res) {
+  try {
+    const { branchId, staffId } = req.query;
+    const { scope, error, status } = await resolveReportScope(req, { branchId, staffId });
+    if (error) {
+      res.status(status).json({ error });
+      return;
+    }
+
+    const match = {
+      customerId: { $ne: null },
+      status: { $in: ['pending', 'completed'] },
+    };
+    if (scope.branchId) match.branchId = new mongoose.Types.ObjectId(scope.branchId);
+    if (scope.staffId) match.staffId = new mongoose.Types.ObjectId(scope.staffId);
+
+    const groups = await Order.aggregate([
+      { $match: match },
+      {
+        $group: {
+          _id: { customerId: '$customerId', staffId: '$staffId' },
+          sales: { $sum: 1 },
+          revenue: { $sum: '$total' },
+        },
+      },
+      {
+        $lookup: {
+          from: 'customers',
+          localField: '_id.customerId',
+          foreignField: '_id',
+          as: 'customer',
+        },
+      },
+      { $unwind: '$customer' },
+      {
+        $lookup: {
+          from: 'staffs',
+          localField: '_id.staffId',
+          foreignField: '_id',
+          as: 'seller',
+        },
+      },
+      { $unwind: { path: '$seller', preserveNullAndEmptyArrays: true } },
+      { $sort: { revenue: -1 } },
+    ]);
+
+    const round2 = (value) => Math.round(value * 100) / 100;
+    const byCustomer = new Map();
+    for (const group of groups) {
+      const customerId = String(group._id.customerId);
+      const row = byCustomer.get(customerId) || {
+        customerId,
+        customerName: group.customer?.name ?? 'Unknown',
+        totalSpent: 0,
+        sales: 0,
+        byStaff: [],
+      };
+      row.totalSpent = round2(row.totalSpent + group.revenue);
+      row.sales += group.sales;
+      row.byStaff.push({
+        staffId: group._id.staffId ? String(group._id.staffId) : null,
+        staffName: group.seller?.name ?? 'Unknown',
+        sales: group.sales,
+        revenue: round2(group.revenue),
+      });
+      byCustomer.set(customerId, row);
+    }
+
+    const rows = [...byCustomer.values()].sort((a, b) => b.totalSpent - a.totalSpent);
+    res.json({ rows, scope });
+  } catch (error) {
+    respondWithError(res, error, { context: 'Get customer spend by staff error', message: 'Failed to get customer spend by staff' });
   }
 }
 

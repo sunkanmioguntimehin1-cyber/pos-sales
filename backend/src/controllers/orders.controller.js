@@ -134,6 +134,50 @@ async function orderVisibleTo(req, order) {
   return scopeBranchId === null || orderBranchIdOf(order) === scopeBranchId;
 }
 
+/** Header seller id whether or not `staffId` has been populated. */
+function orderStaffIdOf(order) {
+  const staff = order?.staffId;
+  if (!staff) return null;
+  return String(staff._id ?? staff);
+}
+
+/**
+ * Single-order detail access under the Reports rulebook
+ * (reportScope.service.js): the resolved scope is checked against the
+ * order header, so a scoped staff member can open only their own sales
+ * — same-branch colleagues' orders are out of scope — a branch login
+ * only its own branch's, and a `pos:any-branch` holder any order.
+ *
+ * Unlike the list/status guards above, a denied detail read answers 403
+ * (not the list's 404): the Sales detail panel shows a clear "not
+ * available for your branch/role" message for it, and the distinction
+ * only arises for an id the caller typed or followed directly — the
+ * scoped list never offers them the row in the first place.
+ *
+ * @returns {Promise<{ ok: true } | { ok: false, status: 403, error: string }>}
+ */
+async function orderDetailAccess(req, order) {
+  const { scope, error, status } = await resolveReportScope(req, {});
+  if (error) return { ok: false, status, error };
+  if (scope.branchId && orderBranchIdOf(order) !== scope.branchId) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'This sale belongs to another branch and is not available for your branch or role',
+      code: 'order-out-of-scope',
+    };
+  }
+  if (scope.staffId && orderStaffIdOf(order) !== scope.staffId) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'This sale was recorded by another member of staff and is not available for your role',
+      code: 'order-out-of-scope',
+    };
+  }
+  return { ok: true };
+}
+
 const PAYMENT_METHODS = ['cash', 'transfer', 'pos'];
 
 /**
@@ -1188,8 +1232,17 @@ export async function getOrder(req, res) {
       .populate('customerId', 'name email')
       .populate('branchId', 'name');
 
-    if (!order || !(await orderVisibleTo(req, order))) {
+    if (!order) {
       res.status(404).json({ error: 'Order not found' });
+      return;
+    }
+
+    // Detail is scoped by the Reports rulebook (branch + staff), not just
+    // the branch: a scoped staff member opening a colleague's sale gets a
+    // 403 the detail panel can explain, instead of a blank panel.
+    const access = await orderDetailAccess(req, order);
+    if (!access.ok) {
+      res.status(access.status).json({ error: access.error, code: access.code });
       return;
     }
 

@@ -12,7 +12,7 @@ export {
   useOrders, useOrdersPaged, useOrder, useCreateOrder, useUpdateOrderStatus, useEmailReceipt, type Order,
   getOrderCustomerName, getOrderStaffName, getOrderBranchName,
 } from './useOrders';
-export { useCustomers, useCustomersPaged, useCustomer, useCreateCustomer, useUpdateCustomer, useDeleteCustomer, type Customer } from './useCustomers';
+export { useCustomers, useCustomersPaged, useCustomer, useCustomerSpendByStaff, useCreateCustomer, useUpdateCustomer, useDeleteCustomer, type Customer, type CustomerSpendByStaffRow } from './useCustomers';
 export { useBranches, useBranch, useBranchDashboard, useActiveBranch, useCreateBranch, useUpdateBranch, useDeleteBranch, type Branch } from './useBranches';
 export {
   useTransfers, useCreateTransfer, type StockTransfer,

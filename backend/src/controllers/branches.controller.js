@@ -420,6 +420,9 @@ export async function updateBranch(req, res) {
           if (validatedLogin.email !== undefined) existingLogin.email = validatedLogin.email;
           if (validatedLogin.password !== undefined) {
             existingLogin.passwordHash = await bcrypt.hash(validatedLogin.password, 10);
+            // A changed branch-login password cancels that login's existing
+            // sessions, like any other password change (see authMiddleware).
+            existingLogin.tokenVersion = (existingLogin.tokenVersion ?? 0) + 1;
           }
           if (validatedLogin.enabled !== undefined) {
             existingLogin.status = validatedLogin.enabled ? 'active' : 'inactive';

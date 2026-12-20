@@ -8,7 +8,7 @@ import { ViewStaffPanel } from './ViewStaffPanel';
 import { DeleteStaffModal } from './DeleteStaffModal';
 import { ResetStaffPinModal } from './ResetStaffPinModal';
 import { SkeletonTable } from '@/components/ui/Skeleton';
-import { useStaffPaged, useCreateStaff, useUpdateStaff, useDeleteStaff, useRoles, useBranches, Staff } from '@/lib/hooks';
+import { useStaffPaged, useCreateStaff, useUpdateStaff, useDeleteStaff, useRoles, useBranches, useStore, Staff } from '@/lib/hooks';
 import { SectionBar } from '@/components/shared/SectionBar';
 import { Pagination } from '@/components/shared/Pagination';
 import { useCan } from '@/lib/auth/can';
@@ -57,8 +57,27 @@ export function StaffScreen() {
   const [viewPanelStaff, setViewPanelStaff] = useState<Staff | null>(null);
   const [pinStaff, setPinStaff] = useState<Staff | null>(null);
 
-  const { has } = useCan();
+  const { has, user } = useCan();
   const canManage = has('staff:manage');
+  // Manager passcode resets: when the store toggle is ON, a manager may
+  // reset passcodes for staff in their OWN branch only, never for admins.
+  // This only decides whether the button shows — the server re-checks the
+  // toggle, the branch and the target's role on every reset (including
+  // custom roles holding staff:manage/roles:manage, which the button
+  // cannot see from the row alone).
+  const { data: store } = useStore();
+  const managersMayResetPasscodes =
+    store?.settings?.security?.managersMayResetPasscodes === true;
+  const canResetPasscode = (member: Staff) =>
+    canManage ||
+    (managersMayResetPasscodes &&
+      user?.role === 'manager' &&
+      !!user?.branchId &&
+      !!member.branchId &&
+      String(member.branchId) === String(user.branchId) &&
+      member.role !== 'administrator' &&
+      member.role !== 'super-admin' &&
+      member.role !== 'admin');
 
   const [page, setPage] = useState(1);
   const { data: paged, isLoading, isFetching } = useStaffPaged({
@@ -291,26 +310,29 @@ export function StaffScreen() {
                         >
                           <IconEye size={14} />
                         </button>
+                        {/* Labelled, not icon-only: this is the forgotten-
+                            passcode recovery path, so it has to be
+                            findable. "Set" when they have no passcode
+                            yet, "Reset" when replacing one. The backend
+                            re-checks authority and refuses anyone whose
+                            role outranks the caller — and, for managers,
+                            anyone outside their own branch or any admin.
+                            Managers only see this button at all when the
+                            store toggle is on (see canResetPasscode). */}
+                        {canResetPasscode(member) && member.role !== 'branch' && (
+                        <button
+                          onClick={() => setPinStaff(member)}
+                          className="h-7 flex items-center gap-1 px-2 rounded-md text-[11px] font-semibold text-muted hover:text-[var(--warning)] hover:bg-[var(--warning-soft)] transition-all whitespace-nowrap"
+                          title={member.hasPin === false
+                            ? `Set a POS passcode for ${member.name}`
+                            : `Reset ${member.name}'s POS passcode`}
+                        >
+                          <IconLock size={12} />
+                          {member.hasPin === false ? 'Set passcode' : 'Reset passcode'}
+                        </button>
+                        )}
                         {canManage && (
                           <>
-                            {/* Labelled, not icon-only: this is the forgotten-
-                                passcode recovery path, so it has to be
-                                findable. "Set" when they have no passcode
-                                yet, "Reset" when replacing one. The backend
-                                re-checks staff:manage and refuses anyone
-                                whose role outranks the caller. */}
-                            {member.role !== 'branch' && (
-                            <button
-                              onClick={() => setPinStaff(member)}
-                              className="h-7 flex items-center gap-1 px-2 rounded-md text-[11px] font-semibold text-muted hover:text-[var(--warning)] hover:bg-[var(--warning-soft)] transition-all whitespace-nowrap"
-                              title={member.hasPin === false
-                                ? `Set a POS passcode for ${member.name}`
-                                : `Reset ${member.name}'s POS passcode`}
-                            >
-                              <IconLock size={12} />
-                              {member.hasPin === false ? 'Set passcode' : 'Reset passcode'}
-                            </button>
-                            )}
                             <button
                               onClick={() => {
                                 setSelectedStaff(member);

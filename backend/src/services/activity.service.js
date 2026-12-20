@@ -68,6 +68,10 @@ export const ACTIVITY_TYPES = [
   'role.delete_approved',
   'role.delete_rejected',
   'role.deleted',
+  // Boot-time additive top-up (role.service.js): a built-in role was
+  // granted permissions added since it was seeded. Logged so an admin can
+  // see what was granted and when, in the staff activity log.
+  'role.permissions_granted',
   'support.ticket_created',
   'support.ticket_updated',
   'support.ticket_resolved',

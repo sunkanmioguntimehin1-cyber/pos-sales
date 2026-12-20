@@ -3,7 +3,7 @@ import toast from 'react-hot-toast';
 import { customersApi, Customer, CreateCustomerData } from '@/lib/api';
 import { snapshotLists, patchLists, restoreLists } from './optimistic';
 
-export type { Customer, CreateCustomerData } from '@/lib/api/customers';
+export type { Customer, CreateCustomerData, CustomerSpendByStaffRow, CustomerSpendByStaffParams } from '@/lib/api/customers';
 
 const CUSTOMERS = ['customers'] as const;
 
@@ -12,6 +12,22 @@ export function useCustomers(filters?: { tier?: string; search?: string; branchI
     queryKey: ['customers', filters],
     queryFn: () => customersApi.getAll(filters),
     staleTime: 60 * 1000,
+  });
+}
+
+/**
+ * Customer Analytics staff split for the Reports screen: pass the same
+ * effective branch/staff filters the report's orders fetch uses, so the
+ * breakdown follows the staff filter and the caller's scope. The server
+ * enforces the scope; the hook only forwards the UI's wishes.
+ */
+export function useCustomerSpendByStaff(filters?: { branchId?: string; staffId?: string; enabled?: boolean }) {
+  const { enabled = true, ...query } = filters || {};
+  return useQuery({
+    queryKey: ['customers', 'spend-by-staff', query],
+    queryFn: () => customersApi.getSpendByStaff(query),
+    staleTime: 30 * 1000,
+    enabled,
   });
 }
 
