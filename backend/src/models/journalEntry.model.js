@@ -79,9 +79,15 @@ journalEntrySchema.index({ type: 1, date: -1 });
 // journal for the same expense (after reversing the old one), so
 // sourceType 'expense' is deliberately not unique here; the expense
 // document's journalEntryId always points at its current entry.
+// NOTE: do NOT add `sparse: true` here — MongoDB rejects an index that
+// mixes `sparse` with `partialFilterExpression` ("cannot mix
+// partialFilterExpression and sparse options"), which failed index
+// creation at every boot and left the duplicate-journal guard
+// unenforced. The partial filter already excludes expense entries, so
+// sparse adds nothing.
 journalEntrySchema.index(
   { sourceType: 1, sourceId: 1, type: 1 },
-  { unique: true, sparse: true, partialFilterExpression: { sourceType: { $in: ['order', 'journal'] } } }
+  { unique: true, partialFilterExpression: { sourceType: { $in: ['order', 'journal'] } } }
 );
 journalEntrySchema.index({ 'lines.accountCode': 1, date: -1 });
 
