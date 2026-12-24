@@ -737,11 +737,20 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
     setSelectedCustomer(created);
   };
 
-  /** Ask for a discount for the open sale: % typed per sale, reason optional. */
-  const handleRequestDiscount = async (data: { requestedRate: number; reason?: string }) => {
+  /**
+   * Ask for a discount for the open sale: % typed per sale, reason
+   * optional, requested by the PIN-verified staff member the modal
+   * verified in its staff step — the request is recorded under them.
+   */
+  const handleRequestDiscount = async (data: {
+    requestedRate: number;
+    reason?: string;
+    staffId: string;
+  }) => {
     const request = await createDiscountRequest.mutateAsync({
       requestedRate: data.requestedRate,
       reason: data.reason,
+      staffId: data.staffId,
       branchId: activeBranch?.id,
       saleTotal: round2(total),
       itemCount: totalItems,
@@ -1034,6 +1043,9 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
         onClose={() => setIsDiscountModalOpen(false)}
         suggestedRate={suggestedDiscountRate}
         saleTotal={total}
+        staffList={staffList}
+        branchId={activeBranch?.id}
+        branchName={activeBranch?.name}
         onSubmit={handleRequestDiscount}
       />
 

@@ -49,6 +49,8 @@ export const discountRequestsApi = {
   create: (data: {
     requestedRate: number;
     reason?: string;
+    /** PIN-verified staff member asking — required (server 400 without it). */
+    staffId: string;
     branchId?: string;
     saleTotal?: number;
     itemCount?: number;

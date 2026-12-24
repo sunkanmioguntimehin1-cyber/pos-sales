@@ -16,6 +16,7 @@ import { ActivityScreen } from '@/components/activity/ActivityScreen';
 import { BranchesScreen } from '@/components/branches/BranchesScreen';
 import { StaffScreen } from '@/components/staff/StaffScreen';
 import { RolesScreen } from '@/components/roles/RolesScreen';
+import { RequestsScreen } from '@/components/requests/RequestsScreen';
 import { ReportsScreen, SettingsScreen, AccountingScreen } from '@/components/screens/OtherScreens';
 import { useAuthStore } from '@/store/authStore';
 import { useActiveBranchStore } from '@/store/activeBranchStore';
@@ -51,6 +52,9 @@ const TAB_PERMISSION: Partial<Record<string, PermissionKey>> = {
   // Super-admin only: activity:view seeds only on the system roles and
   // the API re-checks the role.
   activity: 'activity:view',
+  // Requests module: super admin, general admin and manager hold
+  // `requests:view` (see role.service.js); the API scopes everyone.
+  requests: 'requests:view',
 };
 
 /** Sections openable with any one of several permissions (mirrors the backend's requireAnyPermission). */
@@ -102,7 +106,7 @@ export default function DashboardPage() {
       'dashboard', 'pos', 'orders', 'products', 'categories', 'inventory',
       'transfers', 'customers', 'support', 'reports', 'accounting',
       'branches', 'staff', 'attendance', 'leave', 'activity', 'roles',
-      'settings',
+      'settings', 'requests',
     ];
     if (!knownTabs.includes(section)) return fallback;
     window.history.replaceState(null, '', '/dashboard');
@@ -195,6 +199,7 @@ export default function DashboardPage() {
           case 'attendance': return <AttendanceScreen onGoToSettings={() => goToSettingsTab('leave')} highlightLeaveRequestId={shellMount.leaveRequestId} />;
           case 'leave':      return <AttendanceScreen onGoToSettings={() => goToSettingsTab('leave')} highlightLeaveRequestId={shellMount.leaveRequestId} />;
           case 'activity':   return <ActivityScreen />;
+          case 'requests':   return <RequestsScreen />;
           case 'roles':      return <RolesScreen />;
           case 'settings':   return <SettingsScreen initialTab={settingsTab} />;
           default:           return <DashboardScreen onOpenRegister={() => setShellMount((m) => ({ key: m.key + 1, tab: 'pos' }))} />;

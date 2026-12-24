@@ -48,6 +48,7 @@ export function useCreateDiscountRequest() {
     mutationFn: (data: {
       requestedRate: number;
       reason?: string;
+      staffId: string;
       branchId?: string;
       saleTotal?: number;
       itemCount?: number;

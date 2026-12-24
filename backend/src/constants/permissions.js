@@ -23,6 +23,15 @@ export const PERMISSIONS = {
   // in the discount-requests controller and in createOrder, which only
   // applies a discount backed by an approved request.
   'discounts:manage': 'Approve or reject discount requests',
+
+  // Requests module: one per-branch overview of every request and
+  // approval in the app (leave, discount, transfer, role-delete, off
+  // days). Viewing only — deciding still goes through each kind's own
+  // endpoint and permission (see requests.controller.js). Held by the
+  // system roles, `administrator` and `manager` (see role.service.js);
+  // staff without it see only their own requests via the API, never
+  // the module.
+  'requests:view': 'View every request and approval per branch (Requests module)',
   // Selling from a location other than the branch on your staff record.
   // Without it the POS is locked to the assigned branch (enforced server-side
   // in createOrder and mirrored by the LocationSwitcher); managers/admins

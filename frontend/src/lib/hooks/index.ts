@@ -1,7 +1,7 @@
 export { useLogin, useLogout, useForgotPassword, useVerifyResetToken, useResetPassword } from './useAuth';
 export { useStore, useUpdateStore } from './useStore';
 export { useStaff, useStaffPaged, useStaffById, useCreateStaff, useUpdateStaff, useDeleteStaff, useVerifyPin, useResetStaffPin, useSetMyPin, useChangeMyPassword, type Staff } from './useStaff';
-export { useRoles, useCreateRole, useUpdateRole, useDeleteRole, type Role, type PermissionKey } from './useRoles';
+export { useRoles, useCreateRole, useUpdateRole, useDeleteRole, useApproveRoleDeleteRequest, useRejectRoleDeleteRequest, type Role, type PermissionKey } from './useRoles';
 export {
   useProducts, useProductsPaged, useProduct, useProductStock, useCreateProduct, useUpdateProduct, useDeleteProduct, useAdjustStock, useSetStockTarget,
   useCategories, useCreateCategory, useUpdateCategory, useDeleteCategory,
@@ -17,6 +17,10 @@ export {
   useApproveDiscountRequest, useRejectDiscountRequest, useCancelDiscountRequest,
   type DiscountRequest, type DiscountRequestStatus, DISCOUNT_REQUEST_STATUS_LABELS,
 } from './useDiscountRequests';
+export {
+  useRequests, type UnifiedRequest, type RequestKind, type RequestStatus,
+  type RequestsListParams, REQUEST_KIND_LABELS, REQUEST_STATUS_LABELS,
+} from './useRequests';
 export { useCustomers, useCustomersPaged, useCustomer, useCustomerSpendByStaff, useCreateCustomer, useUpdateCustomer, useDeleteCustomer, type Customer, type CustomerSpendByStaffRow } from './useCustomers';
 export { useBranches, useBranch, useBranchDashboard, useActiveBranch, useCreateBranch, useUpdateBranch, useDeleteBranch, type Branch } from './useBranches';
 export {

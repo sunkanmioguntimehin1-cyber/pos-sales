@@ -48,6 +48,10 @@ export {
   DISCOUNT_REQUEST_STATUS_LABELS,
 } from './discountRequests';
 export {
+  requestsApi, type UnifiedRequest, type RequestKind, type RequestStatus,
+  type RequestsListParams, REQUEST_KIND_LABELS, REQUEST_STATUS_LABELS,
+} from './requests';
+export {
   notificationsApi,
   type AppNotification,
   type NotificationPreferences,

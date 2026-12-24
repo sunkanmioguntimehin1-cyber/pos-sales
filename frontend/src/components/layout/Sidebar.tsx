@@ -6,6 +6,7 @@ import {
   IconDashboard, IconOrders, IconProducts, IconCategories, IconInventory,
   IconCustomers, IconReports, IconSettings, IconPOS, IconStore, IconUser,
   IconShield, IconChevronRight, IconX, IconUpload, IconSupport, IconClock, IconActivity, IconBank,
+  IconCheck,
 } from '@/components/ui/Icons';
 import { can, canAny, canOpenSettings } from '@/lib/auth/can';
 import { useSupportCounts } from '@/lib/hooks/useSupport';
@@ -50,6 +51,12 @@ const nav: NavItem[] = [
   // Sales is the renamed Orders screen: the internal tab id stays
   // 'orders' (routing/permission unchanged), only the label moved.
   { id: 'orders',     label: 'Sales',        Icon: IconOrders, permission: 'orders:view' },
+  // Requests: one per-branch overview of every request and approval
+  // (leave, discount, transfer, role deletion, off days). View-only —
+  // deciding still happens under each kind's own rules. Super admin,
+  // general admin and manager hold `requests:view` (see role.service.js);
+  // staff keep using their own Leave / Discount screens.
+  { id: 'requests',   label: 'Requests',     Icon: IconCheck, permission: 'requests:view' },
   { id: 'products',   label: 'Products',     Icon: IconProducts, permission: 'products:view' },
   { id: 'categories', label: 'Categories',   Icon: IconCategories, permission: 'products:view' },
   { section: 'Operations' },
