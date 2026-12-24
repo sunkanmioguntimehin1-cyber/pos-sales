@@ -63,6 +63,17 @@ const TAB_PERMISSION_ANY: Partial<Record<string, PermissionKey[]>> = {
   leave: ['leave:apply', 'leave:manage'],
 };
 
+const KNOWN_TABS = [
+  'dashboard', 'pos', 'orders', 'products', 'categories', 'inventory',
+  'transfers', 'customers', 'support', 'reports', 'accounting',
+  'branches', 'staff', 'attendance', 'leave', 'activity', 'roles',
+  'settings', 'requests',
+];
+
+/** URL for a tab: the Dashboard is the bare /dashboard, the rest carry ?section=. */
+const urlForTab = (tab: string) =>
+  tab === 'dashboard' ? '/dashboard' : `/dashboard?section=${tab}`;
+
 function AccessDenied({ tab }: { tab: string }) {
   return (
     <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--card)] px-6 py-16 text-center">
@@ -89,27 +100,29 @@ export default function DashboardPage() {
   // The Shell owns the active tab internally and exposes no setter, so
   // "Open register" remounts it on the POS tab (collapse state is external
   // and survives; only the tab changes).
-  // Notification links are /dashboard?section=<tab> — open that tab on
-  // arrival (e.g. clicking a clock-in notification opens Attendance).
-  // Leave links also carry ?requestId=: open the Leave panel's Requests
-  // tab with that request highlighted (see LeavePanel). Derived in the
-  // state initialiser (not an effect) so there is no cascading render;
-  // unknown sections are ignored (dashboard default).
-  // The query is stripped so a refresh does not re-trigger the navigation.
+  // The active screen lives in the URL as ?section=<tab>: switching
+  // screens writes it (pushState, so Back walks back through screens)
+  // and a refresh re-reads it here, reopening the same screen instead
+  // of the Dashboard. Notification links are /dashboard?section=<tab>
+  // — open that tab on arrival (e.g. clicking a clock-in notification
+  // opens Attendance). Leave links also carry ?requestId=: open the
+  // Leave panel's Requests tab with that request highlighted (see
+  // LeavePanel). Derived in the state initialiser (not an effect) so
+  // there is no cascading render; unknown sections are ignored
+  // (dashboard default).
+  // Only the one-time highlight params (requestId, discountRequestId)
+  // are stripped after being consumed — ?section= stays in the address
+  // so a refresh re-reads it. (Stripping the whole query was the old
+  // behaviour, and the reason a refresh always landed on Dashboard.)
   const [shellMount, setShellMount] = useState<{ key: number; tab: string; leaveRequestId?: string | null; discountRequestId?: string | null }>(() => {
     const fallback = { key: 0, tab: 'dashboard' };
     if (typeof window === 'undefined') return fallback;
     const params = new URLSearchParams(window.location.search);
     const section = params.get('section');
     if (!section) return fallback;
-    const knownTabs = [
-      'dashboard', 'pos', 'orders', 'products', 'categories', 'inventory',
-      'transfers', 'customers', 'support', 'reports', 'accounting',
-      'branches', 'staff', 'attendance', 'leave', 'activity', 'roles',
-      'settings', 'requests',
-    ];
-    if (!knownTabs.includes(section)) return fallback;
-    window.history.replaceState(null, '', '/dashboard');
+    if (!KNOWN_TABS.includes(section)) return fallback;
+    // Keep ?section=, drop only the one-time highlight params.
+    window.history.replaceState(null, '', section === 'dashboard' ? '/dashboard' : `/dashboard?section=${section}`);
     return {
       key: 0,
       tab: section,
@@ -117,6 +130,38 @@ export default function DashboardPage() {
       discountRequestId: params.get('discountRequestId'),
     };
   });
+
+  /** User switched screen in the sidebar / mobile nav: push a history
+      entry so Back walks back through screens. */
+  const handleTabChange = (tab: string) => {
+    if (typeof window === 'undefined') return;
+    window.history.pushState(null, '', urlForTab(tab));
+  };
+
+  // Programmatic navigation (setShellMount remounts, e.g. "Open register"
+  // or a branch panel's "View sales"): keep the URL in step with the tab
+  // without adding a history entry — the remount itself is the navigation.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const current = `${window.location.pathname}${window.location.search}`;
+    const target = urlForTab(shellMount.tab);
+    if (current !== target) window.history.replaceState(null, '', target);
+  }, [shellMount.tab]);
+
+  // Browser Back/Forward: a pushed ?section= entry reopens that screen
+  // (remounting the Shell, like any other programmatic navigation).
+  // Permission gating is unchanged — a tab the user may not open still
+  // renders AccessDenied below.
+  useEffect(() => {
+    const onPopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const section = params.get('section') ?? 'dashboard';
+      if (!KNOWN_TABS.includes(section)) return;
+      setShellMount((m) => ({ key: m.key + 1, tab: section }));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   // Which Settings tab to open when navigating there from elsewhere
   // (e.g. the Leave panel's "Settings → Leave" link). Lives on the page
   // so it survives the Shell remount that changes tabs.
@@ -135,7 +180,7 @@ export default function DashboardPage() {
   if (!token) return null;
 
   return (
-    <Shell key={shellMount.key} defaultTab={shellMount.tab}>
+    <Shell key={shellMount.key} defaultTab={shellMount.tab} onTabChange={handleTabChange}>
       {(active) => {
         const permission = TAB_PERMISSION[active];
         if (permission && !can(user, permission)) {
@@ -182,7 +227,7 @@ export default function DashboardPage() {
           case 'categories': return <CategoriesScreen />;
           case 'inventory':  return <InventoryScreen />;
           case 'transfers':  return <TransfersScreen />;
-          case 'orders':     return <OrdersScreen highlightDiscountRequestId={shellMount.discountRequestId} />;
+          case 'orders':     return <OrdersScreen />;
           case 'customers':  return <CustomersScreen />;
           case 'support':    return <SupportScreen />;
           case 'reports':    return <ReportsScreen />;
@@ -199,7 +244,7 @@ export default function DashboardPage() {
           case 'attendance': return <AttendanceScreen onGoToSettings={() => goToSettingsTab('leave')} highlightLeaveRequestId={shellMount.leaveRequestId} />;
           case 'leave':      return <AttendanceScreen onGoToSettings={() => goToSettingsTab('leave')} highlightLeaveRequestId={shellMount.leaveRequestId} />;
           case 'activity':   return <ActivityScreen />;
-          case 'requests':   return <RequestsScreen />;
+          case 'requests':   return <RequestsScreen highlightDiscountRequestId={shellMount.discountRequestId} />;
           case 'roles':      return <RolesScreen />;
           case 'settings':   return <SettingsScreen initialTab={settingsTab} />;
           default:           return <DashboardScreen onOpenRegister={() => setShellMount((m) => ({ key: m.key + 1, tab: 'pos' }))} />;

@@ -32,8 +32,8 @@ import { parsePagination, paginationMeta } from '../utils/pagination.js';
  *
  * Notifications follow the leave pattern: a new request fans out to the
  * branch admins / super admins (`discount.requested`, link opens the
- * Discount requests panel on Sales); the decision goes back to the
- * requester (`discount.approved` / `discount.rejected`).
+ * Requests module with that request highlighted); the decision goes back
+ * to the requester (`discount.approved` / `discount.rejected`).
  */
 
 const BRANCH_ROLE_KEY = 'branch';
@@ -75,11 +75,11 @@ async function decisionScopeError(req, request) {
   );
 }
 
-/** In-app link for a discount request: Sales, Discount requests panel. */
+/** In-app link for a discount request: the Requests module, with that request highlighted. */
 function discountLink(requestId) {
   return requestId
-    ? `/dashboard?section=orders&discountRequestId=${requestId}`
-    : '/dashboard?section=orders';
+    ? `/dashboard?section=requests&discountRequestId=${requestId}`
+    : '/dashboard?section=requests';
 }
 
 function cleanText(value, max = 500) {
@@ -269,7 +269,7 @@ export async function createDiscountRequest(req, res) {
           ? ` on a sale of ₦${Number(request.saleTotal).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
           : '') +
         (request.reason ? ` — ${request.reason}` : '') +
-        '. Approve or reject it on Sales → Discount requests.',
+        '. Approve or reject it in Requests.',
       link: discountLink(request._id),
       entityType: 'discount-request',
       entityId: String(request._id),
