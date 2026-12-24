@@ -11,7 +11,13 @@ import { useCan } from '@/lib/auth/can';
 interface StaffSelectionModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelect: (staff: Staff) => void;
+  /**
+   * Completes the sale for the verified staff member. Returns a promise
+   * that resolves only once the order is saved and the receipt is ready:
+   * the modal stays open with a spinner until then, and rejects if the
+   * sale could not be completed, so the modal can offer a retry.
+   */
+  onSelect: (staff: Staff) => Promise<void>;
   staffList: Staff[];
   /** Selling branch: only its staff may be verified for this sale. */
   branchId?: string;
@@ -141,6 +147,12 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
   const [selectedStaffId, setSelectedStaffId] = useState<string | null>(null);
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
+  // Order creation in progress (after the passcode checks out): the popup
+  // stays open with a spinner until the receipt is ready. A failed
+  // completion leaves the popup open with this error and a retry button —
+  // the passcode is already verified, so retrying does not ask for it again.
+  const [isCompleting, setIsCompleting] = useState(false);
+  const [completionError, setCompletionError] = useState('');
   const verifyPin = useVerifyPin();
   const queryClient = useQueryClient();
   const { has } = useCan();
@@ -149,6 +161,8 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
     setSelectedStaffId(null);
     setPin('');
     setError('');
+    setIsCompleting(false);
+    setCompletionError('');
   };
 
   // The passcode field must always start empty: clear any previous entry
@@ -161,6 +175,8 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
     setSelectedStaffId(null);
     setPin('');
     setError('');
+    setIsCompleting(false);
+    setCompletionError('');
   }
 
   // Clock status goes stale while the till sits open (someone clocks in
@@ -183,7 +199,11 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
   const canSell = (clock?.isValidForSale ?? false) && !selectedStaff?.leaveStatus;
   const noPasscode = !!selectedStaff && selectedStaff.hasPin === false;
   const pinReady = /^\d{4,6}$/.test(pin);
-  const busy = verifyPin.isPending;
+  // Busy covers both phases: passcode verification, then order creation.
+  // While either runs the popup cannot be closed — the sale is mid-flight
+  // and dismissing it would leave the cashier unsure whether the sale
+  // went through.
+  const busy = verifyPin.isPending || isCompleting;
   const canConfirm = !!selectedStaff && canSell && !noPasscode && pinReady && !busy;
   const hasUnselectableStaff = activeStaff.some(s => !s.clock?.isValidForSale || !!s.leaveStatus);
   // The Attendance tab needs attendance:view (every system role has it;
@@ -192,6 +212,9 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
   const canGoToAttendance = !!onGoToAttendance && has('attendance:view');
 
   const handleSelectStaff = (staff: Staff) => {
+    // While a sale is being verified or completed, the selection is
+    // frozen — switching staff mid-flight would complete the wrong sale.
+    if (busy) return;
     // Not clocked in at this branch, or off / on leave: not clickable,
     // full stop. The row is disabled too; this guard keeps the rule if
     // that ever changes.
@@ -201,13 +224,32 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
     setError('');
   };
 
+  /**
+   * Runs the sale to completion for the verified staff member. The popup
+   * stays open with a spinner while the order is being saved — it only
+   * closes once the sale resolves and the receipt screen is ready. If the
+   * save fails, the popup stays open with the error and a retry button
+   * (see handleRetry): the cart and the idempotency key are untouched, so
+   * retrying can never create a second order.
+   */
+  const completeSale = async (staff: Staff) => {
+    setIsCompleting(true);
+    setCompletionError('');
+    try {
+      await onSelect(staff);
+      reset();
+      onClose();
+    } catch (err) {
+      setIsCompleting(false);
+      setCompletionError(errorMessage(err, 'Sale could not be completed — try again'));
+    }
+  };
+
   const handleConfirm = async () => {
     if (!selectedStaff || !canConfirm) return;
     try {
       await verifyPin.mutateAsync({ staffId: selectedStaff.id, pin, branchId });
-      onSelect(selectedStaff);
-      reset();
-      onClose();
+      await completeSale(selectedStaff);
     } catch (err) {
       setError(errorMessage(err, 'Incorrect passcode'));
       setPin('');
@@ -215,6 +257,13 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
       // refresh so the rows tell the truth.
       queryClient.invalidateQueries({ queryKey: ['staff'] });
     }
+  };
+
+  // Retry after a failed completion: the passcode was already verified,
+  // so this goes straight back to saving the same sale.
+  const handleRetry = () => {
+    if (!selectedStaff || isCompleting) return;
+    void completeSale(selectedStaff);
   };
 
   const handleClose = () => {
@@ -248,9 +297,18 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
           <button
             onClick={handleConfirm}
             disabled={!canConfirm}
-            className="h-9 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50 text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
+            className="flex h-9 items-center gap-2 px-4 bg-[var(--primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50 text-white rounded-lg text-[13px] font-semibold shadow-sm transition-all"
           >
-            {busy ? 'Verifying…' : 'Confirm & Complete Sale'}
+            {isCompleting ? (
+              <>
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+                Completing sale…
+              </>
+            ) : verifyPin.isPending ? (
+              'Verifying…'
+            ) : (
+              'Confirm & Complete Sale'
+            )}
           </button>
         </>
       }
@@ -394,6 +452,31 @@ export function StaffSelectionModal({ isOpen, onClose, onSelect, staffList, bran
             <span className="font-semibold">{selectedStaff?.name}</span> has not set a passcode yet,
             so they cannot sell at this till. Ask them to create one in{' '}
             <span className="font-semibold">Settings → Security</span> before completing this sale.
+          </div>
+        )}
+
+        {isCompleting && (
+          <div className="flex items-center gap-3 rounded-lg border border-[color-mix(in_srgb,var(--primary)_25%,transparent)] bg-[var(--primary-soft)] p-3">
+            <span className="h-6 w-6 flex-shrink-0 animate-spin rounded-full border-2 border-[var(--border-strong)] border-t-[var(--primary)]" />
+            <div>
+              <div className="text-[13px] font-semibold text-[var(--text)]">Completing sale…</div>
+              <div className="text-[11px] text-muted">
+                Generating your receipt — please wait, do not close this window.
+              </div>
+            </div>
+          </div>
+        )}
+
+        {completionError && !isCompleting && (
+          <div className="rounded-lg border border-[color-mix(in_srgb,var(--danger)_25%,transparent)] bg-[var(--danger-soft)] p-3">
+            <div className="text-[12px] font-medium text-[var(--danger)]">{completionError}</div>
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="mt-2 flex h-9 items-center px-4 rounded-lg bg-[var(--primary)] text-[13px] font-semibold text-white transition-all hover:bg-[var(--primary-hover)]"
+            >
+              Try again
+            </button>
           </div>
         )}
 

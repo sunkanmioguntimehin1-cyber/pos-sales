@@ -435,6 +435,13 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
       toast.error('Add at least one product before checkout');
       return;
     }
+    // A customer is required for every sale, not optional: stop here so
+    // the cashier picks an existing customer or adds a new one from the
+    // cart panel before any payment is taken.
+    if (!selectedCustomer) {
+      toast.error('Select or add a customer before checkout — every sale needs a customer');
+      return;
+    }
     // Never land on a tender that Settings has since switched off.
     if (payView === 'split') {
       if (availableMethods < 2) {
@@ -473,6 +480,12 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
   const processPayment = () => {
     if (cart.length === 0) {
       toast.error('Add at least one product before completing a sale');
+      return;
+    }
+    // Second guard (openCheckout is the first): a sale must never reach
+    // the staff picker without a customer attached.
+    if (!selectedCustomer) {
+      toast.error('Select or add a customer before completing a sale — every sale needs a customer');
       return;
     }
     if (payView === 'split' && !split.valid) {
@@ -521,8 +534,22 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
     return [{ method: 'cash' as const, amount: round2(total) }];
   };
 
+  /**
+   * Completes the sale after the staff passcode is verified. The caller
+   * (StaffSelectionModal) keeps its popup open with a spinner while this
+   * runs and only closes it once this resolves — the receipt screen is
+   * ready by then, because the saved order (with its lines and totals)
+   * is what the receipt is printed from. On failure this throws: the
+   * modal stays open with the error and a retry button, and the cart and
+   * idempotency key stay intact so retrying the same sale is recognised
+   * as the same checkout, not a second order.
+   */
   const handleStaffSelect = async (staff: Staff) => {
-    setIsStaffModalOpen(false);
+    // Guard, not just UI: the server rejects a sale without a customer
+    // too, but never build the payload without one.
+    if (!selectedCustomer) {
+      throw new Error('Select or add a customer before completing a sale — every sale needs a customer');
+    }
 
     // Intent only (Pass A): the server prices the sale from real product
     // prices + store tax/discount settings and validates these payment
@@ -536,7 +563,7 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
       // ignores this either way, so send the honest off.
       taxEnabled: !taxIncluded && taxEnabled && canDiscount,
       staffId: staff.id,
-      customerId: selectedCustomer?.id,
+      customerId: selectedCustomer.id,
       branchId: activeBranch?.id,
     };
     const fingerprint = JSON.stringify(payload);
@@ -547,44 +574,38 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
       };
     }
 
-    try {
-      const order = await createOrder.mutateAsync({
-        ...payload,
-        idempotencyKey: checkoutKeyRef.current.key,
-      });
-      checkoutKeyRef.current = null;
+    const order = await createOrder.mutateAsync({
+      ...payload,
+      idempotencyKey: checkoutKeyRef.current.key,
+    });
+    checkoutKeyRef.current = null;
 
-      setCompletedSaleData({
-        orderId: order.id,
-        orderNumber: order.orderNumber,
-        paymentMethod: order.paymentMethod || buildPaymentLabel(),
-        staffName: staff.name,
-        subtotal: order.subtotal,
-        tax: order.tax,
-        // Server snapshot of the rate/mode behind `tax` (fall back to
-        // current Settings only for orders saved before the snapshot).
-        taxRate: order.taxRate ?? taxRate,
-        taxIncluded: order.taxIncluded ?? taxIncluded,
-        discount: order.discount ?? 0,
-        discountRate: order.discountRate ?? 0,
-        total: order.total,
-        lines: order.items.map((item) => ({
-          name: item.productName,
-          quantity: item.quantity,
-          unitPrice: item.unitPrice,
-          totalPrice: item.totalPrice,
-          size: item.size ?? '',
-          sex: item.sex ?? '',
-        })),
-      });
+    setCompletedSaleData({
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      paymentMethod: order.paymentMethod || buildPaymentLabel(),
+      staffName: staff.name,
+      subtotal: order.subtotal,
+      tax: order.tax,
+      // Server snapshot of the rate/mode behind `tax` (fall back to
+      // current Settings only for orders saved before the snapshot).
+      taxRate: order.taxRate ?? taxRate,
+      taxIncluded: order.taxIncluded ?? taxIncluded,
+      discount: order.discount ?? 0,
+      discountRate: order.discountRate ?? 0,
+      total: order.total,
+      lines: order.items.map((item) => ({
+        name: item.productName,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        totalPrice: item.totalPrice,
+        size: item.size ?? '',
+        sex: item.sex ?? '',
+      })),
+    });
 
-      setStage('success');
-      toast.success('Sale completed');
-    } catch {
-      // The interceptor already surfaces the server error; keep the cart and
-      // the idempotency key intact so retrying the same sale is recognised
-      // as the same checkout, not a second order.
-    }
+    setStage('success');
+    toast.success('Sale completed');
   };
 
   const handleReceiptClose = () => {

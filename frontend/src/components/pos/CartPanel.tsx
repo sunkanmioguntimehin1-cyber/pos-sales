@@ -193,10 +193,15 @@ export function CartPanel({
             >
               <span className="flex min-w-0 items-center gap-2">
                 <IconUser size={14} />
-                <span className="truncate">Add customer <span className="text-subtle">(optional)</span></span>
+                <span className="truncate">Add customer <span className="font-bold text-[var(--danger)]">(required)</span></span>
               </span>
               <IconChevronDown size={14} />
             </button>
+            {cart.length > 0 && (
+              <div className="mt-1.5 text-[11px] font-medium leading-relaxed text-[var(--danger)]">
+                A customer is required — select one or add a new customer before checkout.
+              </div>
+            )}
 
             {isCustomerDropdownOpen && (
               <div className="absolute left-3 right-3 top-full z-30 mt-1 max-h-[min(20rem,50dvh)] overflow-y-auto overscroll-contain rounded-xl border border-[var(--border-strong)] bg-[var(--card)] shadow-[var(--shadow-lg)]">
