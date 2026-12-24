@@ -19,3 +19,4 @@ export { Notification } from './notification.model.js';
 export { NotificationPreference, DEFAULT_NOTIFICATION_PREFERENCE } from './notificationPreference.model.js';
 export { SalesDigest } from './salesDigest.model.js';
 export { RoleDeleteRequest } from './roleDeleteRequest.model.js';
+export { DiscountRequest } from './discountRequest.model.js';

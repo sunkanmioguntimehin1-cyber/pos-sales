@@ -30,6 +30,11 @@ import { applyIdVirtual } from './plugins/applyIdVirtual.js';
  *   `transfer.requested` / `transfer.approved` / `transfer.rejected` —
  *     a transfer request lifecycle event
  *     (link: `/dashboard?section=transfers`).
+ *   `discount.requested` / `discount.approved` / `discount.rejected` —
+ *     a discount request lifecycle event. Requested goes to the branch
+ *     admins / super admins (link: `/dashboard?section=orders`, Discount
+ *     requests panel); the decision goes back to the requester.
+ *     Gated by the same preference toggle as leave decisions.
  *   `sales.digest` — the hourly sales summary for a branch, sent to
  *     admins who chose digest mode (link: `/dashboard?section=orders`).
  * One notification per event, never per item. Sales are the noisy one:
@@ -60,6 +65,9 @@ const notificationSchema = new Schema(
         'transfer.requested',
         'transfer.approved',
         'transfer.rejected',
+        'discount.requested',
+        'discount.approved',
+        'discount.rejected',
         'sales.digest',
       ],
     },

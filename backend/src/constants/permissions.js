@@ -8,10 +8,21 @@
  */
 export const PERMISSIONS = {
   pos: 'Ring up sales (use the POS)',
-  // Manager-level: giving money back at the till (a discount, or switching
-  // tax off for a sale) needs more trust than ringing the sale up. Enforced
+  // Manager-level: switching tax on at the till (when selling prices
+  // exclude tax) needs more trust than ringing the sale up. Enforced
   // server-side in createOrder against the signed-in user's token.
-  'pos:discount': 'Apply discounts / add tax at POS',
+  // Discounts no longer use this permission: a discount now needs an
+  // approved discount request (see `discounts:manage` below) — a till
+  // can never switch one on by itself, whatever this permission says.
+  'pos:discount': 'Add tax on top at POS (when selling prices exclude tax)',
+
+  // Discounts by request: the till asks for a percentage for one sale
+  // and a super admin / admin approves or rejects it. `discounts:manage`
+  // is held by the system roles and the `administrator` role only —
+  // managers do NOT hold it (see role.service.js). Enforced server-side
+  // in the discount-requests controller and in createOrder, which only
+  // applies a discount backed by an approved request.
+  'discounts:manage': 'Approve or reject discount requests',
   // Selling from a location other than the branch on your staff record.
   // Without it the POS is locked to the assigned branch (enforced server-side
   // in createOrder and mirrored by the LocationSwitcher); managers/admins
@@ -100,6 +111,7 @@ export const ALL_PERMISSIONS = Object.keys(PERMISSIONS);
 /** Grouped by noun for the Roles screen's checkbox list. */
 export const PERMISSION_GROUPS = [
   { label: 'Sales', permissions: ['pos', 'pos:discount', 'pos:any-branch'] },
+  { label: 'Discounts', permissions: ['discounts:manage'] },
   { label: 'Products', permissions: ['products:view', 'products:manage', 'products:cost'] },
   { label: 'Stock & Inventory', permissions: ['stock:view', 'stock:manage', 'stock:transfer', 'transfers:request'] },
   { label: 'Orders', permissions: ['orders:view', 'orders:manage'] },
