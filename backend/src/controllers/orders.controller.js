@@ -556,6 +556,18 @@ export async function createOrder(req, res) {
       return;
     }
 
+    // Every sale needs a customer: the till requires one before checkout
+    // (and the staff picker cannot complete a sale without one), so a
+    // walk-in sale with no customer is rejected here too — an old or
+    // third-party client that omits customerId gets a clear 400 instead
+    // of an unattributed order. The existence check below still applies.
+    if (!customerId) {
+      res.status(400).json({
+        error: 'Select or add a customer before completing a sale — every sale needs a customer',
+      });
+      return;
+    }
+
     // Lines: productId + positive-integer quantity + optional size.
     // Duplicate lines merge by product AND size (two sizes of one product
     // are distinct stock rows) so stock, pricing and the stored order agree.
