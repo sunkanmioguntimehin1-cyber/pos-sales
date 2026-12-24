@@ -33,9 +33,9 @@ export interface SaleTotalsInput {
   taxIncluded: boolean;
   /** POS tax toggle; only meaningful when prices exclude tax. */
   taxEnabled: boolean;
-  /** Store discount rate (%). */
+  /** Approved discount request's rate (%). */
   discountRate: number;
-  /** Whether the cashier switched the store discount on. */
+  /** Whether an approved discount request backs this sale. */
   applyDiscount: boolean;
 }
 

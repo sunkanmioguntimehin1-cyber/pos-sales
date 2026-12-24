@@ -65,12 +65,16 @@ const orderSchema = new Schema(
     taxIncluded: { type: Boolean },
     /**
      * Discount actually given on this sale: the amount deducted from the
-     * tax-inclusive total, plus the store rate (%) that produced it. Stored so
-     * receipts, order history and reports can show what was given up rather
-     * than only the net total. Both are computed server-side from Settings.
+     * tax-inclusive total, plus the approved request's rate (%) that
+     * produced it. Stored so receipts, order history and reports can show
+     * what was given up rather than only the net total. Both are computed
+     * server-side from the approved discount request — never from the
+     * store rate and never from a client figure.
      */
     discount: { type: Number, default: 0, min: 0 },
     discountRate: { type: Number, default: 0, min: 0, max: 100 },
+    /** Approved discount request this sale spent (null when no discount). */
+    discountRequestId: { type: Schema.Types.ObjectId, ref: 'DiscountRequest' },
     total: { type: Number, required: true, min: 0 },
     /** Display label generated server-side from `payments` (back-compat). */
     paymentMethod: { type: String },

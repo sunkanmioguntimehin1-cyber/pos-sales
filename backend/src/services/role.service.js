@@ -277,6 +277,7 @@ export async function ensureRoles() {
   await grantReportsPermissions();
   await grantAccountingPermissions();
   await grantLeavePermissions();
+  await grantDiscountPermissions();
 
   return created;
 }
@@ -442,6 +443,21 @@ async function grantAccountingPermissions() {
     administrator: ['accounting:view', 'accounting:manage', 'expenses:manage'],
   };
   await applyAdditiveGrants(grants, 'accounting');
+}
+
+/**
+ * Discount approvals are super admin / admin only — a manager must ask
+ * just like a cashier — so only the `administrator` role is topped up
+ * here. System roles already hold every permission via ALL_PERMISSIONS
+ * (see ensureRoles). Managers, mid-admins and cashiers never gain it
+ * from this grant; giving it to a custom role is the admin's call on
+ * the Roles screen.
+ */
+async function grantDiscountPermissions() {
+  const grants = {
+    administrator: ['discounts:manage'],
+  };
+  await applyAdditiveGrants(grants, 'discounts');
 }
 
 function samePermissionSet(a, b) {

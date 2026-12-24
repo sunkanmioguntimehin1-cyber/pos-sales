@@ -58,8 +58,10 @@ export interface Order {
   taxIncluded?: boolean;
   /** Amount deducted from the tax-inclusive total. */
   discount?: number;
-  /** The store discount rate (%) that produced `discount`. */
+  /** The approved discount request's rate (%) that produced `discount`. */
   discountRate?: number;
+  /** Approved discount request this sale spent, if any. */
+  discountRequestId?: string;
   total: number;
   paymentMethod?: string;
   /** Recorded payment legs; absent/empty on orders placed before Pass A. */
@@ -95,8 +97,15 @@ export interface CreateOrderData {
     terminalId?: string;
     reference?: string;
   }[];
-  /** Apply the store-configured discount rate (needs pos:discount). */
+  /**
+   * Apply the discount from an approved discount request. The server
+   * only discounts a sale backed by an approved, unexpired, unused
+   * request for this branch, and uses the request's rate — a discount
+   * intent without `discountRequestId` is rejected with a 400.
+   */
   applyDiscount?: boolean;
+  /** Approved discount request this sale spends (required when discounting). */
+  discountRequestId?: string;
   /**
    * Add tax on top for this sale. Only meaningful when selling prices
    * exclude tax (Settings → Tax Settings); the toggle starts off, and

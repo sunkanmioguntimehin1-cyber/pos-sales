@@ -14,7 +14,8 @@ import { SectionBar } from '@/components/shared/SectionBar';
 import { Pagination } from '@/components/shared/Pagination';
 import { downloadCsv, datedCsvName } from '@/lib/utils/csv';
 import { formatMoney } from '@/lib/utils/currency';
-import { useCan } from '@/lib/auth/can';
+import { useCan, isSuperAdmin } from '@/lib/auth/can';
+import { DiscountRequestsPanel } from './DiscountRequestsPanel';
 import { branchesApi } from '@/lib/api/branches';
 import type { OrderSummary } from '@/lib/api/orders';
 import { OrderDetailPanel } from './OrderDetailPanel';
@@ -152,7 +153,12 @@ const RESTOCKING_ACTIONS: { value: Order['status']; label: string; verb: string 
  * a branch login sees its branch's staff, and any-branch callers may
  * filter by any seller.
  */
-export function OrdersScreen() {
+/**
+ * `highlightDiscountRequestId` comes from a notification link
+ * (`/dashboard?section=orders&discountRequestId=…`): the Discount
+ * requests panel opens with that request highlighted.
+ */
+export function OrdersScreen({ highlightDiscountRequestId }: { highlightDiscountRequestId?: string | null } = {}) {
   const [search, setSearch]   = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusF, setStatusF] = useState<string>(ALL_STATUSES);
@@ -282,8 +288,18 @@ export function OrdersScreen() {
     return `${day} · ${time}`;
   };
 
+  // Discount approvals live here for the people who decide them
+  // (super admin / `discounts:manage` holders — the `administrator`
+  // role). Everyone else never sees the panel; the server scopes the
+  // list itself, so this is only hiding controls.
+  const canDecideDiscounts = isSuperAdmin(user) || has('discounts:manage');
+
   return (
     <div className="flex flex-col gap-4">
+      {canDecideDiscounts && (
+        <DiscountRequestsPanel highlightRequestId={highlightDiscountRequestId} />
+      )}
+
       <SectionBar title={`Sales summary (${summaryScopeLabel}, completed sales)`} />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

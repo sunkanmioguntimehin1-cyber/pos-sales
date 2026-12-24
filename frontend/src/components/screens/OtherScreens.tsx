@@ -1175,7 +1175,10 @@ export function SettingsScreen({ initialTab }: { initialTab?: string } = {}) {
               className="text-xs mb-5"
               style={{ color: "var(--text-muted)" }}
             >
-              Set the store-wide discount staff with the discount permission can apply at checkout
+              Set the suggested discount rate prefilled when the till asks
+              for a discount. Every discount still needs a super admin or
+              admin to approve it for that sale — nothing here lets the
+              till discount on its own.
             </div>
             <SectionBar title="Discount" className="mb-4" />
             <div className="grid grid-cols-2 gap-3.5 mb-5">
@@ -1206,9 +1209,13 @@ export function SettingsScreen({ initialTab }: { initialTab?: string } = {}) {
                 borderColor: "var(--border)",
               }}
             >
-              Set to 0 to turn discounts off. When set, the checkout shows a
-              discount toggle that applies this percentage to the tax-inclusive
-              total.
+              Discounts are by request: at checkout the till asks for a
+              percentage (this rate is prefilled as the suggestion) and a
+              super admin or admin approves or rejects it on Sales →
+              Discount requests. An approval is good for that sale only,
+              for one hour. Set to 0 and the request form simply opens
+              empty — the till still has to ask, and approval is still
+              required.
             </div>
             <div
               className="pt-4 border-t flex justify-end"

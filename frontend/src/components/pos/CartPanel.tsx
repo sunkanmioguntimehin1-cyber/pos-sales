@@ -16,6 +16,8 @@ import {
 import { formatMoney } from '@/lib/utils/currency';
 import { taxLabel } from '@/lib/utils/tax';
 import { cartLineKey, sizeLabel, type CartItem, type Customer, type Product } from './types';
+import { DiscountSection } from './DiscountSection';
+import type { DiscountRequest } from '@/lib/api/discountRequests';
 
 const tierBadge: Record<string, string> = {
   platinum: 'bg-[var(--primary-soft)] text-[var(--primary)]',
@@ -47,11 +49,17 @@ interface CartPanelProps {
   taxIncluded: boolean;
   taxEnabled: boolean;
   onToggleTax: () => void;
-  discountRate: number;
-  discountAmount: number;
-  discountEnabled: boolean;
+  /** `pos:discount` still gates the tax toggle above; discounts no
+      longer use it — they need an approved request (below). */
   canDiscount: boolean;
-  onToggleDiscount: () => void;
+  /** Discount amount the approved request takes off (₦0 unless approved). */
+  discountAmount: number;
+  /** The open discount request for this sale, if one was asked for. */
+  discountRequest: DiscountRequest | null;
+  /** Open the request modal. */
+  onRequestDiscount: () => void;
+  /** Cancel the open discount request. */
+  onCancelDiscountRequest: () => void;
   total: number;
   className?: string;
   onCloseMobile?: () => void;
@@ -80,11 +88,11 @@ export function CartPanel({
   taxIncluded,
   taxEnabled,
   onToggleTax,
-  discountRate,
   discountAmount,
-  discountEnabled,
   canDiscount,
-  onToggleDiscount,
+  discountRequest,
+  onRequestDiscount,
+  onCancelDiscountRequest,
   total,
   className = '',
   onCloseMobile,
@@ -107,7 +115,6 @@ export function CartPanel({
   // portion is already in the selling price and is shown, never added.
   const taxIsOn = !taxIncluded && taxEnabled && canDiscount;
   const taxToggleDisabled = taxIncluded || !canDiscount;
-  const discountIsOn = discountEnabled && canDiscount;
   // Receipt identity: included mode shows the ex-tax subtotal, then the
   // included tax brings it back to the selling-price subtotal.
   const displaySubtotal = taxIncluded ? Math.round((subtotal - tax) * 100) / 100 : subtotal;
@@ -408,40 +415,15 @@ export function CartPanel({
             <span className="tabular-nums">{formatMoney(tax)}</span>
           </div>
 
-          {discountRate > 0 && (
-            <div className="flex items-center justify-between text-[12.5px] text-muted">
-              <span className="flex items-center gap-2">
-                Discount ({discountRate.toFixed(2)}%)
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={discountIsOn}
-                  aria-label="Apply discount to this sale"
-                  disabled={!canDiscount}
-                  onClick={onToggleDiscount}
-                  title={
-                    !canDiscount
-                      ? 'Manager approval required to apply a discount'
-                      : discountEnabled
-                        ? 'Remove the discount from this sale'
-                        : 'Apply the discount to this sale'
-                  }
-                  className={`relative h-5 w-9 flex-shrink-0 rounded-full transition-all disabled:cursor-not-allowed disabled:opacity-40 ${
-                    discountIsOn ? 'bg-[var(--warning)]' : 'bg-[var(--border-strong)]'
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${
-                      discountIsOn ? 'left-[18px]' : 'left-0.5'
-                    }`}
-                  />
-                </button>
-              </span>
-              <span className={`tabular-nums ${discountIsOn ? 'font-semibold text-[var(--warning)]' : ''}`}>
-                {discountIsOn ? `-${formatMoney(discountAmount)}` : formatMoney(0)}
-              </span>
-            </div>
-          )}
+          {/* Discounts are by approval, never by toggle: the till asks
+              and a super admin / admin approves. The section shows the
+              request state; only an approved request takes money off. */}
+          <DiscountSection
+            request={discountRequest}
+            discountAmount={discountAmount}
+            onRequest={onRequestDiscount}
+            onCancel={onCancelDiscountRequest}
+          />
 
           <div className="my-1 h-px bg-[var(--border)]" />
 
@@ -458,10 +440,9 @@ export function CartPanel({
               portion above is shown on the receipt, not added on top.
             </div>
           )}
-          {!canDiscount && cart.length > 0 && (
+          {!canDiscount && !taxIncluded && cart.length > 0 && (
             <div className="text-[10.5px] leading-relaxed text-subtle">
-              Manager approval (pos:discount) is required to apply a discount
-              {taxIncluded ? '.' : ' or add tax.'}
+              Manager approval (pos:discount) is required to add tax.
             </div>
           )}
         </div>

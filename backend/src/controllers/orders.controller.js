@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { Order } from '../models/order.model.js';
+import { DiscountRequest } from '../models/discountRequest.model.js';
 import { Product } from '../models/product.model.js';
 import { Customer } from '../models/customer.model.js';
 import { Branch } from '../models/branch.model.js';
@@ -452,8 +453,8 @@ export async function getOrders(req, res) {
  * Pass A — sale money integrity.
  *
  * The till sends only intent: productId + quantity per line, customer,
- * branch, staff attribution, whether to apply the store discount, whether
- * tax is on, structured payment lines, and an idempotency key. Every money
+ * branch, staff attribution, the approved discount request (if any),
+ * whether tax is on, structured payment lines, and an idempotency key. Every money
  * figure (unit prices, subtotal, tax, discount, total, customer spend) is
  * recomputed here from real product prices and store Settings, in kobo.
  * Client-sent unitPrice/subtotal/tax/total/discount amounts are ignored.
@@ -472,12 +473,20 @@ export async function getOrders(req, res) {
  *    adds tax on top of the taxable lines at the store rate. That is a
  *    deviation from the shop's configured default, so it needs the
  *    `pos:discount` permission, judged against the server tax amount.
- *  - Discount interaction (both modes): the store discount is a
- *    percentage of the tax-inclusive gross (selling subtotal when tax is
- *    included, subtotal + added tax when it is not) and does not change
- *    the recorded tax amount. Receipt identity, included mode:
+ *  - Discount interaction (both modes): a discount is a percentage of
+ *    the tax-inclusive gross (selling subtotal when tax is included,
+ *    subtotal + added tax when it is not) and does not change the
+ *    recorded tax amount. Receipt identity, included mode:
  *    (subtotal − tax) + tax − discount = total; excluded mode:
  *    subtotal + tax − discount = total. The till mirrors this in kobo.
+ *  - Discounts are by approved request only (see
+ *    discountRequests.controller.js): a sale discounts only when the
+ *    payload names an approved, unexpired, unused discount request for
+ *    this branch, and the rate applied is the REQUEST's rate — never the
+ *    store rate, never a client figure. A discount intent without a
+ *    request id is a 400; the request is spent (marked used) on the
+ *    order once the order is saved. The store discount rate in Settings
+ *    is only the suggested rate prefilled on a request.
  */
 
 const toKobo = (naira) => Math.round(Number(naira) * 100);
@@ -506,7 +515,7 @@ function paymentLabel(payments, changeDue) {
  * the server ignores them, so a retry that merely re-rounds them is still
  * the same sale.
  */
-function checkoutFingerprint({ lines, payments, customerId, branchId, staffId, applyDiscount, taxEnabled }) {
+function checkoutFingerprint({ lines, payments, customerId, branchId, staffId, applyDiscount, discountRequestId, taxEnabled }) {
   const canonical = JSON.stringify({
     items: [...lines]
       .map((l) => [String(l.productId), l.size || '', l.quantity])
@@ -518,6 +527,10 @@ function checkoutFingerprint({ lines, payments, customerId, branchId, staffId, a
     branchId: branchId ? String(branchId) : '',
     staffId: staffId ? String(staffId) : '',
     applyDiscount: Boolean(applyDiscount),
+    // The approval being spent is part of the sale's identity: a retry
+    // with the same request replays the original order, a retry naming a
+    // different request is a 409 (same key, different payload).
+    discountRequestId: discountRequestId ? String(discountRequestId) : '',
     taxEnabled: Boolean(taxEnabled),
   });
   return crypto.createHash('sha256').update(canonical).digest('hex');
@@ -595,8 +608,27 @@ export async function createOrder(req, res) {
     // OFF unless explicitly switched on: `taxEnabled: true` only has an
     // effect when selling prices exclude tax (see header). A legacy
     // client-sent `tax` amount is money, not intent, and is ignored.
+    //
+    // Discounts are by approved request only: any discount intent without
+    // a `discountRequestId` is rejected here, before any pricing — the
+    // request itself is validated below (approved, this branch, unexpired,
+    // unused) and its rate is what gets applied.
+    const discountRequestId =
+      typeof body.discountRequestId === 'string' && body.discountRequestId.trim()
+        ? body.discountRequestId.trim()
+        : undefined;
     const applyDiscount =
-      body.applyDiscount === true || Number(body.discount) > 0 || Number(body.discountRate) > 0;
+      body.applyDiscount === true ||
+      Number(body.discount) > 0 ||
+      Number(body.discountRate) > 0 ||
+      Boolean(discountRequestId);
+    if (applyDiscount && !discountRequestId) {
+      res.status(400).json({
+        error:
+          'Discount needs an approved request — ask a super admin or admin to approve it first, then complete the sale with that approval',
+      });
+      return;
+    }
     const taxEnabledIntent = body.taxEnabled === true;
 
     // Payment lines shape (amounts validated against the server total below).
@@ -675,7 +707,9 @@ export async function createOrder(req, res) {
       }
     }
 
-    // Store settings drive tax, discount and which payment methods exist.
+    // Store settings drive tax and which payment methods exist (the
+    // store discount rate plays no part in a sale any more — the rate
+    // comes from the approved discount request, validated below).
     // Loaded before the idempotency fingerprint so the fingerprint carries
     // the *effective* tax intent: in included-in-price mode the toggle is
     // meaningless, so a retry with it flipped is still the same sale.
@@ -683,9 +717,6 @@ export async function createOrder(req, res) {
     const taxSettings = store?.settings?.tax ?? {};
     const taxRate = Number.isFinite(Number(taxSettings.rate)) ? Number(taxSettings.rate) : 8.25;
     const taxIncluded = taxSettings.includedInPrice === true;
-    const storeDiscountRate = Number.isFinite(Number(store?.settings?.discount?.rate))
-      ? Math.min(Math.max(Number(store.settings.discount.rate), 0), 100)
-      : 0;
     const payConfig = presentPaymentMethods(store?.settings?.paymentMethods);
 
     fingerprint = checkoutFingerprint({
@@ -695,6 +726,7 @@ export async function createOrder(req, res) {
       branchId: sourceBranchId,
       staffId: attributedStaffId,
       applyDiscount,
+      discountRequestId,
       taxEnabled: !taxIncluded && taxEnabledIntent,
     });
 
@@ -710,6 +742,61 @@ export async function createOrder(req, res) {
         res.status(200).json({ order: await populateOrder(existing), idempotentReplay: true });
         return;
       }
+    }
+
+    // Discount request validation — after the idempotent-replay return
+    // above, so retrying an already-recorded sale returns the original
+    // order even though its request is now spent. A sale discounts only
+    // on an approved request for THIS branch that has not expired (1
+    // hour from approval) and has not been used on another order; the
+    // request's rate is the rate applied, and the request is spent on
+    // the order once the order is saved (see the write pass).
+    let approvedDiscountRequest = null;
+    let effectiveDiscountRate = 0;
+    if (applyDiscount) {
+      if (!mongoose.isValidObjectId(discountRequestId)) {
+        res.status(400).json({ error: 'discountRequestId is not a valid discount request' });
+        return;
+      }
+      approvedDiscountRequest = await DiscountRequest.findById(discountRequestId);
+      if (!approvedDiscountRequest) {
+        res.status(400).json({ error: 'Discount request not found — request a new discount' });
+        return;
+      }
+      if (String(approvedDiscountRequest.branchId) !== String(sourceBranchId)) {
+        res.status(400).json({
+          error: 'This discount was approved for another branch — request a new discount at this branch',
+        });
+        return;
+      }
+      if (approvedDiscountRequest.status === 'pending') {
+        res.status(400).json({
+          error: 'Discount is still waiting for approval — ask a super admin or admin to approve it first',
+        });
+        return;
+      }
+      if (approvedDiscountRequest.status === 'rejected') {
+        res.status(400).json({
+          error: `Discount was rejected${approvedDiscountRequest.decisionNote ? ` — ${approvedDiscountRequest.decisionNote}` : ''}. Request a new discount if one is still needed`,
+        });
+        return;
+      }
+      if (approvedDiscountRequest.status === 'cancelled') {
+        res.status(400).json({ error: 'Discount request was cancelled — request a new discount' });
+        return;
+      }
+      if (approvedDiscountRequest.status === 'used') {
+        res.status(400).json({ error: 'This discount approval was already used on another sale — request a new discount' });
+        return;
+      }
+      if (
+        approvedDiscountRequest.expiresAt &&
+        new Date(approvedDiscountRequest.expiresAt).getTime() <= Date.now()
+      ) {
+        res.status(400).json({ error: 'Discount approval expired — request a new discount' });
+        return;
+      }
+      effectiveDiscountRate = approvedDiscountRequest.requestedRate;
     }
 
     // Attribution: only staff assigned to the selling branch can sell
@@ -842,8 +929,8 @@ export async function createOrder(req, res) {
     // Included-in-price always extracts and records the tax portion of the
     // taxable lines and never changes what the customer pays, whatever
     // `taxEnabled` says; excluded prices add tax on top only when the till
-    // explicitly switched it on. Discount is the store rate on the
-    // tax-inclusive gross and leaves the recorded tax untouched.
+    // explicitly switched it on. Discount is the APPROVED REQUEST's rate
+    // on the tax-inclusive gross and leaves the recorded tax untouched.
     const taxKobo =
       taxRate > 0 && taxableKobo > 0
         ? taxIncluded
@@ -853,22 +940,22 @@ export async function createOrder(req, res) {
             : 0
         : 0;
     const grossKobo = taxIncluded ? subtotalKobo : subtotalKobo + taxKobo;
-    const discountKobo = applyDiscount ? Math.round(grossKobo * (storeDiscountRate / 100)) : 0;
+    const discountKobo = applyDiscount ? Math.round(grossKobo * (effectiveDiscountRate / 100)) : 0;
     const totalKobo = grossKobo - discountKobo;
     serverTotal = fromKobo(totalKobo);
 
-    // Manager gate, judged against server amounts: applying a discount, or
-    // switching tax on when selling prices exclude it (deviating from the
-    // shop's configured no-tax default), needs pos:discount on the
-    // signed-in user (PIN attribution cannot confer it). In
-    // included-in-price mode there is no tax deviation to gate: the tax
-    // portion is always recorded and the total never moves.
+    // Manager gate, judged against server amounts: switching tax on when
+    // selling prices exclude it (deviating from the shop's configured
+    // no-tax default) needs pos:discount on the signed-in user (PIN
+    // attribution cannot confer it). Discounts are NOT gated here any
+    // more — they are gated by the approved request validated above, and
+    // no permission can switch one on without it. In included-in-price
+    // mode there is no tax deviation to gate: the tax portion is always
+    // recorded and the total never moves.
     const taxSwitchedOn = !taxIncluded && taxEnabledIntent && taxKobo > 0;
-    if ((applyDiscount || taxSwitchedOn) && !callerPermissions.includes('pos:discount')) {
+    if (taxSwitchedOn && !callerPermissions.includes('pos:discount')) {
       res.status(403).json({
-        error: applyDiscount
-          ? 'Insufficient permissions — applying a discount requires pos:discount'
-          : 'Insufficient permissions — adding tax at the POS requires pos:discount',
+        error: 'Insufficient permissions — adding tax at the POS requires pos:discount',
       });
       return;
     }
@@ -993,7 +1080,9 @@ export async function createOrder(req, res) {
       taxRate,
       taxIncluded,
       discount: fromKobo(discountKobo),
-      discountRate: applyDiscount ? storeDiscountRate : 0,
+      discountRate: applyDiscount ? effectiveDiscountRate : 0,
+      // The approval this sale spent (null when no discount).
+      discountRequestId: approvedDiscountRequest ? approvedDiscountRequest._id : undefined,
       total: serverTotal,
       paymentMethod: paymentLabel(payments, fromKobo(changeKobo)),
       payments,
@@ -1024,6 +1113,18 @@ export async function createOrder(req, res) {
         }
         throw error;
       }
+    }
+
+    // Spend the discount approval on this order, now that the order is
+    // saved: the same approval can never discount a second sale. This
+    // runs after the save so a failed save never burns an approval, and
+    // a concurrent duplicate submit replays the original order (above)
+    // instead of reaching here at all.
+    if (approvedDiscountRequest) {
+      await DiscountRequest.updateOne(
+        { _id: approvedDiscountRequest._id, status: 'approved' },
+        { $set: { status: 'used', usedByOrderId: order._id } }
+      );
     }
 
     // Movement log: if it fails after a verified retry the sale still stands

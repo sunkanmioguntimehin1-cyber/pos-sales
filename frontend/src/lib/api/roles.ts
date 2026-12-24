@@ -6,7 +6,7 @@ import { Staff } from './staff';
  * `noun:verb` and mirror the backend catalogue (`backend/src/constants/permissions.js`).
  */
 export type PermissionKey =
-  | 'pos' | 'pos:discount' | 'pos:any-branch'
+  | 'pos' | 'pos:discount' | 'pos:any-branch' | 'discounts:manage'
   | 'products:view' | 'products:manage' | 'products:cost'
   | 'stock:view' | 'stock:manage' | 'stock:transfer' | 'transfers:request'
   | 'orders:view' | 'orders:manage'
@@ -29,8 +29,9 @@ export interface PermissionDefinition {
 
 export const ALL_PERMISSIONS: PermissionDefinition[] = [
   { key: 'pos', label: 'Ring up sales (use the POS)' },
-  { key: 'pos:discount', label: 'Apply discounts / add tax at POS' },
+  { key: 'pos:discount', label: 'Add tax on top at POS (when selling prices exclude tax)' },
   { key: 'pos:any-branch', label: 'Sell from any branch (not just your assigned branch)' },
+  { key: 'discounts:manage', label: 'Approve or reject discount requests' },
   { key: 'products:view', label: 'View products and categories' },
   { key: 'products:manage', label: 'Create, edit and delete products and categories' },
   { key: 'products:cost', label: 'View and edit product cost, overhead and operating costs' },
@@ -67,6 +68,7 @@ export const ALL_PERMISSION_KEYS = ALL_PERMISSIONS.map((permission) => permissio
 /** Grouped by noun, so the Roles screen renders a tidy permission matrix. */
 export const PERMISSION_GROUPS: { label: string; permissions: PermissionKey[] }[] = [
   { label: 'Sales', permissions: ['pos', 'pos:discount', 'pos:any-branch'] },
+  { label: 'Discounts', permissions: ['discounts:manage'] },
   { label: 'Products', permissions: ['products:view', 'products:manage', 'products:cost'] },
   { label: 'Stock & Inventory', permissions: ['stock:view', 'stock:manage', 'stock:transfer', 'transfers:request'] },
   { label: 'Orders', permissions: ['orders:view', 'orders:manage'] },

@@ -92,7 +92,7 @@ export default function DashboardPage() {
   // state initialiser (not an effect) so there is no cascading render;
   // unknown sections are ignored (dashboard default).
   // The query is stripped so a refresh does not re-trigger the navigation.
-  const [shellMount, setShellMount] = useState<{ key: number; tab: string; leaveRequestId?: string | null }>(() => {
+  const [shellMount, setShellMount] = useState<{ key: number; tab: string; leaveRequestId?: string | null; discountRequestId?: string | null }>(() => {
     const fallback = { key: 0, tab: 'dashboard' };
     if (typeof window === 'undefined') return fallback;
     const params = new URLSearchParams(window.location.search);
@@ -106,7 +106,12 @@ export default function DashboardPage() {
     ];
     if (!knownTabs.includes(section)) return fallback;
     window.history.replaceState(null, '', '/dashboard');
-    return { key: 0, tab: section, leaveRequestId: params.get('requestId') };
+    return {
+      key: 0,
+      tab: section,
+      leaveRequestId: params.get('requestId'),
+      discountRequestId: params.get('discountRequestId'),
+    };
   });
   // Which Settings tab to open when navigating there from elsewhere
   // (e.g. the Leave panel's "Settings → Leave" link). Lives on the page
@@ -173,7 +178,7 @@ export default function DashboardPage() {
           case 'categories': return <CategoriesScreen />;
           case 'inventory':  return <InventoryScreen />;
           case 'transfers':  return <TransfersScreen />;
-          case 'orders':     return <OrdersScreen />;
+          case 'orders':     return <OrdersScreen highlightDiscountRequestId={shellMount.discountRequestId} />;
           case 'customers':  return <CustomersScreen />;
           case 'support':    return <SupportScreen />;
           case 'reports':    return <ReportsScreen />;

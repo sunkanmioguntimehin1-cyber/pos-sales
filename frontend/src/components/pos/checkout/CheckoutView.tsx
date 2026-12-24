@@ -9,6 +9,7 @@ import type {
   PosTerminalConfig,
   TransferBank,
 } from '../types';
+import type { DiscountRequest } from '@/lib/api/discountRequests';
 import type { SplitLine, SplitValidation } from '../lib/checkout';
 import { MethodPicker } from './MethodPicker';
 import { CashTender } from './CashTender';
@@ -28,6 +29,12 @@ interface CheckoutViewProps {
   taxIncluded: boolean;
   discountAmount: number;
   discountRate: number;
+  /** The open discount request for this sale, if one was asked for. */
+  discountRequest: DiscountRequest | null;
+  /** Open the request modal. */
+  onRequestDiscount: () => void;
+  /** Cancel the open discount request. */
+  onCancelDiscountRequest: () => void;
   total: number;
 
   cashEnabled: boolean;
@@ -78,6 +85,9 @@ export function CheckoutView({
   taxIncluded,
   discountAmount,
   discountRate,
+  discountRequest,
+  onRequestDiscount,
+  onCancelDiscountRequest,
   total,
   cashEnabled,
   transferEnabled,
@@ -294,6 +304,9 @@ export function CheckoutView({
             activeBranchName={activeBranchName}
             canComplete={canComplete}
             blockedHint={blockedHint}
+            discountRequest={discountRequest}
+            onRequestDiscount={onRequestDiscount}
+            onCancelDiscountRequest={onCancelDiscountRequest}
             onChangeSize={onChangeSize}
             onComplete={onComplete}
             onPrintProForma={onPrintProForma}

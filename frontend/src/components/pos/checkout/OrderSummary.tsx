@@ -3,6 +3,8 @@ import { IconLock, IconPrinter, IconReceipt, IconUser } from '@/components/ui/Ic
 import { formatMoney } from '@/lib/utils/currency';
 import { taxLabel } from '@/lib/utils/tax';
 import { cartLineKey, sizeLabel, type CartItem, type Customer } from '../types';
+import { DiscountSection } from '../DiscountSection';
+import type { DiscountRequest } from '@/lib/api/discountRequests';
 
 interface OrderSummaryProps {
   cart: CartItem[];
@@ -18,6 +20,12 @@ interface OrderSummaryProps {
   activeBranchName?: string;
   canComplete: boolean;
   blockedHint?: string;
+  /** The open discount request for this sale, if one was asked for. */
+  discountRequest: DiscountRequest | null;
+  /** Open the request modal. */
+  onRequestDiscount: () => void;
+  /** Cancel the open discount request. */
+  onCancelDiscountRequest: () => void;
   /** Open the size picker to move a sized line to another size, without
       leaving checkout — payment/split entries are untouched by the change. */
   onChangeSize: (lineKey: string) => void;
@@ -39,6 +47,9 @@ export function OrderSummary({
   activeBranchName,
   canComplete,
   blockedHint,
+  discountRequest,
+  onRequestDiscount,
+  onCancelDiscountRequest,
   onChangeSize,
   onComplete,
   onPrintProForma,
@@ -145,6 +156,18 @@ export function OrderSummary({
             </div>
           </div>
         </div>
+      </div>
+
+      <div className="border-t border-[var(--border)] px-4 py-3">
+        {/* Discounts are by approval, never by toggle: the till asks and
+            a super admin / admin approves. Only an approved request
+            takes money off the total above. */}
+        <DiscountSection
+          request={discountRequest}
+          discountAmount={discountAmount}
+          onRequest={onRequestDiscount}
+          onCancel={onCancelDiscountRequest}
+        />
       </div>
 
       <div className="mt-auto border-t border-[var(--border)] bg-[var(--surface-2)] p-3.5">

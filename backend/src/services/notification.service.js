@@ -41,6 +41,11 @@ export function toggleKeyForType(type = '') {
   if (type.startsWith('order.')) return 'refunds';
   if (type.startsWith('transfer.')) return 'transfers';
   if (type.startsWith('leave.')) return 'leave';
+  // Discount requests are decided by the same people as leave, so they
+  // share the leave toggle — an admin who silenced leave decisions
+  // silences discount requests too, and there is no separate toggle to
+  // keep in sync.
+  if (type.startsWith('discount.')) return 'leave';
   return 'leave';
 }
 

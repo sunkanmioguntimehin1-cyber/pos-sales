@@ -44,6 +44,10 @@ export {
   type LeaveCalendarEntry, LEAVE_TYPE_LABELS, WEEKDAYS,
 } from './leave';
 export {
+  discountRequestsApi, type DiscountRequest, type DiscountRequestStatus,
+  DISCOUNT_REQUEST_STATUS_LABELS,
+} from './discountRequests';
+export {
   notificationsApi,
   type AppNotification,
   type NotificationPreferences,
