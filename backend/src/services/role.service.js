@@ -278,6 +278,7 @@ export async function ensureRoles() {
   await grantAccountingPermissions();
   await grantLeavePermissions();
   await grantDiscountPermissions();
+  await grantRequestsPermissions();
 
   return created;
 }
@@ -458,6 +459,25 @@ async function grantDiscountPermissions() {
     administrator: ['discounts:manage'],
   };
   await applyAdditiveGrants(grants, 'discounts');
+}
+
+/**
+ * Requests module: the per-branch overview of every request and
+ * approval. Super admin holds it via ALL_PERMISSIONS; `administrator`
+ * and `manager` are topped up here so they can open the module for
+ * their own branch (the list endpoint still scopes them). Cashiers and
+ * branch logins never gain it from this grant — they keep using their
+ * own Leave / Discount screens, and the API scopes them to their own
+ * requests. Viewing only: deciding still needs each kind's own
+ * permission (leave:manage, discounts:manage, stock:transfer,
+ * roles:manage), enforced by those endpoints.
+ */
+async function grantRequestsPermissions() {
+  const grants = {
+    manager: ['requests:view'],
+    administrator: ['requests:view'],
+  };
+  await applyAdditiveGrants(grants, 'requests');
 }
 
 function samePermissionSet(a, b) {

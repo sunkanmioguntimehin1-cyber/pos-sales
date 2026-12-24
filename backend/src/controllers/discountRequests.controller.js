@@ -3,6 +3,7 @@ import { Staff } from '../models/staff.model.js';
 import { Branch } from '../models/branch.model.js';
 import { DiscountRequest } from '../models/discountRequest.model.js';
 import { getHeadOfficeId } from '../services/stock.service.js';
+import { checkClockGate } from '../services/clockGate.service.js';
 import { logActivity } from '../services/activity.service.js';
 import {
   notifyOne,
@@ -156,16 +157,32 @@ async function visibleTo(req, request) {
 
 /**
  * POST /api/discount-requests — ask for a discount for the open sale.
- * Any till staff may request (including a branch-login till, on behalf
- * of the sale at its branch). Rate must be > 0 and ≤ 100. A new request
- * supersedes the requester's earlier pending/approved ones for the
- * branch — they are cancelled, so only one live request per till.
+ *
+ * The request must name the staff member asking for it, verified by
+ * their passcode at the till (the modal verifies the PIN via
+ * /api/staff/verify-pin first; a wrong passcode never reaches this
+ * endpoint). `staffId` is therefore required: the till login alone is
+ * not enough, so the approvals panel and the Requests module can show
+ * exactly who asked. The staff member must also pass the same sale
+ * clock-gate as a seller — clocked in at this branch today, not off
+ * and not on leave — judged by checkClockGate, the same check
+ * createOrder uses, so the till and the server can never disagree.
+ * Rate must be > 0 and ≤ 100. A new request supersedes the
+ * requester's earlier pending/approved ones for the branch — they are
+ * cancelled, so only one live request per till.
  */
 export async function createDiscountRequest(req, res) {
   try {
     const rate = parseRate(req.body?.requestedRate);
     if (rate === null) {
       res.status(400).json({ error: 'Discount must be more than 0% and at most 100%' });
+      return;
+    }
+    const staffId = req.body?.staffId;
+    if (!staffId || !mongoose.isValidObjectId(staffId)) {
+      res.status(400).json({
+        error: 'Select the staff member requesting this discount and enter their passcode first',
+      });
       return;
     }
     const branchId = req.body?.branchId || (await ownBranchId(req));
@@ -178,11 +195,34 @@ export async function createDiscountRequest(req, res) {
       res.status(400).json({ error: 'Branch not found' });
       return;
     }
+    const staff = await Staff.findOne({ _id: staffId, status: 'active' }).select('name branchId role').lean();
+    if (!staff) {
+      res.status(400).json({ error: 'Staff member not found' });
+      return;
+    }
+    if (staff.role === BRANCH_ROLE_KEY) {
+      res.status(403).json({ error: 'A branch login cannot request a discount — a staff member of this branch must ask for it' });
+      return;
+    }
+    // Same gate as selling: clocked in at this branch today, not off
+    // and not on approved leave. A staff member who cannot sell cannot
+    // ask for a discount on a sale either.
+    const gate = await checkClockGate({
+      staffId: String(staff._id),
+      staffName: staff.name,
+      branchId: String(branchId),
+      branchName: branch.name,
+      action: 'requesting this discount',
+    });
+    if (!gate.ok) {
+      res.status(gate.status || 403).json({ error: gate.error, code: gate.code });
+      return;
+    }
     // The till is one open sale: a fresh request replaces any earlier
     // live one from the same staff member, so an old approval can never
     // be spent on a different sale by mistake.
     await DiscountRequest.updateMany(
-      { requestedBy: req.user.userId, branchId, status: { $in: ['pending', 'approved'] } },
+      { requestedBy: staff._id, branchId, status: { $in: ['pending', 'approved'] } },
       {
         $set: {
           status: 'cancelled',
@@ -195,8 +235,8 @@ export async function createDiscountRequest(req, res) {
     );
 
     const request = await DiscountRequest.create({
-      requestedBy: req.user.userId,
-      requestedByName: req.user.name,
+      requestedBy: staff._id,
+      requestedByName: staff.name,
       branchId,
       requestedRate: rate,
       reason: cleanText(req.body?.reason),
@@ -214,7 +254,7 @@ export async function createDiscountRequest(req, res) {
       req,
       branchId,
       type: 'discount.requested',
-      summary: `${req.user.name} requested a ${rate}% discount at ${branch.name}`,
+      summary: `${staff.name} requested a ${rate}% discount at ${branch.name}`,
       entityType: 'discount-request',
       entityId: request._id,
       metadata: { requestedRate: rate, saleTotal: request.saleTotal, itemCount: request.itemCount },
@@ -224,7 +264,7 @@ export async function createDiscountRequest(req, res) {
       type: 'discount.requested',
       title: `Discount requested — ${rate}% at ${branch.name}`,
       body:
-        `${req.user.name} asked for a ${rate}% discount` +
+        `${staff.name} asked for a ${rate}% discount` +
         (request.saleTotal !== undefined
           ? ` on a sale of ₦${Number(request.saleTotal).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
           : '') +

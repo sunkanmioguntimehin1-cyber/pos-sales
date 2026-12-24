@@ -20,7 +20,8 @@ export type PermissionKey =
   | 'support:create' | 'support:view-own' | 'support:manage'
   | 'attendance:view' | 'attendance:manage'
   | 'leave:manage' | 'leave:apply'
-  | 'activity:view';
+  | 'activity:view'
+  | 'requests:view';
 
 export interface PermissionDefinition {
   key: PermissionKey;

@@ -22,6 +22,7 @@ import leaveRoutes from './routes/leave.routes.js';
 import notificationsRoutes from './routes/notifications.routes.js';
 import accountingRoutes from './routes/accounting.routes.js';
 import discountRequestsRoutes from './routes/discountRequests.routes.js';
+import requestsRoutes from './routes/requests.routes.js';
 import { runSalesDigest } from './services/salesDigest.service.js';
 
 dotenv.config();
@@ -66,6 +67,7 @@ app.use('/api/leave', leaveRoutes);
 app.use('/api/notifications', notificationsRoutes);
 app.use('/api/accounting', accountingRoutes);
 app.use('/api/discount-requests', discountRequestsRoutes);
+app.use('/api/requests', requestsRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ error: 'Route not found' });
