@@ -7,6 +7,12 @@ import { IconDashboard, IconPOS, IconOrders, IconProducts, IconCustomers } from 
 interface ShellProps {
   children: (activeTab: string) => React.ReactNode;
   defaultTab?: string;
+  /**
+   * Fires whenever the user switches screen (sidebar or mobile nav).
+   * The dashboard page uses it to write ?section=<tab> into the URL so
+   * a refresh reopens the same screen instead of the Dashboard.
+   */
+  onTabChange?: (tab: string) => void;
 }
 
 // [title, subtitle, breadcrumb section]
@@ -25,6 +31,7 @@ const PAGE_META: Record<string, [string, string, string]> = {
   staff:      ['Staff',        'Manage staff members and roles', 'Configuration'],
   roles:      ['Roles & Permissions', 'Define custom roles and what they can access', 'Configuration'],
   settings:   ['Settings',     'Store configuration and preferences', 'Configuration'],
+  requests:   ['Requests',     'Every request and approval, per branch', 'Operations'],
 };
 
 const COLLAPSE_KEY = 'sidebar-collapsed';
@@ -50,7 +57,7 @@ function setCollapsed(value: boolean) {
   collapseListeners.forEach((listener) => listener());
 }
 
-export function Shell({ children, defaultTab = 'dashboard' }: ShellProps) {
+export function Shell({ children, defaultTab = 'dashboard', onTabChange }: ShellProps) {
   const [active, setActive] = useState(defaultTab);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [title, subtitle, section] = PAGE_META[active] ?? [active, '', ''];
@@ -58,11 +65,18 @@ export function Shell({ children, defaultTab = 'dashboard' }: ShellProps) {
 
   const toggleCollapse = () => setCollapsed(!collapsed);
 
+  /** Every screen switch goes through here so the URL can follow it. */
+  const changeTab = (tab: string) => {
+    if (tab === active) return;
+    setActive(tab);
+    onTabChange?.(tab);
+  };
+
   return (
     <div className="flex h-dvh overflow-hidden" style={{ backgroundColor: 'var(--bg)' }}>
       <Sidebar
         active={active}
-        onChange={setActive}
+        onChange={changeTab}
         collapsed={collapsed}
         onToggleCollapse={toggleCollapse}
         mobileOpen={mobileOpen}
@@ -103,7 +117,7 @@ export function Shell({ children, defaultTab = 'dashboard' }: ShellProps) {
           return (
             <button
               key={id}
-              onClick={() => setActive(id)}
+              onClick={() => changeTab(id)}
               aria-current={isActive ? 'page' : undefined}
               className="flex min-w-0 flex-1 flex-col items-center gap-0.5 py-1.5 text-[10px] font-semibold"
               style={{ color: 'var(--sidebar-text)' }}

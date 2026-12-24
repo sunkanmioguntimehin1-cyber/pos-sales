@@ -522,6 +522,14 @@ export async function updateStaff(req, res) {
       return;
     }
 
+    // A branch manager who moves branch or is deactivated stops managing
+    // their old branch: clear the link best-effort after the save, never
+    // failing the staff change itself over it.
+    const wasBranchId = staff.branchId ? String(staff.branchId._id ?? staff.branchId) : null;
+    const willLoseManagerPost =
+      deactivating ||
+      (resolvedBranch && wasBranchId && String(resolvedBranch) !== wasBranchId);
+
     if (name) staff.name = name;
     if (email !== undefined) staff.email = email?.toLowerCase();
     if (phone !== undefined) staff.phone = phone;
@@ -537,6 +545,9 @@ export async function updateStaff(req, res) {
     if (resolvedBranch) staff.branchId = resolvedBranch;
 
     await staff.save();
+    if (willLoseManagerPost) {
+      await Branch.updateMany({ managerId: staff._id }, { $unset: { managerId: '' } }).catch(() => {});
+    }
     // An admin-set passcode starts unlocked, same as the reset endpoint.
     if (pin) clearPinLockout(staff._id);
     await staff.populate('branchId', 'name type');
@@ -732,6 +743,8 @@ export async function deleteStaff(req, res) {
     }
 
     await Staff.findByIdAndDelete(staff._id);
+    // A deleted manager stops managing: clear the link best-effort.
+    await Branch.updateMany({ managerId: staff._id }, { $unset: { managerId: '' } }).catch(() => {});
     clearPinLockout(staff._id);
 
     await logActivity({

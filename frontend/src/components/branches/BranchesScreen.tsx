@@ -206,7 +206,7 @@ export function BranchesScreen({
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3.5 border-b border-[var(--border)] text-[12px] text-muted">{branch.manager || '-'}</td>
+                    <td className="px-4 py-3.5 border-b border-[var(--border)] text-[12px] text-muted">{branch.managerName || branch.manager || '-'}</td>
                     <td className="px-4 py-3.5 border-b border-[var(--border)] text-[12px] text-muted">
                       {branch.login?.email ? (
                         <span className="inline-flex items-center gap-1.5">

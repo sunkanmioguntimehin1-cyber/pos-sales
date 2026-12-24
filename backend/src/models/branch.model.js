@@ -19,6 +19,14 @@ const branchSchema = new Schema(
      */
     type: { type: String, enum: ['head_office', 'branch'], default: 'branch' },
     manager: { type: String, trim: true },
+    /**
+     * The staff member who manages this branch — a label, not a role:
+     * it changes no permissions, it only says who runs the branch. The
+     * free-text `manager` string above stays as a legacy display
+     * fallback for branches whose manager was typed in, not picked.
+     * Exactly one manager per branch; setting a new one replaces the old.
+     */
+    managerId: { type: Schema.Types.ObjectId, ref: 'Staff', default: null },
   },
   { timestamps: true }
 );

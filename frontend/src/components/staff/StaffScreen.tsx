@@ -278,8 +278,15 @@ export function StaffScreen() {
                     </td>
                     <td className="px-4 py-3.5 border-b border-[var(--border)] text-[12px] text-muted">{member.email || '-'}</td>
                     <td className="px-4 py-3.5 border-b border-[var(--border)]">
-                      <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${roleBadge(member).className}`}>
-                        {roleBadge(member).label}
+                      <span className="inline-flex flex-wrap items-center gap-1">
+                        <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${roleBadge(member).className}`}>
+                          {roleBadge(member).label}
+                        </span>
+                        {branches.some((b) => b.managerId === member.id && member.branchId === b.id) && (
+                          <span className="inline-flex rounded-full bg-[var(--primary-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--primary)]">
+                            Branch manager
+                          </span>
+                        )}
                       </span>
                     </td>
                     <td className="px-4 py-3.5 border-b border-[var(--border)]">

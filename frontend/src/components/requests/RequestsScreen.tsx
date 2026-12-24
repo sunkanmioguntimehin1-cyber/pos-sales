@@ -91,21 +91,34 @@ const STATUS_OPTIONS: { value: '' | RequestStatus; label: string }[] = [
  * instead of a silent no-op. The buttons below are only shown where
  * the viewer can plausibly decide (right permission, right branch,
  * still pending); off days are view-only records and never get buttons.
- * Notification links keep pointing at each kind's own screen — this
- * module is the overview, not a redirect target.
+ * Discount notification links point here
+ * (`/dashboard?section=requests&discountRequestId=…`): the module
+ * opens with that request expanded and highlighted.
  */
-export function RequestsScreen() {
+export function RequestsScreen({
+  highlightDiscountRequestId,
+}: {
+  /** From a discount notification link (?discountRequestId=): open with that request expanded and highlighted. */
+  highlightDiscountRequestId?: string | null;
+} = {}) {
   const user = useAuthStore((s) => s.user);
   const { has } = useCan();
   const queryClient = useQueryClient();
 
   const [branchId, setBranchId] = useState('');
-  const [type, setType] = useState<'' | RequestKind>('');
+  const [type, setType] = useState<'' | RequestKind>(highlightDiscountRequestId ? 'discount' : '');
   const [status, setStatus] = useState<'' | RequestStatus>('');
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [page, setPage] = useState(1);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  // A highlighted request from a notification link: initial only — the
+  // page remounts the Requests screen on navigation, so the prop never
+  // changes under a live list. It clears once the approver acts on it
+  // or collapses the row.
+  const [highlightedId, setHighlightedId] = useState<string | null>(
+    highlightDiscountRequestId ? `discount:${highlightDiscountRequestId}` : null,
+  );
+  const [expandedId, setExpandedId] = useState<string | null>(highlightedId);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectNote, setRejectNote] = useState('');
 
@@ -194,6 +207,7 @@ export function RequestsScreen() {
           return;
       }
       queryClient.invalidateQueries({ queryKey: ['requests'] });
+      setHighlightedId(null);
       setExpandedId(null);
     } catch {
       // The interceptor already surfaces the server error.
@@ -223,6 +237,7 @@ export function RequestsScreen() {
       queryClient.invalidateQueries({ queryKey: ['requests'] });
       setRejectingId(null);
       setRejectNote('');
+      setHighlightedId(null);
       setExpandedId(null);
     } catch {
       // The interceptor already surfaces the server error.
@@ -338,11 +353,18 @@ export function RequestsScreen() {
             return (
               <div
                 key={item.id}
-                className="rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-[var(--shadow-xs)]"
+                className={`rounded-2xl border bg-[var(--card)] shadow-[var(--shadow-xs)] ${
+                  item.id === highlightedId
+                    ? 'border-[var(--primary)] ring-2 ring-[color-mix(in_srgb,var(--primary)_35%,transparent)]'
+                    : 'border-[var(--border)]'
+                }`}
               >
                 <button
                   type="button"
-                  onClick={() => setExpandedId(expanded ? null : item.id)}
+                  onClick={() => {
+                    if (expanded) setHighlightedId(null);
+                    setExpandedId(expanded ? null : item.id);
+                  }}
                   className="flex w-full flex-wrap items-start justify-between gap-2 px-4 py-3 text-left"
                 >
                   <div className="min-w-0 flex-1">
@@ -401,12 +423,6 @@ export function RequestsScreen() {
                     </div>
 
                     <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <a
-                        href={item.link}
-                        className="flex h-9 items-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[12.5px] font-semibold text-muted transition-all hover:text-[var(--text)]"
-                      >
-                        Open in {REQUEST_KIND_LABELS[item.kind]} →
-                      </a>
                       {decidable && (
                         <>
                           <button

@@ -257,7 +257,7 @@ export async function getRequests(req, res) {
           decidedByName: refName(row.decidedBy, row.decidedByName),
           decidedAt: row.decidedAt,
           note: row.decisionNote || row.reason,
-          link: `/dashboard?section=orders&discountRequestId=${String(row._id)}`,
+          link: `/dashboard?section=requests&discountRequestId=${String(row._id)}`,
         }));
       }
     }

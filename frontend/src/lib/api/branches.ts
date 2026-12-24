@@ -40,6 +40,13 @@ export interface Branch {
   type: 'head_office' | 'branch';
   /** Optional display name; a branch does not need a named manager. */
   manager?: string;
+  /**
+   * The staff member who manages this branch — a label, not a role.
+   * `managerName` is the linked staff member's name (null when no one
+   * is linked; the client then falls back to the legacy `manager` text).
+   */
+  managerId?: string | null;
+  managerName?: string | null;
   login?: BranchLoginInfo | null;
   createdAt: string;
 }
@@ -122,6 +129,16 @@ export const branchesApi = {
 
   update: (branchId: string, data: Partial<CreateBranchData>) =>
     api.put<{ branch: Branch }>(`/api/branches/${branchId}`, data).then(res => res.data.branch),
+
+  /**
+   * Name a staff member the branch manager (super admin only) — or
+   * clear it with staffId null. A label, not a role: it changes no
+   * permissions. The staff member must be active and work at the branch.
+   */
+  setManager: (branchId: string, staffId: string | null) =>
+    api
+      .put<{ branch: Branch }>(`/api/branches/${branchId}/manager`, { staffId })
+      .then(res => res.data.branch),
 
   delete: (branchId: string) =>
     api.delete<{ message: string }>(`/api/branches/${branchId}`).then(res => res.data),

@@ -7,6 +7,7 @@ import {
   IconDownload, IconPackage, IconReceipt, IconRefresh, IconAlertTriangle,
 } from '@/components/ui/Icons';
 import type { Branch } from '@/lib/api/branches';
+import { BranchManagerPickerModal } from './BranchManagerPickerModal';
 import { useBranchDashboard } from '@/lib/hooks/useBranches';
 import { useCan } from '@/lib/auth/can';
 import { formatMoney } from '@/lib/utils/currency';
@@ -46,6 +47,7 @@ export function BranchDashboardPanel({ isOpen, onClose, branch, onEdit, onNaviga
   const canManage = isSuperAdmin;
   const [exporting, setExporting] = useState(false);
   const [productSearch, setProductSearch] = useState('');
+  const [isManagerPickerOpen, setIsManagerPickerOpen] = useState(false);
   const { data, isLoading, isError, refetch } = useBranchDashboard(
     branch?.id,
     isOpen && !!branch
@@ -162,7 +164,7 @@ export function BranchDashboardPanel({ isOpen, onClose, branch, onEdit, onNaviga
               <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[12px] text-muted">
                 <span className="flex items-center gap-1.5"><IconMapPin size={12} /> {detail.address || 'No address'}</span>
                 <span className="flex items-center gap-1.5"><IconPhone size={12} /> {detail.phone || 'No phone'}</span>
-                <span className="flex items-center gap-1.5"><IconUser size={12} /> Manager: {detail.manager || '—'}</span>
+                <span className="flex items-center gap-1.5"><IconUser size={12} /> Manager: {detail.managerName || detail.manager || '—'}</span>
                 {!readOnly && (
                   <span className="flex items-center gap-1.5 min-w-0">
                     <IconLock size={12} />
@@ -173,6 +175,38 @@ export function BranchDashboardPanel({ isOpen, onClose, branch, onEdit, onNaviga
                   </span>
                 )}
               </div>
+            </div>
+          </div>
+
+          {/* Branch manager — a label, not a role: naming someone here
+              changes no permissions. The linked staff member is shown
+              first; a typed-in name from before the picker existed is
+              the fallback. Super admin only, and never on a read-only
+              (other-branch) view. */}
+          <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-widest text-subtle">Branch manager</div>
+                <div className="mt-1 text-[13px] font-semibold text-[var(--text)]">
+                  {detail.managerName ?? detail.manager ?? 'No branch manager yet'}
+                </div>
+                {detail.managerName ? (
+                  <div className="text-[11px] text-subtle">Linked staff member — shown as branch manager wherever staff are listed.</div>
+                ) : detail.manager ? (
+                  <div className="text-[11px] text-subtle">Name only, typed in before — pick a staff member to link them.</div>
+                ) : (
+                  <div className="text-[11px] text-subtle">Pick a staff member of this branch to name them its manager.</div>
+                )}
+              </div>
+              {canManage && !readOnly && (
+                <button
+                  type="button"
+                  onClick={() => setIsManagerPickerOpen(true)}
+                  className="flex h-9 items-center rounded-lg bg-[var(--primary)] px-3.5 text-[12.5px] font-semibold text-white transition-all hover:bg-[var(--primary-hover)]"
+                >
+                  {detail.managerId ? 'Change branch manager' : 'Choose branch manager'}
+                </button>
+              )}
             </div>
           </div>
 
@@ -414,6 +448,11 @@ export function BranchDashboardPanel({ isOpen, onClose, branch, onEdit, onNaviga
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--input-bg)] text-muted capitalize">
                         {member.role.replace(/-/g, ' ')}
                       </span>
+                      {detail.managerId && member.id === detail.managerId && (
+                        <span className="inline-flex flex-shrink-0 rounded-full bg-[var(--primary-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--primary)]">
+                          Branch manager
+                        </span>
+                      )}
                       <span className={`w-1.5 h-1.5 rounded-full ${member.status === 'active' ? 'bg-emerald-400' : 'bg-muted/40'}`} />
                     </div>
                   ))}
@@ -425,6 +464,12 @@ export function BranchDashboardPanel({ isOpen, onClose, branch, onEdit, onNaviga
           </>
         )}
       </div>
+
+      <BranchManagerPickerModal
+        isOpen={isManagerPickerOpen}
+        onClose={() => setIsManagerPickerOpen(false)}
+        branch={detail}
+      />
     </SidePanel>
   );
 }

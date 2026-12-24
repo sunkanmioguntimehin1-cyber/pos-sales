@@ -14,8 +14,7 @@ import { SectionBar } from '@/components/shared/SectionBar';
 import { Pagination } from '@/components/shared/Pagination';
 import { downloadCsv, datedCsvName } from '@/lib/utils/csv';
 import { formatMoney } from '@/lib/utils/currency';
-import { useCan, isSuperAdmin } from '@/lib/auth/can';
-import { DiscountRequestsPanel } from './DiscountRequestsPanel';
+import { useCan } from '@/lib/auth/can';
 import { branchesApi } from '@/lib/api/branches';
 import type { OrderSummary } from '@/lib/api/orders';
 import { OrderDetailPanel } from './OrderDetailPanel';
@@ -154,11 +153,12 @@ const RESTOCKING_ACTIONS: { value: Order['status']; label: string; verb: string 
  * filter by any seller.
  */
 /**
- * `highlightDiscountRequestId` comes from a notification link
- * (`/dashboard?section=orders&discountRequestId=…`): the Discount
- * requests panel opens with that request highlighted.
+ * The Sales screen (renamed from Orders; the tab id, permission and order
+ * APIs underneath are unchanged). Discount requests used to be decided
+ * here, but they now live in the Requests module — notification links
+ * point at `/dashboard?section=requests&discountRequestId=…` instead.
  */
-export function OrdersScreen({ highlightDiscountRequestId }: { highlightDiscountRequestId?: string | null } = {}) {
+export function OrdersScreen() {
   const [search, setSearch]   = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusF, setStatusF] = useState<string>(ALL_STATUSES);
@@ -288,18 +288,8 @@ export function OrdersScreen({ highlightDiscountRequestId }: { highlightDiscount
     return `${day} · ${time}`;
   };
 
-  // Discount approvals live here for the people who decide them
-  // (super admin / `discounts:manage` holders — the `administrator`
-  // role). Everyone else never sees the panel; the server scopes the
-  // list itself, so this is only hiding controls.
-  const canDecideDiscounts = isSuperAdmin(user) || has('discounts:manage');
-
   return (
     <div className="flex flex-col gap-4">
-      {canDecideDiscounts && (
-        <DiscountRequestsPanel highlightRequestId={highlightDiscountRequestId} />
-      )}
-
       <SectionBar title={`Sales summary (${summaryScopeLabel}, completed sales)`} />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

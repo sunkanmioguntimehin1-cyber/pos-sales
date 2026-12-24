@@ -93,10 +93,32 @@ async function findBranchLogin(branchId) {
 }
 
 /** Attach `login` to a branch document/plain object for the response. */
+/**
+ * Branch manager, resolved from the linked staff record when the query
+ * populated `managerId` (name only): `managerId` is the staff id (or
+ * null), `managerName` the linked staff member's name (or null — the
+ * client falls back to the legacy free-text `manager` string). The id
+ * and name are branch facts, safe for every branch viewer.
+ */
+function withManager(plain) {
+  const ref = plain.managerId;
+  if (ref && typeof ref === 'object') {
+    plain.managerId = String(ref._id);
+    plain.managerName = ref.name ?? null;
+  } else if (ref) {
+    plain.managerId = String(ref);
+    plain.managerName = plain.managerName ?? null;
+  } else {
+    plain.managerId = null;
+    plain.managerName = null;
+  }
+  return plain;
+}
+
 function withLogin(branch, loginStaff, req) {
   const plain = typeof branch.toObject === 'function' ? branch.toObject() : { ...branch };
   plain.login = canSeeLogin(req) ? toLoginInfo(loginStaff) : null;
-  return plain;
+  return withManager(plain);
 }
 
 /**
@@ -187,7 +209,9 @@ export async function getBranches(req, res) {
     await ensureHeadOffice();
 
     // Head office first so the location switcher and the POS default agree.
-    const branches = await Branch.find().sort({ type: 1, isDefault: -1, name: 1 });
+    const branches = await Branch.find()
+      .populate('managerId', 'name')
+      .sort({ type: 1, isDefault: -1, name: 1 });
     const logins = canSeeLogin(req)
       ? await findBranchLogins(branches.map((branch) => branch._id))
       : new Map();
@@ -203,7 +227,7 @@ export async function getBranch(req, res) {
   try {
     const { branchId } = req.params;
 
-    const branch = await Branch.findById(branchId);
+    const branch = await Branch.findById(branchId).populate('managerId', 'name');
 
     if (!branch) {
       res.status(404).json({ error: 'Branch not found' });
@@ -288,6 +312,7 @@ export async function createBranch(req, res) {
       metadata: { name: branch.name, hasLogin: Boolean(loginStaff) },
     });
 
+    await branch.populate('managerId', 'name');
     res.status(201).json({ branch: withLogin(branch, loginStaff, req) });
   } catch (error) {
     respondWithError(res, error, { context: 'Create branch error', message: 'Failed to create branch' });
@@ -489,9 +514,87 @@ export async function updateBranch(req, res) {
       },
     });
 
+    await branch.populate('managerId', 'name');
     res.json({ branch: withLogin(branch, loginStaff, req) });
   } catch (error) {
     respondWithError(res, error, { context: 'Update branch error', message: 'Failed to update branch' });
+  }
+}
+
+/**
+ * Name one staff member the branch manager of this branch.
+ *
+ * A label only, NOT a role and NOT a permission change: the manager's
+ * permissions stay exactly what their staff role gives them. One
+ * manager per branch — setting a new one replaces the old. Super-admin
+ * only, like every other branch edit. `{ staffId: null }` clears it.
+ * The staff member must be active and work at this branch; a branch
+ * login (a shared till account, not a person) can never be a manager.
+ */
+export async function setBranchManager(req, res) {
+  try {
+    if (!requireSuperAdmin(req, res)) return;
+    const { branchId } = req.params;
+    const { staffId } = req.body ?? {};
+
+    const branch = await Branch.findById(branchId);
+    if (!branch) {
+      res.status(404).json({ error: 'Branch not found' });
+      return;
+    }
+
+    if (staffId === null || staffId === undefined || staffId === '') {
+      branch.managerId = null;
+      await branch.save();
+      await branch.populate('managerId', 'name');
+      await logActivity({
+        req,
+        branchId: branch._id,
+        branchName: branch.name,
+        type: 'branch.manager_cleared',
+        summary: `${req.user.name} removed the branch manager of "${branch.name}"`,
+        entityType: 'branch',
+        entityId: branch._id,
+        metadata: { name: branch.name },
+      });
+      res.json({ branch: withLogin(branch, null, req) });
+      return;
+    }
+
+    const staff = await Staff.findById(staffId);
+    if (!staff) {
+      res.status(400).json({ error: 'Staff member not found' });
+      return;
+    }
+    if (staff.role === BRANCH_ROLE_KEY) {
+      res.status(400).json({ error: 'A branch login is a shared till account, not a person — pick a staff member' });
+      return;
+    }
+    if (staff.status !== 'active') {
+      res.status(400).json({ error: `${staff.name} is not active — only an active staff member can manage a branch` });
+      return;
+    }
+    if (String(staff.branchId) !== String(branch._id)) {
+      res.status(400).json({ error: `${staff.name} works at another branch — only staff of ${branch.name} can manage it` });
+      return;
+    }
+
+    branch.managerId = staff._id;
+    await branch.save();
+    await branch.populate('managerId', 'name');
+    await logActivity({
+      req,
+      branchId: branch._id,
+      branchName: branch.name,
+      type: 'branch.manager_set',
+      summary: `${req.user.name} made ${staff.name} the branch manager of "${branch.name}"`,
+      entityType: 'branch',
+      entityId: branch._id,
+      metadata: { name: branch.name, managerId: String(staff._id), managerName: staff.name },
+    });
+    res.json({ branch: withLogin(branch, null, req) });
+  } catch (error) {
+    respondWithError(res, error, { context: 'Set branch manager error', message: 'Failed to set branch manager' });
   }
 }
 
@@ -629,7 +732,7 @@ async function loadBranchStockSummary(branchId) {
 export async function getBranchDashboard(req, res) {
   try {
     const { branchId } = req.params;
-    const branch = await Branch.findById(branchId);
+    const branch = await Branch.findById(branchId).populate('managerId', 'name');
     if (!branch) {
       res.status(404).json({ error: 'Branch not found' });
       return;
@@ -667,6 +770,8 @@ export async function getBranchDashboard(req, res) {
             address: branch.address,
             phone: branch.phone,
             manager: branch.manager,
+            managerId: branch.managerId ? String(branch.managerId._id ?? branch.managerId) : null,
+            managerName: branch.managerId?.name ?? null,
             createdAt: branch.createdAt,
             login: null,
           },
