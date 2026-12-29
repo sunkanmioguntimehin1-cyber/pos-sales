@@ -47,6 +47,15 @@ interface CartPanelProps {
   tax: number;
   taxRate: number;
   taxIncluded: boolean;
+  /**
+   * "Show tax on the receipt and checkout" (Settings → Tax Settings).
+   * Display-only: when false, the checkout totals hide the tax amount
+   * (and the ex-tax subtotal split) — the total is unchanged. The tax
+   * on/off switch stays, because it decides whether tax is charged at
+   * all, not how it is displayed; it just shows no amount next to it.
+   * Defaults to true.
+   */
+  showTax?: boolean;
   taxEnabled: boolean;
   onToggleTax: () => void;
   /** `pos:discount` still gates the tax toggle above; discounts no
@@ -86,6 +95,7 @@ export function CartPanel({
   tax,
   taxRate,
   taxIncluded,
+  showTax = true,
   taxEnabled,
   onToggleTax,
   discountAmount,
@@ -116,8 +126,11 @@ export function CartPanel({
   const taxIsOn = !taxIncluded && taxEnabled && canDiscount;
   const taxToggleDisabled = taxIncluded || !canDiscount;
   // Receipt identity: included mode shows the ex-tax subtotal, then the
-  // included tax brings it back to the selling-price subtotal.
-  const displaySubtotal = taxIncluded ? Math.round((subtotal - tax) * 100) / 100 : subtotal;
+  // included tax brings it back to the selling-price subtotal. When the
+  // shop hides tax from the checkout, the subtotal is the selling
+  // prices — otherwise subtotal + no tax row would not add up to the total.
+  const displaySubtotal =
+    showTax && taxIncluded ? Math.round((subtotal - tax) * 100) / 100 : subtotal;
 
   const panelShape =
     variant === 'fullscreen'
@@ -378,13 +391,16 @@ export function CartPanel({
       <div className="flex-shrink-0 border-t border-[var(--border)] bg-[var(--surface-2)] p-4">
         <div className="flex flex-col gap-1.5">
           <div className="flex justify-between text-[12.5px] text-muted">
-            <span>{taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal'}</span>
+            <span>{showTax && taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal'}</span>
             <span className="tabular-nums">{formatMoney(displaySubtotal)}</span>
           </div>
 
           <div className="flex items-center justify-between text-[12.5px] text-muted">
             <span className="flex items-center gap-2">
-              {taxLabel(taxRate, taxIncluded)}
+              {/* When the shop hides tax from the checkout, the switch
+                  stays (it decides whether tax is charged, not how it is
+                  displayed) but no rate or amount is shown next to it. */}
+              {showTax ? taxLabel(taxRate, taxIncluded) : 'Tax'}
               <button
                 type="button"
                 role="switch"
@@ -394,7 +410,7 @@ export function CartPanel({
                 onClick={onToggleTax}
                 title={
                   taxIncluded
-                    ? 'Prices include tax — the tax portion is shown here and on the receipt, never added on top'
+                    ? 'Prices include tax — the tax portion is worked out for the order, never added on top'
                     : !canDiscount
                       ? 'Manager approval (pos:discount) required to add tax'
                       : taxEnabled
@@ -412,7 +428,7 @@ export function CartPanel({
                 />
               </button>
             </span>
-            <span className="tabular-nums">{formatMoney(tax)}</span>
+            {showTax && <span className="tabular-nums">{formatMoney(tax)}</span>}
           </div>
 
           {/* Discounts are by approval, never by toggle: the till asks
@@ -434,7 +450,7 @@ export function CartPanel({
             </span>
           </div>
 
-          {taxIncluded && cart.length > 0 && (
+          {taxIncluded && showTax && cart.length > 0 && (
             <div className="text-[10.5px] leading-relaxed text-subtle">
               Prices include tax — the customer pays the selling price; the tax
               portion above is shown on the receipt, not added on top.

@@ -14,6 +14,12 @@ interface SaleSuccessProps {
   sale: CompletedSale;
   customer: Customer | null;
   changeDue: number;
+  /**
+   * "Show tax on the receipt and checkout" (Settings → Tax Settings).
+   * Display-only: when false, the success screen hides the tax row.
+   * Defaults to true.
+   */
+  showTax?: boolean;
   onPrint: () => void;
   onEmail: () => void;
   onNewSale: () => void;
@@ -23,6 +29,7 @@ export function SaleSuccess({
   sale,
   customer,
   changeDue,
+  showTax = true,
   onPrint,
   onEmail,
   onNewSale,
@@ -69,10 +76,12 @@ export function SaleSuccess({
             </span>
             <span className="text-[var(--text)]">{sale.staffName}</span>
           </div>
-          <div className="flex items-center justify-between gap-4 text-[12px]">
-            <span className="text-muted">{taxLabel(sale.taxRate, sale.taxIncluded)}</span>
-            <span className="font-medium tabular-nums text-[var(--text)]">{formatMoney(sale.tax)}</span>
-          </div>
+          {showTax && (
+            <div className="flex items-center justify-between gap-4 text-[12px]">
+              <span className="text-muted">{taxLabel(sale.taxRate, sale.taxIncluded)}</span>
+              <span className="font-medium tabular-nums text-[var(--text)]">{formatMoney(sale.tax)}</span>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-4 text-[12px]">
             <span className="text-muted">Customer</span>
             <span className="truncate text-[var(--text)]">{customer?.name ?? 'Walk-in customer'}</span>

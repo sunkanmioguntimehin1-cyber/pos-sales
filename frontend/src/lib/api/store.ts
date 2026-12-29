@@ -247,6 +247,15 @@ export interface StoreTaxConfig {
    * default to true server-side; existing stores keep their stored value.
    */
   includedInPrice: boolean;
+  /**
+   * "Show tax on the receipt and checkout" (Settings → Tax Settings).
+   * Display-only: when false, the tax line is hidden from the POS
+   * checkout totals and from every customer-facing receipt (printed,
+   * on-screen, emailed). Tax is still calculated and recorded on every
+   * order and still appears in Accounting and tax reports. Default true;
+   * stores saved before this setting existed read as true (`?? true`).
+   */
+  showOnReceiptAndCheckout?: boolean;
 }
 
 /** Store-wide discount the till may apply. `rate` is a percentage. */

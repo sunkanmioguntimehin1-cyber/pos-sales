@@ -26,12 +26,19 @@ interface ReceiptModalProps {
   discountRate?: number;
   taxRate?: number;
   taxIncluded?: boolean;
+  /**
+   * "Show tax on the receipt and checkout" (Settings → Tax Settings).
+   * Display-only: when false, the receipt preview hides the tax row
+   * and shows the selling-price subtotal — the total is unchanged.
+   * Defaults to true.
+   */
+  showTax?: boolean;
   paymentMethod: string;
   staffName: string;
   orderNumber?: string;
 }
 
-export function ReceiptModal({ isOpen, onClose, customer, cart, lines, orderId, total, tax, subtotal, discount = 0, discountRate = 0, taxRate = 8.25, taxIncluded = false, paymentMethod, staffName, orderNumber }: ReceiptModalProps) {
+export function ReceiptModal({ isOpen, onClose, customer, cart, lines, orderId, total, tax, subtotal, discount = 0, discountRate = 0, taxRate = 8.25, taxIncluded = false, showTax = true, paymentMethod, staffName, orderNumber }: ReceiptModalProps) {
   const { data: store } = useStore();
   const emailReceipt = useEmailReceipt();
   const [email, setEmail] = useState(customer?.email ?? '');
@@ -73,6 +80,7 @@ export function ReceiptModal({ isOpen, onClose, customer, cart, lines, orderId, 
       tax,
       taxRate,
       taxIncluded,
+      showTax,
       discount,
       discountRate,
       total,
@@ -117,15 +125,17 @@ export function ReceiptModal({ isOpen, onClose, customer, cart, lines, orderId, 
           ))}
           <div className="mt-3 border-t border-[var(--border)] pt-3">
             <div className="flex justify-between text-[12px] text-muted">
-              <span>{taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal'}</span>
+              <span>{showTax && taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal'}</span>
               <span className="tabular-nums">
-                {formatMoney(taxIncluded ? Math.round((subtotal - tax) * 100) / 100 : subtotal)}
+                {formatMoney(showTax && taxIncluded ? Math.round((subtotal - tax) * 100) / 100 : subtotal)}
               </span>
             </div>
-            <div className="flex justify-between text-[12px] text-muted">
-              <span>{taxLabel(taxRate, taxIncluded)}</span>
-              <span className="tabular-nums">{formatMoney(tax)}</span>
-            </div>
+            {showTax && (
+              <div className="flex justify-between text-[12px] text-muted">
+                <span>{taxLabel(taxRate, taxIncluded)}</span>
+                <span className="tabular-nums">{formatMoney(tax)}</span>
+              </div>
+            )}
             {discount > 0 && (
               <div className="flex justify-between text-[12px] text-[var(--warning)]">
                 <span>Discount{discountRate > 0 ? ` (${discountRate.toFixed(2)}%)` : ''}</span>

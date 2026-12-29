@@ -89,6 +89,10 @@ export function OrderDetailPanel({ isOpen, onClose, order, isLoading = false, lo
       tax: order.tax,
       taxRate: order.taxRate,
       taxIncluded: order.taxIncluded,
+      // A reprint is a customer receipt, so it follows the same setting.
+      // The on-screen order detail above keeps showing tax — it is a
+      // staff record, not the receipt.
+      showTax: store?.settings?.tax?.showOnReceiptAndCheckout ?? true,
       discount: order.discount ?? 0,
       discountRate: order.discountRate ?? 0,
       total: order.total,

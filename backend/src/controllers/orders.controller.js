@@ -1312,6 +1312,9 @@ export async function emailOrderReceipt(req, res) {
         // fallback for orders placed before the snapshot existed.
         taxRate: order.taxRate ?? store?.settings?.tax?.rate,
         taxIncluded: order.taxIncluded ?? (store?.settings?.tax?.includedInPrice === true),
+        // Display-only: the emailed receipt follows the same setting as
+        // the printed one. Older stores without the field keep showing tax.
+        showTax: store?.settings?.tax?.showOnReceiptAndCheckout ?? true,
       });
     } catch (mailError) {
       console.error(`Receipt email failed for order ${order.orderNumber}:`, mailError.message);

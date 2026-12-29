@@ -58,6 +58,18 @@ const storeSchema = new Schema(
          * default never rewrites them; an admin flips it in Settings.
          */
         includedInPrice: { type: Boolean, default: true },
+        /**
+         * "Show tax on the receipt and checkout" (Settings → Tax
+         * Settings). Display-only: when false, the tax line is hidden
+         * from the POS checkout totals and from every customer-facing
+         * receipt (printed, on-screen, emailed). Tax is still worked
+         * out and recorded on every order, and still appears in
+         * Accounting and tax reports. Default true, so existing stores
+         * keep showing tax — this default never rewrites them; an admin
+         * flips it in Settings. Older documents without the field are
+         * read as true everywhere (`?? true`), never as hidden.
+         */
+        showOnReceiptAndCheckout: { type: Boolean, default: true },
       },
       /**
        * Security settings (Settings → Security, admin only).

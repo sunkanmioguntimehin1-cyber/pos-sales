@@ -27,6 +27,11 @@ interface CheckoutViewProps {
   tax: number;
   taxRate: number;
   taxIncluded: boolean;
+  /**
+   * "Show tax on the receipt and checkout" (Settings → Tax Settings).
+   * Display-only: passed through to the checkout summary. Defaults to true.
+   */
+  showTax?: boolean;
   discountAmount: number;
   discountRate: number;
   /** The open discount request for this sale, if one was asked for. */
@@ -83,6 +88,7 @@ export function CheckoutView({
   tax,
   taxRate,
   taxIncluded,
+  showTax = true,
   discountAmount,
   discountRate,
   discountRequest,
@@ -297,6 +303,7 @@ export function CheckoutView({
             tax={tax}
             taxRate={taxRate}
             taxIncluded={taxIncluded}
+            showTax={showTax}
             discountAmount={discountAmount}
             discountRate={discountRate}
             total={total}
