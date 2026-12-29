@@ -154,6 +154,16 @@ export function requireAnyPermission(...anyOf) {
   };
 }
 
+/**
+ * Roles that may open the till (POS Terminal) and the attendance board:
+ * the two system roles, the general admin (`administrator`), and the
+ * shared branch login. Every other staff account — cashier, manager,
+ * any custom role — is hidden from both screens whatever permissions
+ * its role holds. The frontend rule lives in `canOpenTill`
+ * (frontend/src/lib/auth/can.tsx) and mirrors this list.
+ */
+export const TILL_ATTENDANCE_ROLES = ['super-admin', 'admin', 'administrator', 'branch'];
+
 export function requireRole(...allowedRoles) {
   return (req, res, next) => {
     if (!req.user) {
