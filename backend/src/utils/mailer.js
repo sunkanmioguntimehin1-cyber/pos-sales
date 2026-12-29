@@ -110,7 +110,7 @@ export async function sendPasswordResetEmail({ to, name, resetUrl }) {
  * totals + recorded payments[]), so the email shows server truth. Old
  * orders without payments[] fall back to their paymentMethod label.
  */
-export async function sendReceiptEmail({ to, storeName, order, taxRate, taxIncluded }) {
+export async function sendReceiptEmail({ to, storeName, order, taxRate, taxIncluded, showTax = true }) {
   const branchName = order.branchId?.name || '';
   const customerName = order.customerId?.name || '';
   const staffName = order.staffId?.name || '';
@@ -131,9 +131,15 @@ export async function sendReceiptEmail({ to, storeName, order, taxRate, taxInclu
       })
     : [order.paymentMethod || 'Payment recorded at till'];
 
+  // Display-only: when the shop hides tax from customer receipts, the
+  // subtotal shows the selling prices and the tax line is left out. The
+  // recorded tax on the order is untouched.
+  const displaySubtotal = showTax && taxIncluded ? order.subtotal - order.tax : order.subtotal;
   const totalsLines = [
-    `${taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal'}: ${formatNaira(taxIncluded ? order.subtotal - order.tax : order.subtotal)}`,
-    `Tax${taxRate !== undefined ? ` (${Number(taxRate).toFixed(2)}%${taxIncluded ? ', included' : ''})` : ''}: ${formatNaira(order.tax)}`,
+    `${showTax && taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal'}: ${formatNaira(displaySubtotal)}`,
+    ...(showTax
+      ? [`Tax${taxRate !== undefined ? ` (${Number(taxRate).toFixed(2)}%${taxIncluded ? ', included' : ''})` : ''}: ${formatNaira(order.tax)}`]
+      : []),
     ...(order.discount > 0 ? [`Discount: -${formatNaira(order.discount)}`] : []),
     `Total: ${formatNaira(order.total)}`,
   ];
@@ -173,8 +179,8 @@ export async function sendReceiptEmail({ to, storeName, order, taxRate, taxInclu
       </table>
       <hr style="border:none;border-top:1px solid #e5e7eb;margin:12px 0;">
       <table style="width:100%;border-collapse:collapse;font-size:14px;">
-        ${row(taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal', formatNaira(taxIncluded ? order.subtotal - order.tax : order.subtotal))}
-        ${row(`Tax${taxRate !== undefined ? ` (${Number(taxRate).toFixed(2)}%${taxIncluded ? ', included' : ''})` : ''}`, formatNaira(order.tax))}
+        ${row(showTax && taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal', formatNaira(displaySubtotal))}
+        ${showTax ? row(`Tax${taxRate !== undefined ? ` (${Number(taxRate).toFixed(2)}%${taxIncluded ? ', included' : ''})` : ''}`, formatNaira(order.tax)) : ''}
         ${order.discount > 0 ? row('Discount', `-${formatNaira(order.discount)}`) : ''}
         ${row('Total', formatNaira(order.total), true)}
       </table>

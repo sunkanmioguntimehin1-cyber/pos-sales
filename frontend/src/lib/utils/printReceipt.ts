@@ -42,6 +42,14 @@ export interface ReceiptData {
    * identity (see below).
    */
   taxIncluded?: boolean;
+  /**
+   * "Show tax on the receipt and checkout" (Settings → Tax Settings).
+   * Display-only: when false, the tax line is left off the printed
+   * receipt and the subtotal shows the selling prices. The recorded tax
+   * on the order is untouched. Defaults to true; legacy callers that
+   * don't pass it keep showing tax.
+   */
+  showTax?: boolean;
   discount?: number;
   discountRate?: number;
   total: number;
@@ -95,9 +103,9 @@ export function printReceipt(data: ReceiptData): boolean {
     (data.tax > 0 &&
       Math.abs(data.subtotal - discount - data.total) <
         Math.abs(data.subtotal + data.tax - discount - data.total));
-  const displaySubtotal = taxIncluded
-    ? Math.round((data.subtotal - data.tax) * 100) / 100
-    : data.subtotal;
+  const showTax = data.showTax ?? true;
+  const displaySubtotal =
+    showTax && taxIncluded ? Math.round((data.subtotal - data.tax) * 100) / 100 : data.subtotal;
   const meta = [
     data.orderNumber ? row('Order', data.orderNumber) : '',
     row('Date', new Date().toLocaleString()),
@@ -122,8 +130,8 @@ export function printReceipt(data: ReceiptData): boolean {
   <div class="rule"></div>
   ${lines || '<div>No items</div>'}
   <div class="rule"></div>
-  ${row(taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal', formatMoney(displaySubtotal))}
-  ${row(taxLabel(data.taxRate, taxIncluded), formatMoney(data.tax))}
+  ${row(showTax && taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal', formatMoney(displaySubtotal))}
+  ${showTax ? row(taxLabel(data.taxRate, taxIncluded), formatMoney(data.tax)) : ''}
   ${data.discount && data.discount > 0 ? row(`Discount${data.discountRate ? ` (${data.discountRate.toFixed(2)}%)` : ''}`, `-${formatMoney(data.discount)}`) : ''}
   ${row('Total', formatMoney(data.total), true)}
   ${data.cashReceived !== undefined ? row('Cash received', formatMoney(data.cashReceived)) : ''}

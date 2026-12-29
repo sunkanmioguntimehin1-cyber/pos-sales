@@ -307,6 +307,9 @@ export async function updateStore(req, res) {
         if (typeof t.includedInPrice === 'boolean') {
           store.settings.tax.includedInPrice = t.includedInPrice;
         }
+        if (typeof t.showOnReceiptAndCheckout === 'boolean') {
+          store.settings.tax.showOnReceiptAndCheckout = t.showOnReceiptAndCheckout;
+        }
       }
       // Store-wide discount the till may apply. Same shape/validation as tax:
       // the rate is a percentage, so it must sit within 0–100.

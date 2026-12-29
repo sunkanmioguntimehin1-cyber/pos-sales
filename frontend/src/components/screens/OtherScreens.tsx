@@ -891,6 +891,7 @@ export function SettingsScreen({ initialTab }: { initialTab?: string } = {}) {
   const [taxRateOverride, setTaxRateOverride] = useState<number | string | null>(null);
   const [taxNumberOverride, setTaxNumberOverride] = useState<string | null>(null);
   const [taxIncludedOverride, setTaxIncludedOverride] = useState<boolean | null>(null);
+  const [taxShowOverride, setTaxShowOverride] = useState<boolean | null>(null);
   const [discountRateOverride, setDiscountRateOverride] = useState<number | string | null>(null);
   const storeName = storeNameOverride ?? store?.name ?? "";
   const storeDesc = storeDescOverride ?? store?.description ?? "";
@@ -898,6 +899,11 @@ export function SettingsScreen({ initialTab }: { initialTab?: string } = {}) {
   const taxNumber = taxNumberOverride ?? store?.settings?.tax?.number ?? "";
   const taxIncludedInPrice =
     taxIncludedOverride ?? store?.settings?.tax?.includedInPrice ?? false;
+  // "Show tax on the receipt and checkout": true shows tax as today.
+  // Stores saved before this setting existed read as true, so nobody
+  // is flipped to hidden by the update.
+  const taxShowOnReceipt =
+    taxShowOverride ?? store?.settings?.tax?.showOnReceiptAndCheckout ?? true;
   const discountRate = discountRateOverride ?? store?.settings?.discount?.rate ?? 0;
 
   const handleSaveStore = () => {
@@ -910,6 +916,7 @@ export function SettingsScreen({ initialTab }: { initialTab?: string } = {}) {
           rate: Number(taxRate) || 0,
           number: String(taxNumber ?? ''),
           includedInPrice: Boolean(taxIncludedInPrice),
+          showOnReceiptAndCheckout: Boolean(taxShowOnReceipt),
         },
       },
     });
@@ -1079,7 +1086,8 @@ export function SettingsScreen({ initialTab }: { initialTab?: string } = {}) {
               style={{ color: "var(--text-muted)" }}
             >
               Set the tax rate and whether your selling prices already
-              include tax. The receipt always shows the tax amount.
+              include tax — and whether the tax line shows on the receipt
+              and at checkout.
             </div>
             <SectionBar title="Tax" className="mb-4" />
             <div className="grid grid-cols-2 gap-3.5 mb-5">
@@ -1133,14 +1141,37 @@ export function SettingsScreen({ initialTab }: { initialTab?: string } = {}) {
                   <option value="No">No — tax is added at the POS when switched on</option>
                 </select>
               </div>
+              <div>
+                <label
+                  className={formLabelCls}
+                  style={{ color: "var(--text-subtle)" }}
+                >
+                  Show tax on the receipt and checkout
+                </label>
+                <select
+                  value={taxShowOnReceipt ? 'Yes' : 'No'}
+                  onChange={(e) => setTaxShowOverride(e.target.value === 'Yes')}
+                  className={inputCls}
+                  style={selectStyle}
+                >
+                  <option value="Yes">Yes — show the tax line as usual</option>
+                  <option value="No">No — hide the tax line from customers</option>
+                </select>
+              </div>
             </div>
             <div
               className="text-xs mb-5 leading-relaxed"
               style={{ color: "var(--text-muted)" }}
             >
               {taxIncludedInPrice
-                ? "Customers pay the selling price — tax is never added on top. The tax portion inside the price is worked out for you and shown on the receipt as “Tax (rate% included)”, and the POS tax toggle is disabled."
-                : "Selling prices exclude tax. The POS tax toggle starts off, so a normal sale charges no tax; switching it on (manager permission: pos:discount) adds tax on top at the rate above, and the receipt shows the amount."}
+                ? taxShowOnReceipt
+                  ? "Customers pay the selling price — tax is never added on top. The tax portion inside the price is worked out for you and shown on the receipt as “Tax (rate% included)”, and the POS tax toggle is disabled."
+                  : "Customers pay the selling price — tax is never added on top. The tax portion inside the price is worked out for you, but the tax line is hidden from the receipt and checkout (see below); the POS tax toggle is disabled."
+                : taxShowOnReceipt
+                  ? "Selling prices exclude tax. The POS tax toggle starts off, so a normal sale charges no tax; switching it on (manager permission: pos:discount) adds tax on top at the rate above, and the receipt shows the amount."
+                  : "Selling prices exclude tax. The POS tax toggle starts off, so a normal sale charges no tax; switching it on (manager permission: pos:discount) adds tax on top at the rate above, but the tax line is hidden from the receipt and checkout (see below)."}
+              {!taxShowOnReceipt &&
+                " Turning off “Show tax on the receipt and checkout” hides the tax line from what the customer sees — the checkout totals and the receipt (printed, on screen and emailed). Tax is still worked out and recorded on every order, and it still appears in Accounting and tax reports; only the customer-facing line is hidden."}
             </div>
             <div
               className="pt-4 border-t flex justify-end"

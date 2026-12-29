@@ -13,6 +13,13 @@ interface OrderSummaryProps {
   tax: number;
   taxRate: number;
   taxIncluded: boolean;
+  /**
+   * "Show tax on the receipt and checkout" (Settings → Tax Settings).
+   * Display-only: when false, the checkout summary hides the tax row
+   * and shows the selling-price subtotal — the total is unchanged.
+   * Defaults to true.
+   */
+  showTax?: boolean;
   discountAmount: number;
   discountRate: number;
   total: number;
@@ -40,6 +47,7 @@ export function OrderSummary({
   tax,
   taxRate,
   taxIncluded,
+  showTax = true,
   discountAmount,
   discountRate,
   total,
@@ -112,16 +120,18 @@ export function OrderSummary({
       <div className="border-t border-[var(--border)] px-4 py-3">
         <div className="flex flex-col gap-1.5">
           <div className="flex justify-between text-[12px] text-muted">
-            <span>{taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal'}</span>
+            <span>{showTax && taxIncluded ? 'Subtotal (excl. tax)' : 'Subtotal'}</span>
             <span className="tabular-nums">
-              {formatMoney(taxIncluded ? Math.round((subtotal - tax) * 100) / 100 : subtotal)}
+              {formatMoney(showTax && taxIncluded ? Math.round((subtotal - tax) * 100) / 100 : subtotal)}
             </span>
           </div>
-          <div className="flex justify-between text-[12px] text-muted">
-            <span>{taxLabel(taxRate, taxIncluded)}</span>
-            <span className="tabular-nums">{formatMoney(tax)}</span>
-          </div>
-          {taxIncluded && (
+          {showTax && (
+            <div className="flex justify-between text-[12px] text-muted">
+              <span>{taxLabel(taxRate, taxIncluded)}</span>
+              <span className="tabular-nums">{formatMoney(tax)}</span>
+            </div>
+          )}
+          {taxIncluded && showTax && (
             <div className="text-[10.5px] leading-relaxed text-subtle">
               Prices include tax — already in the selling prices, not added on top.
             </div>

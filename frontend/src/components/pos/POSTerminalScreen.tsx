@@ -453,6 +453,11 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
 
   const taxRate = store?.settings?.tax?.rate ?? 8.25;
   const taxIncluded = store?.settings?.tax?.includedInPrice ?? false;
+  // "Show tax on the receipt and checkout" (Settings → Tax Settings).
+  // Display-only: hides the tax line on the till totals and on every
+  // customer-facing receipt. Tax is still calculated and recorded.
+  // Older stores without the field keep showing tax (`?? true`).
+  const showTaxOnReceipt = store?.settings?.tax?.showOnReceiptAndCheckout ?? true;
   // The store discount rate is only the suggested rate prefilled on a
   // request. What discounts THIS sale is the approved request, at the
   // REQUEST's rate — never the store rate.
@@ -805,6 +810,7 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
       tax,
       taxRate,
       taxIncluded,
+      showTax: showTaxOnReceipt,
       discount: discountAmount,
       discountRate: approvedDiscountRequest?.requestedRate ?? 0,
       total,
@@ -826,6 +832,7 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
       tax: completedSaleData.tax,
       taxRate: completedSaleData.taxRate,
       taxIncluded: completedSaleData.taxIncluded,
+      showTax: showTaxOnReceipt,
       discount: completedSaleData.discount,
       discountRate: completedSaleData.discountRate,
       total: completedSaleData.total,
@@ -883,6 +890,7 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
     tax,
     taxRate,
     taxIncluded,
+    showTax: showTaxOnReceipt,
     taxEnabled,
     onToggleTax: () => setTaxEnabled((value) => !value),
     canDiscount,
@@ -1022,6 +1030,7 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
           tax={tax}
           taxRate={taxRate}
           taxIncluded={taxIncluded}
+          showTax={showTaxOnReceipt}
           discountAmount={discountAmount}
           discountRate={approvedDiscountRequest?.requestedRate ?? 0}
           discountRequest={discountRequest}
@@ -1068,6 +1077,7 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
           sale={completedSaleData}
           customer={selectedCustomer}
           changeDue={changeDue}
+          showTax={showTaxOnReceipt}
           onPrint={handlePrintCompletedSale}
           onEmail={() => setIsReceiptModalOpen(true)}
           onNewSale={handleNewSale}
@@ -1147,6 +1157,7 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
         discountRate={completedSaleData?.discountRate ?? 0}
         taxRate={completedSaleData?.taxRate ?? taxRate}
         taxIncluded={completedSaleData?.taxIncluded ?? taxIncluded}
+        showTax={showTaxOnReceipt}
         paymentMethod={completedSaleData?.paymentMethod || ''}
         staffName={completedSaleData?.staffName || ''}
         orderNumber={completedSaleData?.orderNumber}
