@@ -23,6 +23,15 @@ const roleSchema = new Schema(
       default: [],
     },
     /**
+     * Set the first time an admin changes this role's permissions on the
+     * Roles screen (PUT /api/roles/:id). Boot-time top-ups and the
+     * untouched-default migration treat a flagged role as admin-owned and
+     * leave it alone, even if its permission set happens to match a
+     * historical default. A role customised before this flag existed keeps
+     * flag false until it is next saved on the Roles screen.
+     */
+    permissionsCustomised: { type: Boolean, default: false },
+    /**
      * Whether this role is tied to the branch on the staff member's record.
      * `false` means "works at any branch": the POS cashier picker includes
      * people with one of these roles regardless of their branch, which is the
