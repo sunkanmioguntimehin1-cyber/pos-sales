@@ -21,7 +21,7 @@ import { ReportsScreen, SettingsScreen, AccountingScreen } from '@/components/sc
 import { useAuthStore } from '@/store/authStore';
 import { useAuthHydrated } from '@/lib/hooks/useAuth';
 import { useActiveBranchStore } from '@/store/activeBranchStore';
-import { can, canAny, canOpenSettings } from '@/lib/auth/can';
+import { can, canAny, canOpenSettings, canOpenTill } from '@/lib/auth/can';
 import type { PermissionKey } from '@/lib/api/roles';
 import { IconShield } from '@/components/ui/Icons';
 
@@ -75,7 +75,7 @@ const KNOWN_TABS = [
 const urlForTab = (tab: string) =>
   tab === 'dashboard' ? '/dashboard' : `/dashboard?section=${tab}`;
 
-function AccessDenied({ tab }: { tab: string }) {
+function AccessDenied({ tab, note }: { tab: string; note?: string }) {
   return (
     <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--card)] px-6 py-16 text-center">
       <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--input-bg)] text-subtle">
@@ -84,8 +84,12 @@ function AccessDenied({ tab }: { tab: string }) {
       <div>
         <div className="text-[15px] font-bold text-[var(--text)]">No access to {tab}</div>
         <p className="mx-auto mt-1 max-w-sm text-[13px] text-muted">
-          Your role doesn&apos;t include permission to view this section. Ask your store admin
-          to update your role in Roles &amp; Permissions.
+          {note ?? (
+            <>
+              Your role doesn&apos;t include permission to view this section. Ask your store admin
+              to update your role in Roles &amp; Permissions.
+            </>
+          )}
         </p>
       </div>
     </div>
@@ -236,6 +240,22 @@ export default function DashboardPage() {
         if (active === 'inventory' && user?.role === 'branch') {
           return <AccessDenied tab={active} />;
         }
+        // POS Terminal and Attendance are till-level screens: only a
+        // branch login, a super admin, or the general admin may open
+        // them (see canOpenTill). Every other staff account is refused
+        // here too — hiding the sidebar entry alone is not enough, since
+        // the tab can be reached directly (?section=pos / ?section=
+        // attendance), from "Open register", or from a notification link.
+        // The Leave tab below is separate: it renders only the Leave
+        // panel, so staff keep applying for leave.
+        if ((active === 'pos' || active === 'attendance') && !canOpenTill(user)) {
+          return (
+            <AccessDenied
+              tab={active === 'pos' ? 'POS Terminal' : 'Attendance'}
+              note="The till and Attendance are only open to branch logins, super admins and general admins. Clock in and sell from your branch's login instead."
+            />
+          );
+        }
 
         switch (active) {
           case 'dashboard':  return <DashboardScreen onOpenRegister={() => setShellMount((m) => ({ key: m.key + 1, tab: 'pos' }))} />;
@@ -259,7 +279,12 @@ export default function DashboardPage() {
           );
           case 'staff':      return <StaffScreen />;
           case 'attendance': return <AttendanceScreen onGoToSettings={() => goToSettingsTab('leave')} highlightLeaveRequestId={shellMount.leaveRequestId} />;
-          case 'leave':      return <AttendanceScreen onGoToSettings={() => goToSettingsTab('leave')} highlightLeaveRequestId={shellMount.leaveRequestId} />;
+          // Leave & Off Days shares the Attendance screen's component, but
+          // staff must keep applying for leave without seeing the board:
+          // leaveOnly renders just the Leave panel (no till clocking, no
+          // today board, no history). The Attendance tab above keeps the
+          // full screen for branch logins, super admins and general admins.
+          case 'leave':      return <AttendanceScreen leaveOnly onGoToSettings={() => goToSettingsTab('leave')} highlightLeaveRequestId={shellMount.leaveRequestId} />;
           case 'activity':   return <ActivityScreen />;
           case 'requests':   return <RequestsScreen highlightDiscountRequestId={shellMount.discountRequestId} />;
           case 'roles':      return <RolesScreen />;

@@ -45,6 +45,28 @@ export function canOpenSettings(
   return isSuperAdmin(user) || user?.role === 'administrator' || can(user, 'settings:manage');
 }
 
+/**
+ * Till-and-attendance rule (single source of truth — Sidebar and the
+ * dashboard guard both use this): the POS Terminal and Attendance open
+ * ONLY for
+ * - a super admin: the immutable system roles `super-admin` / `admin`
+ *   (see isSuperAdmin), OR
+ * - the `administrator` role (the "Admin" default role, i.e. the general
+ *   admin), OR
+ * - a branch login (role `branch` — the shared login for one branch).
+ * Every other staff account — cashier, manager, any custom role — sees
+ * neither screen, whatever permissions its role holds (`pos` and
+ * `attendance:view` stay on those roles; they just no longer open the
+ * screens). The server enforces the same rule on the attendance
+ * board/history reads; selling itself stays under the existing
+ * server-side sale gate (clock-in + staff attribution).
+ */
+export function canOpenTill(
+  user: { role?: string; permissions?: PermissionKey[] } | null | undefined
+): boolean {
+  return isSuperAdmin(user) || user?.role === 'administrator' || user?.role === 'branch';
+}
+
 /** Hook form of `can`, so a component re-renders when the signed-in user changes. */
 export function useCan() {
   const user = useAuthStore((state) => state.user);

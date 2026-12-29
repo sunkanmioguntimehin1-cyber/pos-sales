@@ -8,7 +8,7 @@ import {
   IconShield, IconChevronRight, IconX, IconUpload, IconSupport, IconClock, IconActivity, IconBank,
   IconCheck,
 } from '@/components/ui/Icons';
-import { can, canAny, canOpenSettings } from '@/lib/auth/can';
+import { can, canAny, canOpenSettings, canOpenTill } from '@/lib/auth/can';
 import { useSupportCounts } from '@/lib/hooks/useSupport';
 import type { PermissionKey } from '@/lib/api/roles';
 
@@ -47,7 +47,13 @@ type NavItem =
 const nav: NavItem[] = [
   { section: 'Overview' },
   { id: 'dashboard',  label: 'Dashboard',    Icon: IconDashboard },
-  { id: 'pos',        label: 'POS Terminal', railLabel: 'POS', Icon: IconPOS, live: true, permission: 'pos' },
+  // POS Terminal and Attendance are till-level screens: they render ONLY
+  // for a branch login, a super admin, or the general admin (see
+  // canOpenTill in lib/auth/can). Every other staff account — cashier,
+  // manager, any custom role — sees neither entry, whatever permissions
+  // its role holds. The `permission` stays as a second check (a branch
+  // login must still hold `pos` / `attendance:view`, which it does).
+  { id: 'pos',        label: 'POS Terminal', railLabel: 'POS', Icon: IconPOS, live: true, permission: 'pos', visible: canOpenTill },
   // Sales is the renamed Orders screen: the internal tab id stays
   // 'orders' (routing/permission unchanged), only the label moved.
   { id: 'orders',     label: 'Sales',        Icon: IconOrders, permission: 'orders:view' },
@@ -73,7 +79,7 @@ const nav: NavItem[] = [
   // its branch, attendance:manage every branch. Activity is super-admin
   // only — `activity:view` seeds only on the system roles and the API
   // re-checks the role.
-  { id: 'attendance', label: 'Attendance',   Icon: IconClock, permission: 'attendance:view' },
+  { id: 'attendance', label: 'Attendance',   Icon: IconClock, permission: 'attendance:view', visible: canOpenTill },
   // Leave & off days live on the Attendance screen (Leave panel); this
   // is a shortcut to it for anyone who can apply for leave or manage it.
   // Branch logins reach the read-only calendar via Attendance instead.

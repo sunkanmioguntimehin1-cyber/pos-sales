@@ -114,10 +114,18 @@ function errorMessage(error: unknown, fallback: string): string {
 export function AttendanceScreen({
   onGoToSettings,
   highlightLeaveRequestId,
+  leaveOnly,
 }: {
   onGoToSettings?: () => void;
   /** From a notification link (?requestId=): highlight that leave request in the Leave panel. */
   highlightLeaveRequestId?: string | null;
+  /**
+   * Leave & Off Days mode: renders ONLY the Leave panel — no till
+   * clocking, no today board, no history. Staff keep applying for leave
+   * through the Leave tab while the Attendance tab (and its board) stays
+   * limited to branch logins, super admins and general admins.
+   */
+  leaveOnly?: boolean;
 } = {}) {
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
@@ -146,6 +154,7 @@ export function AttendanceScreen({
     queryKey: ['branches'],
     queryFn: () => branchesApi.getAll(),
     staleTime: 60_000,
+    enabled: !leaveOnly,
   });
   const branches = branchesQuery.data ?? [];
 
@@ -156,19 +165,19 @@ export function AttendanceScreen({
     queryKey: ['attendance-till-staff', effectiveTillBranchId],
     queryFn: () =>
       staffApi.getAll({ branchId: effectiveTillBranchId, status: 'active', limit: 200 }),
-    enabled: canUseTill && Boolean(effectiveTillBranchId),
+    enabled: canUseTill && Boolean(effectiveTillBranchId) && !leaveOnly,
   });
 
   const staffFilterQuery = useQuery({
     queryKey: ['attendance-staff-filter'],
     queryFn: () => staffApi.getAll({ status: 'active', limit: 500 }),
-    enabled: canManage,
+    enabled: canManage && !leaveOnly,
   });
 
   const mineQuery = useQuery({
     queryKey: ['attendance-me'],
     queryFn: () => attendanceApi.getMine(),
-    enabled: !isBranchLogin,
+    enabled: !isBranchLogin && !leaveOnly,
   });
 
   const todayQuery = useQuery({
@@ -179,6 +188,7 @@ export function AttendanceScreen({
         branchId: branchFilter || undefined,
         staffId: staffFilter || undefined,
       }),
+    enabled: !leaveOnly,
   });
 
   const historyParams = useMemo(
@@ -197,6 +207,7 @@ export function AttendanceScreen({
   const historyQuery = useQuery({
     queryKey: ['attendance-history', historyParams],
     queryFn: () => attendanceApi.getHistory(historyParams),
+    enabled: !leaveOnly,
   });
 
   const invalidate = () => {
@@ -293,6 +304,17 @@ export function AttendanceScreen({
   const tillMember = (tillStaffQuery.data ?? []).find((member) => member.id === tillStaffId);
   const tillBranchName = branches.find((branch) => branch.id === effectiveTillBranchId)?.name;
   const tillClockedIn = tillMember?.clock?.isClockedIn ?? false;
+
+  // Leave & Off Days mode (see the `leaveOnly` prop above): staff keep
+  // the Leave panel and nothing else — the till clocking, My clock card,
+  // board and history never render (and their queries above never fire).
+  if (leaveOnly) {
+    return (
+      <div className="flex flex-col gap-4">
+        <LeavePanel onGoToSettings={onGoToSettings} highlightLeaveRequestId={highlightLeaveRequestId} />
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4">
