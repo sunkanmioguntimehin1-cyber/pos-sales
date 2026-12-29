@@ -12,9 +12,16 @@ import { useAuthStore } from '@/store/authStore';
  * current URL (e.g. `/dashboard?section=pos`).
  */
 export function useAuthHydrated() {
+  // On the server there is no `window`, so Zustand's persist middleware
+  // has no storage and never attaches `.persist` to the store — reading
+  // `useAuthStore.persist.onFinishHydration` during render then throws and
+  // breaks the production build while prerendering `/` and `/dashboard`.
+  // Guard it: on the server the hook is simply "not hydrated yet" (the
+  // server snapshot below), and on the client `.persist` always exists.
   return useSyncExternalStore(
-    useAuthStore.persist.onFinishHydration,
-    () => useAuthStore.persist.hasHydrated(),
+    (onStoreChange) =>
+      useAuthStore.persist?.onFinishHydration(onStoreChange) ?? (() => {}),
+    () => useAuthStore.persist?.hasHydrated() ?? false,
     () => false,
   );
 }
