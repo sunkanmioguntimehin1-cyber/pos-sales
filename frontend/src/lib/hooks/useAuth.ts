@@ -1,7 +1,23 @@
+import { useSyncExternalStore } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { authApi, ForgotPasswordData, LoginData, ResetPasswordData } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
+
+/**
+ * True once Zustand's persisted auth state has been read from localStorage.
+ * Rehydration is async (a microtask), so the first client render after a full
+ * page load sees `token: null` even for a signed-in user. Auth guards must wait
+ * for this before redirecting, or a refresh bounces through `/` and loses the
+ * current URL (e.g. `/dashboard?section=pos`).
+ */
+export function useAuthHydrated() {
+  return useSyncExternalStore(
+    useAuthStore.persist.onFinishHydration,
+    () => useAuthStore.persist.hasHydrated(),
+    () => false,
+  );
+}
 
 export function useLogin() {
   const { setUser, setToken } = useAuthStore();

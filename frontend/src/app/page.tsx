@@ -2,18 +2,21 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
+import { useAuthHydrated } from '@/lib/hooks/useAuth';
 
 export default function Home() {
   const router = useRouter();
   const { user, token } = useAuthStore();
+  const hydrated = useAuthHydrated();
 
   useEffect(() => {
+    if (!hydrated) return;
     if (!token || !user) {
-      router.push('/login');
+      router.replace('/login');
     } else {
-      router.push('/dashboard');
+      router.replace('/dashboard');
     }
-  }, [token, user, router]);
+  }, [hydrated, token, user, router]);
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-4" style={{ backgroundColor: 'var(--bg)' }}>

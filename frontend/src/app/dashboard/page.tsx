@@ -19,6 +19,7 @@ import { RolesScreen } from '@/components/roles/RolesScreen';
 import { RequestsScreen } from '@/components/requests/RequestsScreen';
 import { ReportsScreen, SettingsScreen, AccountingScreen } from '@/components/screens/OtherScreens';
 import { useAuthStore } from '@/store/authStore';
+import { useAuthHydrated } from '@/lib/hooks/useAuth';
 import { useActiveBranchStore } from '@/store/activeBranchStore';
 import { can, canAny, canOpenSettings } from '@/lib/auth/can';
 import type { PermissionKey } from '@/lib/api/roles';
@@ -94,7 +95,11 @@ function AccessDenied({ tab }: { tab: string }) {
 export default function DashboardPage() {
   const router = useRouter();
   // The auth store is persisted, so a refresh keeps `token`; only a genuinely
-  // token-less visitor should be bounced to the login screen.
+  // token-less visitor should be bounced to the login screen. Wait for Zustand's
+  // async rehydration first — before that, `token` is null even for a signed-in
+  // user, and redirecting to `/` on a refresh would drop `?section=` and remount
+  // the whole workspace back on the Dashboard.
+  const hydrated = useAuthHydrated();
   const token = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
   // The Shell owns the active tab internally and exposes no setter, so
@@ -119,10 +124,7 @@ export default function DashboardPage() {
     if (typeof window === 'undefined') return fallback;
     const params = new URLSearchParams(window.location.search);
     const section = params.get('section');
-    if (!section) return fallback;
-    if (!KNOWN_TABS.includes(section)) return fallback;
-    // Keep ?section=, drop only the one-time highlight params.
-    window.history.replaceState(null, '', section === 'dashboard' ? '/dashboard' : `/dashboard?section=${section}`);
+    if (!section || !KNOWN_TABS.includes(section)) return fallback;
     return {
       key: 0,
       tab: section,
@@ -130,6 +132,21 @@ export default function DashboardPage() {
       discountRequestId: params.get('discountRequestId'),
     };
   });
+
+  // Keep ?section=, drop only the one-time highlight params. Done in an effect
+  // rather than the state initialiser so render stays side-effect free (and
+  // StrictMode doesn't run it twice).
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has('requestId') && !params.has('discountRequestId')) return;
+    const section = params.get('section');
+    window.history.replaceState(
+      null,
+      '',
+      section && KNOWN_TABS.includes(section) ? urlForTab(section) : '/dashboard',
+    );
+  }, []);
 
   /** User switched screen in the sidebar / mobile nav: push a history
       entry so Back walks back through screens. */
@@ -172,12 +189,12 @@ export default function DashboardPage() {
   };
 
   useEffect(() => {
-    if (!token) {
+    if (hydrated && !token) {
       router.replace('/');
     }
-  }, [token, router]);
+  }, [hydrated, token, router]);
 
-  if (!token) return null;
+  if (!hydrated || !token) return null;
 
   return (
     <Shell key={shellMount.key} defaultTab={shellMount.tab} onTabChange={handleTabChange}>
