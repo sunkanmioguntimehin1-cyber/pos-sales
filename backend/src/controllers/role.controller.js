@@ -199,7 +199,18 @@ export async function updateRole(req, res) {
     }
     if (name !== undefined) role.name = name.trim();
     if (description !== undefined) role.description = description;
-    if (permissions !== undefined) role.permissions = permissions;
+    if (permissions !== undefined) {
+      // A changed permission set makes this role admin-owned: boot-time
+      // top-ups and the untouched-default migration must never re-add a
+      // permission the admin removed (or undo one they added), even if the
+      // new set happens to match a historical default. Saving the same set
+      // unchanged does not flag the role.
+      const changed =
+        role.permissions.length !== permissions.length ||
+        permissions.some((permission) => !role.permissions.includes(permission));
+      if (changed) role.permissionsCustomised = true;
+      role.permissions = permissions;
+    }
     if (locationBound !== undefined) role.locationBound = Boolean(locationBound);
     if (color !== undefined) role.color = color;
 

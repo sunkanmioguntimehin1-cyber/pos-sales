@@ -284,6 +284,20 @@ export async function ensureRoles() {
 }
 
 /**
+ * True when a stored permission set is still the known default for its
+ * role: exactly the current DEFAULT_ROLES entry for that key. The
+ * untouched-default migration runs before the grants, so a role seeded
+ * by an older version that it covers has already been brought up to the
+ * current default by the time this is asked. A role an admin has
+ * customised on the Roles screen — any permission added or removed —
+ * no longer matches, and the grants leave it alone.
+ */
+function isKnownDefaultSet(key, permissions) {
+  const defaults = DEFAULT_ROLES.find((role) => role.key === key);
+  return !!defaults && samePermissionSet(permissions, defaults.permissions);
+}
+
+/**
  * Applies one additive top-up (`$addToSet`, nothing else touched) and logs
  * what it actually granted to the staff activity log, so an admin can see
  * which permissions a built-in role gained at boot and when. Only roles
@@ -291,12 +305,24 @@ export async function ensureRoles() {
  * that already held them all is already up to date and there is nothing to
  * report. The actor is the boot process itself (`System (boot)`), not a
  * person; logActivity never throws, so a failed write cannot stop boot.
+ *
+ * Only a role that still holds its known default set is topped up, and a
+ * role an admin has customised on the Roles screen is never topped up: the
+ * `permissionsCustomised` flag is the durable record of that (the set
+ * comparison is the backstop for roles customised before the flag existed).
+ * Re-adding a permission they removed on every boot made the Roles screen
+ * lie ("updated successfully" held only until the next restart), so
+ * customised roles are skipped entirely.
  */
 async function applyAdditiveGrants(grants, source) {
   for (const [key, permissions] of Object.entries(grants)) {
     if (permissions.length === 0) continue;
-    const existing = await Role.findOne({ key }).select('permissions _id').lean();
+    const existing = await Role.findOne({ key })
+      .select('permissions permissionsCustomised _id')
+      .lean();
     if (!existing) continue;
+    if (existing.permissionsCustomised) continue;
+    if (!isKnownDefaultSet(key, existing.permissions)) continue;
     const missing = permissions.filter((permission) => !existing.permissions.includes(permission));
     if (missing.length === 0) continue;
     await Role.updateOne({ key }, { $addToSet: { permissions: { $each: missing } } });
@@ -317,11 +343,11 @@ async function applyAdditiveGrants(grants, source) {
  * Support is a baseline capability — every staff/branch login must be able
  * to report an issue or a customer product request, and admin must be able
  * to triage — so the built-in roles are topped up additively on boot
- * (`$addToSet`, nothing else touched). This is what grants the permissions
- * on a database seeded before Support existed, including a default role an
- * admin has otherwise customised (the untouched-default migration above
- * would skip those). Custom roles are never modified; to deny a group
- * support access, move them onto a custom role without these permissions.
+ * (`$addToSet`, nothing else touched), but only while a role still holds
+ * its default set (see applyAdditiveGrants). This is what grants the
+ * permissions on a database seeded before Support existed. Custom roles
+ * are never modified, and removing a support permission from a built-in
+ * role on the Roles screen now sticks — it is not re-added at boot.
  * System roles already hold every permission via ALL_PERMISSIONS.
  */
 async function grantSupportPermissions() {
@@ -341,8 +367,9 @@ async function grantSupportPermissions() {
  * another branch and to create its own branch's customers at the till
  * (both server-scoped to its branch), and managers must be able to
  * request on a branch's behalf. This grants the permissions on a
- * database seeded before they existed, including a default role an
- * admin has otherwise customised. Custom roles are never modified.
+ * database seeded before they existed, but only while a role still
+ * holds its default set (see applyAdditiveGrants). Custom roles are
+ * never modified.
  * Approving a request needs no new permission: it is `stock:transfer`,
  * which manager/admin/mid-admin already hold.
  */
@@ -361,14 +388,13 @@ async function grantBranchScopingPermissions() {
  * Attendance is likewise a baseline capability — every staff member clocks
  * in/out and sees their own record, a branch login sees its branch board,
  * and manager/admin correct times — so the built-in roles are topped up
- * additively on boot, exactly like Support above. This is what grants the
- * permissions on a database seeded before Attendance existed (the
- * untouched-default migration alone cannot match a stored set that also
- * predates the support/transfer-request permissions). Custom roles are
- * never modified; to deny a group attendance access, move them onto a
- * custom role without these permissions. `activity:view` is deliberately
- * NOT granted here: the staff activity log stays super-admin (system role)
- * only.
+ * additively on boot, exactly like Support above, but only while a role
+ * still holds its default set (see applyAdditiveGrants). This is what
+ * grants the permissions on a database seeded before Attendance existed.
+ * Custom roles are never modified, and removing an attendance permission
+ * from a built-in role on the Roles screen now sticks as far as this
+ * grant is concerned. `activity:view` is deliberately NOT granted here:
+ * the staff activity log stays super-admin (system role) only.
  */
 async function grantAttendancePermissions() {
   const grants = {
@@ -385,10 +411,11 @@ async function grantAttendancePermissions() {
  * Reports are a baseline capability — a cashier needs their own sales
  * report and a branch login its branch report — so the built-in roles
  * are topped up additively on boot, exactly like Support/Attendance
- * above. This grants `reports:view` on a database seeded before Reports
- * were opened to those roles, including a default role an admin has
- * otherwise customised. Custom roles are never modified; to deny a group
- * report access, move them onto a custom role without this permission.
+ * above, but only while a role still holds its default set (see
+ * applyAdditiveGrants). This grants `reports:view` on a database seeded
+ * before Reports were opened to those roles. Custom roles are never
+ * modified, and removing `reports:view` from a built-in role on the
+ * Roles screen now sticks — it is not re-added at boot.
  * The permission only opens the Reports screen: every report's data is
  * still scoped server-side (see reportScope.service.js), so a cashier
  * sees only their own sales and a branch login only its branch.
@@ -405,25 +432,26 @@ async function grantReportsPermissions() {
  * Accounting is likewise a baseline capability — a manager records
  * expenses and reads the books, a branch login reads its branch's books,
  * a cashier reads only their own sales — so the built-in roles are topped
- * up additively on boot, exactly like Support/Attendance above. This
- * grants the permissions on a database seeded before Accounting existed,
- * including a default role an admin has otherwise customised. Custom roles
- * are never modified; `accounting:manage` (chart renames/deletes,
- * backfill, journal reversals) stays with admin / super admin only —
- * it is in ALL_PERMISSIONS, so the system roles and `administrator`
- * hold it and it is never granted here.
+ * up additively on boot, exactly like Support/Attendance above, but only
+ * while a role still holds its default set (see applyAdditiveGrants).
+ * This grants the permissions on a database seeded before Accounting
+ * existed. Custom roles are never modified; `accounting:manage` (chart
+ * renames/deletes, backfill, journal reversals) stays with admin /
+ * super admin only — it is in ALL_PERMISSIONS, so the system roles and
+ * `administrator` hold it and it is never granted here.
  */
 /**
  * Leave & off days is a baseline capability — every staff member must be
  * able to apply for their own leave and mark their own off days, and
  * admin/manager must be able to set allowances and approve/reject — so
  * the built-in roles are topped up additively on boot (`$addToSet`,
- * nothing else touched). This grants the permissions on a database seeded
- * before Leave existed, including a default role an admin has otherwise
- * customised. Custom roles are never modified; `leave:manage` stays with
- * admin / super admin / manager only — it is in ALL_PERMISSIONS, so the
- * system roles and `administrator` hold it and it is never granted here
- * beyond the built-in manager/mid-admin defaults.
+ * nothing else touched), but only while a role still holds its default
+ * set (see applyAdditiveGrants). This grants the permissions on a
+ * database seeded before Leave existed. Custom roles are never modified;
+ * `leave:manage` stays with admin / super admin / manager only — it is
+ * in ALL_PERMISSIONS, so the system roles and `administrator` hold it
+ * and it is never granted here beyond the built-in manager/mid-admin
+ * defaults.
  */
 async function grantLeavePermissions() {
   const grants = {
@@ -486,7 +514,13 @@ function samePermissionSet(a, b) {
 
 /**
  * Brings editable default roles seeded by older versions up to the current
- * defaults — but only while they still hold the *exact* old default set.
+ * defaults — but only while they still hold the *exact* old default set
+ * AND have never been customised on the Roles screen. The
+ * `permissionsCustomised` flag is the durable record: a flagged role is
+ * admin-owned, never "untouched", even if stripping a permission lands its
+ * set exactly on a historical `from` set (e.g. Cashier minus only
+ * `attendance:view` is a historical pre-attendance set). The exact-set
+ * comparison is the backstop for roles customised before the flag existed.
  *
  * `$setOnInsert` seeding alone would leave an existing installation's
  * cashiers holding `staff:view` forever and its managers unable to apply a
@@ -597,8 +631,11 @@ async function migrateUntouchedDefaultRoles() {
   );
 
   for (const { key, from } of upgrades) {
-    const existing = await Role.findOne({ key }).select('permissions').lean();
-    if (!existing || !samePermissionSet(existing.permissions, from)) continue;
+    const existing = await Role.findOne({ key })
+      .select('permissions permissionsCustomised')
+      .lean();
+    if (!existing || existing.permissionsCustomised) continue;
+    if (!samePermissionSet(existing.permissions, from)) continue;
     await Role.updateOne(
       { key },
       { $set: { permissions: byKey.get(key).permissions } }
