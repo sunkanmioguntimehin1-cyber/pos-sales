@@ -1,7 +1,8 @@
 'use client';
 import { useState } from 'react';
-import { IconSearch, IconPlus, IconEdit, IconTrash, IconDownload } from '@/components/ui/Icons';
+import { IconSearch, IconPlus, IconEdit, IconTrash, IconDownload, IconPrinter } from '@/components/ui/Icons';
 import { AddProductModal } from './AddProductModal';
+import { PrintBarcodesModal } from './PrintBarcodesModal';
 import { EditProductModal } from './EditProductModal';
 import { ViewProductPanel } from './ViewProductPanel';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
@@ -124,6 +125,7 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
   const [statusFilter, setStatusFilter] = useState('All');
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isPrintBarcodesOpen, setIsPrintBarcodesOpen] = useState(false);
   const [isViewPanelOpen, setIsViewPanelOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
@@ -385,6 +387,14 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
           >
             <IconDownload size={12} /> Export CSV
           </button>
+          <button
+            onClick={() => setIsPrintBarcodesOpen(true)}
+            disabled={filteredProducts.length === 0}
+            title="Print barcode labels for the products matching the current search and category"
+            className="h-9 flex items-center gap-1.5 px-3.5 bg-[var(--surface-2)] border border-[var(--border-strong)] text-muted hover:text-[var(--text)] hover:bg-[var(--input-bg)] rounded-lg text-[13px] font-semibold transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <IconPrinter size={12} /> Print barcodes
+          </button>
           {canManage && (
             <button
               onClick={() => setIsAddModalOpen(true)}
@@ -488,6 +498,14 @@ export function ProductsScreen({ onOpenCategories }: { onOpenCategories?: () => 
         canViewCost={canViewCost}
         onAdd={handleAddProduct}
         onOpenCategories={onOpenCategories}
+      />
+
+      <PrintBarcodesModal
+        isOpen={isPrintBarcodesOpen}
+        onClose={() => setIsPrintBarcodesOpen(false)}
+        search={search}
+        categoryId={catFilter}
+        filterLabel={catFilter !== ALL ? (categoryPathLabel(categories, catFilter) ?? catFilter) : ''}
       />
 
       <EditProductModal
