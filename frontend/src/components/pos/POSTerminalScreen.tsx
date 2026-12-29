@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import toast from 'react-hot-toast';
 import { IconChevronRight } from '@/components/ui/Icons';
@@ -26,7 +26,6 @@ import {
   isSizedProduct,
   sizeLabel,
   sizeStockFor,
-  totalSizeStock,
   getEnabledBanks,
   getEnabledTerminals,
   normalizePaymentMethods,
@@ -178,6 +177,36 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
   const [search, setSearch] = useState('');
   const [activeCat, setActiveCat] = useState<string>(ALL_CATEGORIES);
   const searchRef = useRef<HTMLInputElement>(null);
+  // Freshest catalogue for the scan listener below (the listener is
+  // attached once, so it reads through this ref instead of a stale copy).
+  const productsRef = useRef(products);
+  useEffect(() => {
+    productsRef.current = products;
+  }, [products]);
+  // Wedge-scanner buffer: a scanner types fast and ends with Enter, so
+  // characters arriving within ~50ms of each other accumulate here.
+  const scanBufferRef = useRef('');
+  const scanLastKeyRef = useRef(0);
+
+  /**
+   * What a scan does: SHOW the product, never add it silently. The code
+   * goes into the search field and the field takes focus, so the catalogue
+   * grid filters to that product exactly as if the cashier had typed it —
+   * a sized product then gets its size picked from the shown product, as
+   * normal. Unknown digit codes get the same "No product found" toast the
+   * search field already showed.
+   */
+  const showScannedCode = (code: string) => {
+    const match = productsRef.current.find(
+      (product) => (product.barcode === code || product.sku === code) && product.isActive !== false,
+    );
+    if (match) {
+      setSearch(code);
+      window.setTimeout(() => searchRef.current?.focus(), 0);
+    } else if (/^\d{4,}$/.test(code)) {
+      toast.error(`No product found for barcode "${code}"`);
+    }
+  };
   const [payView, setPayView] = useState<PayView>('cash');
   const [cashInput, setCashInput] = useState('');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
@@ -687,28 +716,17 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
   };
 
   /**
-   * One search field serves both typing and USB/wireless wedge scanners: the
-   * scanner acts like a keyboard, so an exact barcode/SKU followed by Enter
-   * adds the item directly. Typing still filters the grid as usual.
+   * One search field serves both typing and USB/wireless wedge scanners.
+   * Enter on an exact barcode/SKU shows the product in the grid — it no
+   * longer adds it straight to the sale, so scanning behaves the same
+   * whether the search field has focus or not. Typing still filters the
+   * grid as usual, and a hand-typed barcode + Enter behaves identically.
    */
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter') return;
     const code = search.trim();
     if (!code) return;
-    const match = products.find(
-      (product) => (product.barcode === code || product.sku === code) && product.isActive !== false,
-    );
-    if (match) {
-      const available = isSizedProduct(match) ? totalSizeStock(match) : match.stock;
-      if (available > 0) {
-        addItem(match);
-        setSearch('');
-      } else {
-        toast.error(`${match.name} is out of stock at this location`);
-      }
-    } else if (/^\d{4,}$/.test(code)) {
-      toast.error(`No product found for barcode "${code}"`);
-    }
+    showScannedCode(code);
   };
 
   const handleAddCustomer = async (data: {
@@ -874,6 +892,60 @@ export function POSTerminalScreen({ onGoToAttendance }: { onGoToAttendance?: () 
     onCancelDiscountRequest: handleCancelDiscountRequest,
     total,
   };
+
+  /**
+   * Screen-level wedge-scanner listener: a scanner types like a keyboard
+   * even when the search field is NOT focused, so without this a scan
+   * typed into nowhere and nothing happened. Fast keystrokes (under
+   * ~50ms apart) followed by Enter count as a scan; slow human typing
+   * never does. The listener stays quiet while the cashier is typing in
+   * any field (the search field has its own handler), while any modal or
+   * picker is open, and outside the sell stage — so it can never hijack
+   * a passcode, a customer form, checkout, or the receipt.
+   */
+  const anyModalOpen =
+    isDiscountModalOpen ||
+    isAddCustomerOpen ||
+    isStaffModalOpen ||
+    isReceiptModalOpen ||
+    isMobileCartOpen ||
+    isProductPanelOpen ||
+    sizePickerProduct !== null ||
+    changeSizeLineKey !== null;
+  useEffect(() => {
+    if (stage !== 'sell' || anyModalOpen) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const now = Date.now();
+      if (event.key === 'Enter') {
+        const code = scanBufferRef.current;
+        scanBufferRef.current = '';
+        // Only a burst that just arrived counts: a stale buffer (typed
+        // slowly, then Enter much later) is human typing, not a scan.
+        if (code.length >= 4 && now - scanLastKeyRef.current <= 100) showScannedCode(code);
+        return;
+      }
+      if (event.key.length !== 1) {
+        scanBufferRef.current = '';
+        return;
+      }
+      if (now - scanLastKeyRef.current > 50) scanBufferRef.current = '';
+      scanBufferRef.current += event.key;
+      scanLastKeyRef.current = now;
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [stage, anyModalOpen]);
 
   return (
     <>
